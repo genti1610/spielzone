@@ -5,6 +5,9 @@ const STORAGE_BEST = 'spielzone_best';
 const STORAGE_FAVS = 'spielzone_favs';
 const STORAGE_RECENT = 'spielzone_recent';
 
+const ICON_SOUND_ON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`;
+const ICON_SOUND_OFF = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+
 const state = {
   category: 'all',
   query: '',
@@ -20,7 +23,6 @@ const state = {
 const els = {
   search: document.getElementById('search-input'),
   randomBtn: document.getElementById('random-btn'),
-  heroPlayBtn: document.getElementById('hero-play-btn'),
   globalMuteBtn: document.getElementById('global-mute-btn'),
   categoryTabs: document.getElementById('category-tabs'),
   sortSelect: document.getElementById('sort-select'),
@@ -30,9 +32,6 @@ const els = {
   resultsCount: document.getElementById('results-count'),
   emptyState: document.getElementById('empty-state'),
   resetFiltersBtn: document.getElementById('reset-filters-btn'),
-  statGames: document.getElementById('stat-games'),
-  statBest: document.getElementById('stat-best'),
-  statFavs: document.getElementById('stat-favs'),
   dialog: document.getElementById('player-dialog'),
   playerTitle: document.getElementById('player-title'),
   playerBadge: document.getElementById('player-badge'),
@@ -71,15 +70,8 @@ function syncMuteButtons() {
   const muted = sound.muted;
   for (const btn of [els.globalMuteBtn, els.playerMuteBtn]) {
     btn.setAttribute('aria-pressed', String(muted));
-    btn.querySelector('.mute-icon').textContent = muted ? '🔇' : '🔊';
+    btn.querySelector('.mute-icon').innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
   }
-}
-
-function updateStats() {
-  els.statGames.textContent = String(games.length);
-  const totalBest = Object.values(state.best).reduce((sum, v) => sum + (Number(v) || 0), 0);
-  els.statBest.textContent = totalBest.toLocaleString('de-DE');
-  els.statFavs.textContent = String(state.favs.size);
 }
 
 function toggleFavorite(gameId) {
@@ -90,7 +82,6 @@ function toggleFavorite(gameId) {
   }
   saveJson(STORAGE_FAVS, [...state.favs]);
   sound.click();
-  updateStats();
   syncPlayerFavButton();
   renderAll();
 }
@@ -114,10 +105,6 @@ function createCard(game) {
   const media = document.createElement('div');
   media.className = 'media';
   media.innerHTML = game.coverSvg;
-  const origin = document.createElement('span');
-  origin.className = 'badge-origin';
-  origin.textContent = game.origin;
-  media.appendChild(origin);
 
   const header = document.createElement('header');
   const h3 = document.createElement('h3');
@@ -141,8 +128,8 @@ function createCard(game) {
   record.className = 'record-text';
   const bestVal = state.best[game.id] || 0;
   record.innerHTML = bestVal > 0
-    ? `Rekord: <strong>${bestVal.toLocaleString('de-DE')}</strong>`
-    : 'Noch kein Rekord';
+    ? `Best: <strong>${bestVal.toLocaleString('de-DE')}</strong>`
+    : '—';
 
   const favBtn = document.createElement('button');
   favBtn.type = 'button';
@@ -234,7 +221,6 @@ function setScore(score) {
     state.best[state.activeGame.id] = numeric;
     els.hudBest.textContent = numeric.toLocaleString('de-DE');
     saveJson(STORAGE_BEST, state.best);
-    updateStats();
   }
 }
 
@@ -312,7 +298,6 @@ function toggleFullscreen() {
   }
 }
 
-// Fallback for light-dismiss where `closedby="any"` is not yet supported (e.g. Safari)
 if (!('closedBy' in HTMLDialogElement.prototype)) {
   const isOutside = (e, dialog) => {
     const r = dialog.getBoundingClientRect();
@@ -329,7 +314,6 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
-// Wire events
 els.dialog.addEventListener('close', () => {
   els.dialog.returnValue = '';
   if (document.fullscreenElement) {
@@ -379,10 +363,6 @@ els.randomBtn.addEventListener('click', () => {
   openGame(pick.id);
 });
 
-els.heroPlayBtn.addEventListener('click', () => {
-  openGame(games[0].id);
-});
-
 els.globalMuteBtn.addEventListener('click', () => {
   sound.toggleMute();
   syncMuteButtons();
@@ -408,7 +388,6 @@ els.resumeBtn.addEventListener('click', () => {
 els.playerRestartBtn.addEventListener('click', restartActiveGame);
 els.playerFullscreenBtn.addEventListener('click', toggleFullscreen);
 
-// Keyboard shortcuts inside active game modal
 window.addEventListener('keydown', (e) => {
   if (!els.dialog.open || !state.activeGame) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -428,7 +407,5 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Init
 syncMuteButtons();
-updateStats();
 renderAll();
