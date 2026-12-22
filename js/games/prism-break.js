@@ -1,63 +1,93 @@
-// Prism Breaker — Handcrafted levels, armored & explosive bricks, power-ups & exponential speed
-export function mountPrismBreak(container, { onScore, sound }) {
+// Prism Breaker — 480Hz sub-stepped circle-vs-rounded-AABB physics, paddle English/Magnus spin, 3D bricks & twin lasers
+import { createHiDPICanvas, pointerToCanvas, drawBevelBlock, draw3DSphere, drawOverlayCard } from './engine.js';
+
+export function mountPrismBreak(container, { onScore, getBest, sound }) {
   const W = 740;
   const H = 480;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  container.appendChild(canvas);
-  const ctx = canvas.getContext('2d');
+  const WALL_L = 16;
+  const WALL_R = W - 16;
+  const WALL_T = 40;
+  const PADDLE_Y = H - 36;
+  const PADDLE_H = 14;
 
-  // Legend: .=empty, 1=normal, 2=armored(2hp), 3=heavy(3hp), X=explosive TNT, S=steel(unbreakable)
+  const FIXED_DT = 1 / 120;
+  const SUBSTEPS = 4; // 480Hz continuous collision precision
+  const MAGNUS_K = 48; // Subtle curved flight when English spin is imparted
+
+  const { canvas, ctx } = createHiDPICanvas(container, W, H);
+
+  // 6 Handcrafted Level Architectures: .=empty, 1=1hp, 2=2hp, 3=3hp, X=TNT, S=Steel bumper
   const LEVELS = [
+    // 1. Prism Arch
     [
-      '1111111111',
-      '1111X11111',
+      '.11222211.',
+      '1112XX2111',
       '1122112211',
       '.11111111.',
     ],
+    // 2. Bumper Vault
     [
-      '....22....',
-      '..11XX11..',
+      '..22XX22..',
       '.12111121.',
-      '12S1111S21',
-      '1111221111',
+      '12S1221S21',
+      '1112112111',
+      '.11122111.',
     ],
+    // 3. Chain Reactor
     [
-      '2221XX1222',
-      '2S112211S2',
-      '1112332111',
-      '1X221122X1',
+      '22X1221X22',
+      '211X22X112',
+      '12S1XX1S21',
+      '1122112211',
       '.11111111.',
     ],
+    // 4. Twin Towers
     [
-      '3311XX1133',
-      '2S212212S2',
-      '1X133331X1',
-      '22S1111S22',
-      '1112XX2111',
+      '332.XX.233',
+      '3X2.22.2X3',
+      '22S.11.S22',
+      '2121221212',
+      '1112222111',
     ],
+    // 5. Diamond Matrix
     [
-      'S333XX333S',
-      '3X223322X3',
-      '322S22S223',
-      '21X2222X12',
-      '1122332211',
+      '....33....',
+      '...2XX2...',
+      '..2S33S2..',
+      '.212XX212.',
+      '1122112211',
+      '.11S11S11.',
+    ],
+    // 6. The Gauntlet Citadel
+    [
+      'S332XX233S',
+      '3X233332X3',
+      '32S2XX2S23',
+      '2212332122',
+      '11X2222X11',
     ],
   ];
 
-  const ROW_COLORS = ['#f43f5e', '#fb923c', '#fbbf24', '#5eead4', '#38bdf8'];
+  const LEVEL_NAMES = ['Prism Arch', 'Bumper Vault', 'Chain Reactor', 'Twin Towers', 'Diamond Matrix', 'Citadel'];
+  const ROW_COLORS = ['#f43f5e', '#fb923c', '#fbbf24', '#5eead4', '#38bdf8', '#a78bfa'];
 
-  let paddleX = W / 2;
+  let paddleX = W * 0.5;
+  let prevPaddleX = W * 0.5;
+  let targetPointerX = null;
+  let paddleVx = 0;
   let paddleW = 118;
-  let basePaddleW = 118;
+  const basePaddleW = 118;
+
   let wideTimer = 0;
-  let pierceTimer = 0;
+  let laserTimer = 0;
+  let laserFireCooldown = 0;
   let keys = { left: false, right: false };
 
   let balls = [];
   let bricks = [];
   let powerups = [];
+  let lasers = [];
+  let shockwaves = [];
   let particles = [];
 
   let score = 0;
@@ -65,84 +95,190 @@ export function mountPrismBreak(container, { onScore, sound }) {
   let level = 1;
   let lives = 3;
   let launched = false;
+  let showIntro = true;
   let paused = false;
   let gameOver = false;
   let shake = 0;
+  let accumulator = 0;
   let rafId = 0;
   let lastTime = 0;
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
 
   function buildLevel(lvl) {
     bricks = [];
     powerups = [];
+    lasers = [];
+    shockwaves = [];
     const layout = LEVELS[(lvl - 1) % LEVELS.length];
     const extraHp = Math.floor((lvl - 1) / LEVELS.length);
     const cols = 10;
     const pad = 7;
-    const bw = (W - 64 - pad * (cols - 1)) / cols;
-    const bh = 24;
+    const arenaInnerW = WALL_R - WALL_L - 28;
+    const bw = (arenaInnerW - pad * (cols - 1)) / cols;
+    const bh = 23;
+    const startX = WALL_L + 14;
+    const startY = WALL_T + 20;
 
     layout.forEach((rowStr, r) => {
       for (let c = 0; c < rowStr.length; c++) {
         const ch = rowStr[c];
         if (ch === '.') continue;
-        const x = 32 + c * (bw + pad);
-        const y = 52 + r * (bh + pad);
+        const x = startX + c * (bw + pad);
+        const y = startY + r * (bh + pad);
         if (ch === 'S') {
-          bricks.push({ x, y, w: bw, h: bh, type: 'steel', hp: 99, maxHp: 99, color: '#475569' });
+          bricks.push({ x, y, w: bw, h: bh, type: 'steel', hp: 999, maxHp: 999, color: '#475569', flash: 0, seed: r * 13 + c });
         } else if (ch === 'X') {
-          bricks.push({ x, y, w: bw, h: bh, type: 'tnt', hp: 1, maxHp: 1, color: '#f97316' });
+          bricks.push({ x, y, w: bw, h: bh, type: 'tnt', hp: 1, maxHp: 1, color: '#f97316', flash: 0, seed: r * 13 + c });
         } else {
           const hp = Number(ch) + extraHp;
-          bricks.push({ x, y, w: bw, h: bh, type: 'normal', hp, maxHp: hp, color: ROW_COLORS[r % ROW_COLORS.length] });
+          bricks.push({
+            x,
+            y,
+            w: bw,
+            h: bh,
+            type: 'normal',
+            hp,
+            maxHp: hp,
+            color: ROW_COLORS[r % ROW_COLORS.length],
+            flash: 0,
+            seed: r * 13 + c * 7,
+          });
         }
       }
     });
   }
 
-  function ballSpeed() {
-    return Math.min(640, 340 * Math.pow(1.09, level - 1));
+  function baseBallSpeed() {
+    return Math.min(620, 355 * Math.pow(1.075, level - 1));
   }
 
   function resetBall() {
     launched = false;
     combo = 0;
-    const sp = ballSpeed();
-    balls = [{ x: paddleX, y: H - 52, vx: sp * 0.55 * (Math.random() < 0.5 ? 1 : -1), vy: -sp * 0.84, r: 7.5, trail: [] }];
+    const sp = baseBallSpeed();
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const ang = -Math.PI * 0.5 + dir * 0.36;
+    balls = [
+      {
+        x: paddleX,
+        y: PADDLE_Y - 10,
+        prevX: paddleX,
+        prevY: PADDLE_Y - 10,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        spin: 0,
+        r: 7.5,
+        trail: [],
+      },
+    ];
   }
 
   function burst(x, y, color, count = 12) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 70 + Math.random() * 220;
-      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.35 + Math.random() * 0.2, color });
+      const sp = 65 + Math.random() * 225;
+      const life = 0.32 + Math.random() * 0.18;
+      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, maxLife: life, color });
     }
   }
 
   function maybeDropPowerup(x, y) {
-    if (Math.random() > 0.22) return;
+    if (Math.random() > 0.25) return;
     const r = Math.random();
-    const kind = r < 0.34 ? 'multi' : r < 0.64 ? 'wide' : r < 0.86 ? 'pierce' : 'life';
-    powerups.push({ x, y, vy: 145, kind });
+    const kind = r < 0.30 ? 'laser' : r < 0.58 ? 'multi' : r < 0.84 ? 'wide' : 'life';
+    powerups.push({ x, y, prevY: y, vy: 155, kind });
   }
 
-  function detonateAt(cx, cy) {
-    shake = 10;
-    burst(cx, cy, '#fb923c', 26);
-    sound.hit();
-    for (let i = bricks.length - 1; i >= 0; i--) {
-      const b = bricks[i];
-      if (b.type === 'steel') continue;
-      const d = Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy);
-      if (d < 92) {
-        bricks.splice(i, 1);
-        score += 30 * level;
-        burst(b.x + b.w / 2, b.y + b.h / 2, b.color, 8);
+  // Cascading TNT chain reaction detonation!
+  function detonateChain(seedCx, seedCy) {
+    const queue = [{ x: seedCx, y: seedCy }];
+    while (queue.length > 0) {
+      const { x: cx, y: cy } = queue.shift();
+      shake = Math.min(14, Math.max(shake, 10));
+      shockwaves.push({ x: cx, y: cy, r: 10, maxR: 96, life: 0.28, maxLife: 0.28 });
+      burst(cx, cy, '#fb923c', 24);
+      sound.shoot(true);
+
+      for (let i = bricks.length - 1; i >= 0; i--) {
+        const b = bricks[i];
+        if (b.type === 'steel') {
+          const d = Math.hypot(b.x + b.w * 0.5 - cx, b.y + b.h * 0.5 - cy);
+          if (d < 96) b.flash = 1;
+          continue;
+        }
+        const bx = b.x + b.w * 0.5;
+        const by = b.y + b.h * 0.5;
+        if (Math.hypot(bx - cx, by - cy) < 96) {
+          const wasTnt = b.type === 'tnt';
+          const col = b.color;
+          bricks.splice(i, 1);
+          score += 35 * level;
+          burst(bx, by, col, 9);
+          if (wasTnt) {
+            queue.push({ x: bx, y: by });
+          } else {
+            maybeDropPowerup(bx, by);
+          }
+        }
       }
+    }
+    onScore(score);
+  }
+
+  function damageBrickAtIndex(idx, hitX, hitY) {
+    const br = bricks[idx];
+    if (!br) return;
+    if (br.type === 'steel') {
+      br.flash = 1;
+      burst(hitX, hitY, '#cbd5e1', 5);
+      sound.click();
+      return;
+    }
+
+    br.hp -= 1;
+    br.flash = 1;
+    combo += 1;
+    shake = Math.max(shake, 2.8);
+
+    if (br.hp <= 0) {
+      const cx = br.x + br.w * 0.5;
+      const cy = br.y + br.h * 0.5;
+      const wasTnt = br.type === 'tnt';
+      const col = br.color;
+      bricks.splice(idx, 1);
+      score += (20 + Math.min(12, combo) * 5) * level;
+      onScore(score);
+      if (wasTnt) {
+        detonateChain(cx, cy);
+      } else {
+        burst(cx, cy, col, 12);
+        maybeDropPowerup(cx, cy);
+        sound.score();
+      }
+    } else {
+      burst(hitX, hitY, br.color, 6);
+      sound.hit();
     }
   }
 
+  function fireTwinLasers() {
+    if (laserTimer <= 0 || laserFireCooldown > 0 || !launched) return;
+    laserFireCooldown = 0.27;
+    const offset = paddleW * 0.37;
+    lasers.push({ x: paddleX - offset, y: PADDLE_Y - 6, prevY: PADDLE_Y - 6, vy: -690 });
+    lasers.push({ x: paddleX + offset, y: PADDLE_Y - 6, prevY: PADDLE_Y - 6, vy: -690 });
+    sound.hitmarker();
+  }
+
   function remainingBreakable() {
-    return bricks.filter((b) => b.type !== 'steel').length;
+    let count = 0;
+    for (const b of bricks) {
+      if (b.type !== 'steel') count += 1;
+    }
+    return count;
   }
 
   function restart() {
@@ -150,141 +286,100 @@ export function mountPrismBreak(container, { onScore, sound }) {
     level = 1;
     lives = 3;
     wideTimer = 0;
-    pierceTimer = 0;
+    laserTimer = 0;
+    laserFireCooldown = 0;
     paddleW = basePaddleW;
-    paddleX = W / 2;
+    paddleX = W * 0.5;
+    prevPaddleX = W * 0.5;
+    targetPointerX = null;
+    paddleVx = 0;
     particles = [];
     gameOver = false;
+    showIntro = true;
+    accumulator = 0;
     buildLevel(level);
     resetBall();
     onScore(0);
   }
 
-  function update(dt) {
-    if (paused || gameOver) return;
-    shake = Math.max(0, shake - dt * 28);
-    if (wideTimer > 0) {
-      wideTimer = Math.max(0, wideTimer - dt);
-      paddleW = wideTimer > 0 ? 174 : basePaddleW;
-    }
-    if (pierceTimer > 0) pierceTimer = Math.max(0, pierceTimer - dt);
-
-    if (keys.left) paddleX = Math.max(paddleW / 2, paddleX - dt * 560);
-    if (keys.right) paddleX = Math.min(W - paddleW / 2, paddleX + dt * 560);
-
-    if (!launched) {
-      balls[0].x = paddleX;
-      balls[0].y = H - 52;
+  function launchOrFire() {
+    if (gameOver) {
+      restart();
       return;
     }
-
-    // Power-ups falling
-    for (let i = powerups.length - 1; i >= 0; i--) {
-      const p = powerups[i];
-      p.y += p.vy * dt;
-      if (p.y >= H - 40 && p.y <= H - 16 && Math.abs(p.x - paddleX) <= paddleW / 2 + 14) {
-        sound.powerup();
-        if (p.kind === 'wide') wideTimer = 10;
-        else if (p.kind === 'pierce') pierceTimer = 7;
-        else if (p.kind === 'life') lives = Math.min(5, lives + 1);
-        else if (p.kind === 'multi' && balls.length < 5) {
-          const src = balls[0];
-          balls.push({ x: src.x, y: src.y, vx: -src.vx, vy: src.vy, r: 7.5, trail: [] });
-          balls.push({ x: src.x, y: src.y, vx: src.vx * 0.7, vy: -Math.abs(src.vy), r: 7.5, trail: [] });
-        }
-        powerups.splice(i, 1);
-      } else if (p.y > H + 20) {
-        powerups.splice(i, 1);
+    if (paused) return;
+    showIntro = false;
+    if (!launched) {
+      launched = true;
+      // Impart initial English if paddle is moving on launch!
+      if (balls[0]) {
+        balls[0].vx = clamp(balls[0].vx + paddleVx * 0.25, -420, 420);
+        balls[0].spin = clamp(paddleVx * 0.006, -3.5, 3.5);
       }
+      sound.click();
+    } else if (laserTimer > 0) {
+      fireTwinLasers();
+    }
+  }
+
+  // Exact Circle vs Rounded-AABB closest-point collision & normal resolution
+  function collideCircleRoundedRect(b, rx, ry, rw, rh, cornerR = 3.5) {
+    const cr = Math.min(cornerR, rw * 0.45, rh * 0.45);
+    // Closest point on Minkowski-shrunk inner rectangle
+    const ix = clamp(b.x, rx + cr, rx + rw - cr);
+    const iy = clamp(b.y, ry + cr, ry + rh - cr);
+    const dx = b.x - ix;
+    const dy = b.y - iy;
+    const distSq = dx * dx + dy * dy;
+    const radSum = b.r + cr;
+    if (distSq >= radSum * radSum) return null;
+
+    const dist = Math.sqrt(distSq);
+    let nx = 0;
+    let ny = -1;
+    let pen = radSum - dist;
+
+    if (dist > 1e-5) {
+      nx = dx / dist;
+      ny = dy / dist;
+    } else {
+      // Deep center fallback: push out along shallowest axis
+      const dLeft = Math.abs(b.x - rx);
+      const dRight = Math.abs(rx + rw - b.x);
+      const dTop = Math.abs(b.y - ry);
+      const dBot = Math.abs(ry + rh - b.y);
+      const m = Math.min(dLeft, dRight, dTop, dBot);
+      if (m === dLeft) { nx = -1; ny = 0; pen = b.r + dLeft; }
+      else if (m === dRight) { nx = 1; ny = 0; pen = b.r + dRight; }
+      else if (m === dTop) { nx = 0; ny = -1; pen = b.r + dTop; }
+      else { nx = 0; ny = 1; pen = b.r + dBot; }
     }
 
-    const alive = [];
+    // Closest contact point on actual brick surface
+    const cx = clamp(b.x, rx, rx + rw);
+    const cy = clamp(b.y, ry, ry + rh);
+    return { nx, ny, pen, cx, cy };
+  }
+
+  function physicsStep(dt) {
+    prevPaddleX = paddleX;
     for (const b of balls) {
-      b.trail.push({ x: b.x, y: b.y });
-      if (b.trail.length > 8) b.trail.shift();
-
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-
-      if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx); sound.click(); }
-      if (b.x + b.r > W) { b.x = W - b.r; b.vx = -Math.abs(b.vx); sound.click(); }
-      if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy); sound.click(); }
-
-      const py = H - 36;
-      if (b.vy > 0 && b.y + b.r >= py && b.y - b.r <= py + 14 && Math.abs(b.x - paddleX) <= paddleW / 2 + b.r) {
-        const hit = (b.x - paddleX) / (paddleW / 2);
-        const sp = Math.min(720, Math.hypot(b.vx, b.vy) * 1.015);
-        const ang = hit * (Math.PI * 0.37) - Math.PI / 2;
-        b.vx = Math.cos(ang) * sp;
-        b.vy = Math.sin(ang) * sp;
-        b.y = py - b.r;
-        combo = 0;
-        sound.click();
-      }
-
-      for (let i = bricks.length - 1; i >= 0; i--) {
-        const br = bricks[i];
-        if (b.x + b.r > br.x && b.x - b.r < br.x + br.w && b.y + b.r > br.y && b.y - b.r < br.y + br.h) {
-          if (br.type === 'steel') {
-            b.vy = -b.vy;
-            sound.click();
-            break;
-          }
-
-          if (pierceTimer <= 0) {
-            const overlapX = Math.min(b.x + b.r - br.x, br.x + br.w - (b.x - b.r));
-            const overlapY = Math.min(b.y + b.r - br.y, br.y + br.h - (b.y - b.r));
-            if (overlapX < overlapY) b.vx = -b.vx;
-            else b.vy = -b.vy;
-          }
-
-          br.hp -= 1;
-          combo += 1;
-          shake = Math.max(shake, 3);
-          if (br.hp <= 0) {
-            const cx = br.x + br.w / 2;
-            const cy = br.y + br.h / 2;
-            bricks.splice(i, 1);
-            if (br.type === 'tnt') {
-              detonateAt(cx, cy);
-            } else {
-              burst(cx, cy, br.color, 11);
-              maybeDropPowerup(cx, cy);
-              sound.score();
-            }
-            score += (20 + Math.min(10, combo) * 5) * level;
-            onScore(score);
-          } else {
-            sound.hit();
-          }
-          break;
-        }
-      }
-
-      if (b.y - b.r < H) alive.push(b);
+      b.prevX = b.x;
+      b.prevY = b.y;
     }
+    for (const p of powerups) p.prevY = p.y;
+    for (const l of lasers) l.prevY = l.y;
 
-    balls = alive;
-    if (balls.length === 0) {
-      lives -= 1;
-      if (lives <= 0) {
-        gameOver = true;
-        sound.gameover();
-      } else {
-        sound.hit();
-        resetBall();
-      }
+    shake = Math.max(0, shake - dt * 28);
+    for (const br of bricks) {
+      if (br.flash > 0) br.flash = Math.max(0, br.flash - dt * 6);
     }
-
-    if (remainingBreakable() === 0) {
-      level += 1;
-      score += 200 * level;
-      onScore(score);
-      sound.powerup();
-      buildLevel(level);
-      resetBall();
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const sw = shockwaves[i];
+      sw.life -= dt;
+      sw.r = 10 + (sw.maxR - 10) * (1 - Math.max(0, sw.life / sw.maxLife));
+      if (sw.life <= 0) shockwaves.splice(i, 1);
     }
-
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx * dt;
@@ -292,130 +387,484 @@ export function mountPrismBreak(container, { onScore, sound }) {
       p.life -= dt;
       if (p.life <= 0) particles.splice(i, 1);
     }
-  }
 
-  function draw() {
-    ctx.save();
-    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    if (gameOver) return;
 
-    ctx.fillStyle = '#090d14';
-    ctx.fillRect(0, 0, W, H);
+    if (wideTimer > 0) {
+      wideTimer = Math.max(0, wideTimer - dt);
+    }
+    const desiredW = wideTimer > 0 ? 174 : basePaddleW;
+    paddleW += (desiredW - paddleW) * Math.min(1, dt * 14);
 
-    // Bricks
-    for (const br of bricks) {
-      ctx.fillStyle = br.color;
-      ctx.beginPath();
-      ctx.roundRect(br.x, br.y, br.w, br.h, 4);
-      ctx.fill();
-
-      if (br.type === 'tnt') {
-        ctx.fillStyle = '#0b0d14';
-        ctx.font = '800 11px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('TNT', br.x + br.w / 2, br.y + br.h / 2 + 1);
-        ctx.textBaseline = 'alphabetic';
-        ctx.textAlign = 'left';
-      } else if (br.type === 'steel') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      } else if (br.hp > 1) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.fillStyle = '#090d14';
-        ctx.font = '700 11px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(br.hp), br.x + br.w / 2, br.y + br.h / 2 + 1);
-        ctx.textBaseline = 'alphabetic';
-        ctx.textAlign = 'left';
+    if (laserTimer > 0) {
+      laserTimer = Math.max(0, laserTimer - dt);
+      laserFireCooldown = Math.max(0, laserFireCooldown - dt);
+      if (launched && laserFireCooldown <= 0) {
+        fireTwinLasers();
       }
     }
 
-    // Falling power-ups
-    const pColors = { multi: '#38bdf8', wide: '#5eead4', pierce: '#fbbf24', life: '#f43f5e' };
-    const pLabels = { multi: '×3', wide: '↔', pierce: '⚡', life: '+' };
-    for (const p of powerups) {
-      ctx.fillStyle = pColors[p.kind];
+    // Smooth responsive paddle motion (both keyboard & pointer) so paddleVx is crisp and continuous
+    const minPX = WALL_L + paddleW * 0.5 + 2;
+    const maxPX = WALL_R - paddleW * 0.5 - 2;
+    if (keys.left || keys.right) {
+      targetPointerX = null;
+      if (keys.left) paddleX -= dt * 590;
+      if (keys.right) paddleX += dt * 590;
+    } else if (targetPointerX !== null) {
+      paddleX += (targetPointerX - paddleX) * Math.min(1, dt * 36);
+    }
+    paddleX = clamp(paddleX, minPX, maxPX);
+    const instVx = (paddleX - prevPaddleX) / dt;
+    paddleVx = paddleVx * 0.55 + instVx * 0.45;
+
+    if (!launched) {
+      if (balls[0]) {
+        balls[0].x = paddleX;
+        balls[0].y = PADDLE_Y - balls[0].r - 1;
+        balls[0].prevX = balls[0].x;
+        balls[0].prevY = balls[0].y;
+      }
+      return;
+    }
+
+    // Falling powerup capsules
+    for (let i = powerups.length - 1; i >= 0; i--) {
+      const p = powerups[i];
+      p.y += p.vy * dt;
+      if (
+        p.y + 10 >= PADDLE_Y &&
+        p.y - 10 <= PADDLE_Y + PADDLE_H + 6 &&
+        Math.abs(p.x - paddleX) <= paddleW * 0.5 + 15
+      ) {
+        sound.powerup();
+        score += 40;
+        onScore(score);
+        if (p.kind === 'wide') wideTimer = 11;
+        else if (p.kind === 'laser') {
+          laserTimer = 9.5;
+          laserFireCooldown = 0.05;
+        } else if (p.kind === 'life') {
+          lives = Math.min(5, lives + 1);
+        } else if (p.kind === 'multi' && balls.length < 6) {
+          const src = balls[0];
+          if (src) {
+            const sp = Math.hypot(src.vx, src.vy);
+            const baseA = Math.atan2(src.vy, src.vx);
+            for (const da of [-0.36, 0.36]) {
+              if (balls.length >= 6) break;
+              balls.push({
+                x: src.x,
+                y: src.y,
+                prevX: src.x,
+                prevY: src.y,
+                vx: Math.cos(baseA + da) * sp,
+                vy: -Math.abs(Math.sin(baseA + da) * sp) - 60,
+                spin: -src.spin * 0.6,
+                r: 7.5,
+                trail: [],
+              });
+            }
+          }
+        }
+        powerups.splice(i, 1);
+      } else if (p.y > H + 24) {
+        powerups.splice(i, 1);
+      }
+    }
+
+    // Twin laser bolts
+    for (let i = lasers.length - 1; i >= 0; i--) {
+      const l = lasers[i];
+      l.y += l.vy * dt;
+      let hit = false;
+      for (let j = bricks.length - 1; j >= 0; j--) {
+        const br = bricks[j];
+        if (l.x >= br.x - 2 && l.x <= br.x + br.w + 2 && l.y <= br.y + br.h && l.prevY >= br.y) {
+          damageBrickAtIndex(j, l.x, br.y + br.h);
+          hit = true;
+          break;
+        }
+      }
+      if (hit || l.y < WALL_T) lasers.splice(i, 1);
+    }
+
+    // 4x Sub-stepped Ball Physics (480Hz) — zero tunneling, exact normal deflection & Magnus curve
+    const subDt = dt / SUBSTEPS;
+    const alive = [];
+
+    for (const b of balls) {
+      b.trail.push({ x: b.x, y: b.y, spin: b.spin });
+      if (b.trail.length > 12) b.trail.shift();
+
+      for (let s = 0; s < SUBSTEPS; s++) {
+        // 1. Subtle Magnus aerodynamic curve perpendicular to velocity
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > 1 && Math.abs(b.spin) > 0.02) {
+          const perpX = -b.vy / sp;
+          const perpY = b.vx / sp;
+          b.vx += perpX * b.spin * MAGNUS_K * subDt;
+          b.vy += perpY * b.spin * MAGNUS_K * subDt;
+          const newSp = Math.hypot(b.vx, b.vy);
+          b.vx = (b.vx / newSp) * sp;
+          b.vy = (b.vy / newSp) * sp;
+          b.spin *= Math.pow(0.84, subDt);
+        }
+
+        // 2. Integrate position
+        b.x += b.vx * subDt;
+        b.y += b.vy * subDt;
+
+        // 3. Arena wall collisions with exact depenetration
+        if (b.x - b.r < WALL_L) {
+          b.x = WALL_L + b.r;
+          b.vx = Math.abs(b.vx);
+          b.spin *= 0.85;
+          sound.click();
+        } else if (b.x + b.r > WALL_R) {
+          b.x = WALL_R - b.r;
+          b.vx = -Math.abs(b.vx);
+          b.spin *= 0.85;
+          sound.click();
+        }
+        if (b.y - b.r < WALL_T) {
+          b.y = WALL_T + b.r;
+          b.vy = Math.abs(b.vy);
+          sound.click();
+        }
+
+        // 4. Paddle rounded-AABB collision + "English" friction spin
+        const pLeft = paddleX - paddleW * 0.5;
+        const pHit = collideCircleRoundedRect(b, pLeft, PADDLE_Y, paddleW, PADDLE_H, 6);
+        if (pHit && b.vy > 0) {
+          b.x += pHit.nx * (pHit.pen + 0.1);
+          b.y = Math.min(b.y + pHit.ny * (pHit.pen + 0.1), PADDLE_Y - b.r - 0.05);
+
+          const hitNorm = clamp((b.x - paddleX) / (paddleW * 0.5), -1, 1);
+          const nextSp = Math.min(735, Math.max(baseBallSpeed(), Math.hypot(b.vx, b.vy) * 1.012));
+
+          // Combine geometric paddle angle + paddle lateral friction ("English")
+          let ang = hitNorm * (Math.PI * 0.35) - Math.PI * 0.5;
+          ang += clamp(paddleVx * 0.00045, -0.24, 0.24);
+          ang = clamp(ang, -Math.PI + 0.34, -0.34);
+
+          b.vx = Math.cos(ang) * nextSp;
+          b.vy = Math.sin(ang) * nextSp;
+          // Impart spin proportional to paddle lateral velocity + edge slice
+          b.spin = clamp(b.spin * 0.3 + paddleVx * 0.0075 + hitNorm * 0.95, -4.5, 4.5);
+          combo = 0;
+          sound.click();
+        }
+
+        // 5. Closest-point Circle vs Rounded-AABB Brick Collisions
+        // Find deepest overlapping brick in this substep so corner seams resolve deterministically
+        let bestIdx = -1;
+        let bestCol = null;
+        for (let i = 0; i < bricks.length; i++) {
+          const br = bricks[i];
+          if (
+            b.x + b.r < br.x ||
+            b.x - b.r > br.x + br.w ||
+            b.y + b.r < br.y ||
+            b.y - b.r > br.y + br.h
+          ) {
+            continue;
+          }
+          const col = collideCircleRoundedRect(b, br.x, br.y, br.w, br.h, 3.5);
+          if (col && (!bestCol || col.pen > bestCol.pen)) {
+            bestCol = col;
+            bestIdx = i;
+          }
+        }
+
+        if (bestCol && bestIdx !== -1) {
+          // Exact positional depenetration along true surface normal
+          b.x += bestCol.nx * (bestCol.pen + 0.08);
+          b.y += bestCol.ny * (bestCol.pen + 0.08);
+
+          const vn = b.vx * bestCol.nx + b.vy * bestCol.ny;
+          if (vn < 0) {
+            b.vx -= 2 * vn * bestCol.nx;
+            b.vy -= 2 * vn * bestCol.ny;
+          }
+
+          // Prevent infinite ultra-flat horizontal wall bounces
+          const curSp = Math.hypot(b.vx, b.vy);
+          if (Math.abs(b.vy) < curSp * 0.19) {
+            const signY = b.vy >= 0 ? 1 : -1;
+            b.vy = signY * curSp * 0.2;
+            const signX = b.vx >= 0 ? 1 : -1;
+            b.vx = signX * Math.sqrt(Math.max(1, curSp * curSp - b.vy * b.vy));
+          }
+
+          damageBrickAtIndex(bestIdx, bestCol.cx, bestCol.cy);
+        }
+      }
+
+      if (b.y - b.r < H + 8) alive.push(b);
+    }
+
+    balls = alive;
+    if (balls.length === 0) {
+      lives -= 1;
+      wideTimer = 0;
+      laserTimer = 0;
+      if (lives <= 0) {
+        gameOver = true;
+        sound.gameover();
+      } else {
+        sound.hit();
+        resetBall();
+      }
+      return;
+    }
+
+    if (remainingBreakable() === 0) {
+      level += 1;
+      score += 250 * level;
+      onScore(score);
+      sound.powerup();
+      buildLevel(level);
+      resetBall();
+    }
+  }
+
+  function drawBrickCracks(br) {
+    const dmg = br.maxHp - br.hp;
+    if (dmg <= 0 || br.type !== 'normal') return;
+
+    const cx = br.x + br.w * (0.38 + (br.seed % 5) * 0.06);
+    const cy = br.y + br.h * 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(9, 13, 20, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, br.y + 2);
+    ctx.lineTo(cx - 3, cy - 1);
+    ctx.lineTo(cx + 4, cy + 3);
+    ctx.lineTo(cx + 9, br.y + br.h - 2);
+    if (dmg >= 2) {
+      ctx.moveTo(cx - 3, cy - 1);
+      ctx.lineTo(cx - 13, br.y + br.h - 3);
+      ctx.moveTo(cx + 4, cy + 3);
+      ctx.lineTo(cx + 14, br.y + 4);
+    }
+    ctx.stroke();
+
+    // Subtle specular crack rim
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, br.y + 2);
+    ctx.lineTo(cx - 2, cy - 1);
+    ctx.lineTo(cx + 5, cy + 3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw(alpha) {
+    const interpPX = prevPaddleX + (paddleX - prevPaddleX) * alpha;
+
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    // Deep recessed arena floor
+    ctx.fillStyle = '#080c14';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle architectural grid inside court
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = WALL_L + 36; gx < WALL_R; gx += 44) {
+      ctx.moveTo(gx, WALL_T);
+      ctx.lineTo(gx, H);
+    }
+    for (let gy = WALL_T + 36; gy < H; gy += 44) {
+      ctx.moveTo(WALL_L, gy);
+      ctx.lineTo(WALL_R, gy);
+    }
+    ctx.stroke();
+
+    // 3D Beveled Perimeter Frame Rails
+    drawBevelBlock(ctx, 0, 0, W, WALL_T, '#151c28', 0, 3);
+    drawBevelBlock(ctx, 0, WALL_T, WALL_L, H - WALL_T, '#151c28', 0, 0);
+    drawBevelBlock(ctx, WALL_R, WALL_T, W - WALL_R, H - WALL_T, '#151c28', 0, 0);
+
+    // 3D Beveled Bricks
+    for (const br of bricks) {
+      drawBevelBlock(ctx, br.x, br.y, br.w, br.h, br.color, 4.5, 3.5);
+
+      if (br.flash > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${(br.flash * 0.45).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(br.x, br.y, br.w, br.h, 4.5);
+        ctx.fill();
+      }
+
+      if (br.type === 'tnt') {
+        // Warning stripes + TNT badge
+        ctx.fillStyle = 'rgba(10, 12, 18, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(br.x + 10, br.y + 4, br.w - 20, br.h - 8, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('TNT', br.x + br.w * 0.5, br.y + br.h * 0.5 + 0.5);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+      } else if (br.type === 'steel') {
+        // 4 machined corner rivets on steel bumpers
+        ctx.fillStyle = '#cbd5e1';
+        for (const [rx, ry] of [
+          [br.x + 5, br.y + 5],
+          [br.x + br.w - 5, br.y + 5],
+          [br.x + 5, br.y + br.h - 5],
+          [br.x + br.w - 5, br.y + br.h - 5],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(rx, ry, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        drawBrickCracks(br);
+        if (br.maxHp > 1) {
+          // Subtle HP pips in bottom-right corner
+          for (let k = 0; k < br.hp; k++) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+            ctx.beginPath();
+            ctx.arc(br.x + br.w - 7 - k * 6, br.y + br.h - 6, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // TNT explosion shockwaves
+    for (const sw of shockwaves) {
+      ctx.globalAlpha = Math.max(0, sw.life / sw.maxLife);
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.roundRect(p.x - 13, p.y - 10, 26, 20, 5);
-      ctx.fill();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 3D Falling Powerup Capsules
+    const pColors = { laser: '#f43f5e', multi: '#38bdf8', wide: '#5eead4', life: '#4ade80' };
+    const pLabels = { laser: 'LSR', multi: '×3', wide: '↔', life: '+1' };
+    for (const p of powerups) {
+      const py = p.prevY + (p.y - p.prevY) * alpha;
+      drawBevelBlock(ctx, p.x - 16, py - 10, 32, 20, pColors[p.kind], 6, 3);
       ctx.fillStyle = '#090d14';
-      ctx.font = '800 12px system-ui, sans-serif';
+      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(pLabels[p.kind], p.x, p.y + 1);
+      ctx.fillText(pLabels[p.kind], p.x, py + 0.5);
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
     }
 
-    // Paddle
-    ctx.fillStyle = wideTimer > 0 ? '#5eead4' : '#e2e8f0';
+    // Twin Laser Bolts
+    for (const l of lasers) {
+      const ly = l.prevY + (l.y - l.prevY) * alpha;
+      ctx.fillStyle = '#fda4af';
+      ctx.beginPath();
+      ctx.roundRect(l.x - 2, ly - 8, 4, 16, 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(l.x - 0.8, ly - 6, 1.6, 11);
+    }
+
+    // 3D Beveled Paddle + Optional Twin Laser Turrets
+    const pCol = laserTimer > 0 ? '#f43f5e' : wideTimer > 0 ? '#5eead4' : '#cbd5e1';
+    if (laserTimer > 0) {
+      const tOff = paddleW * 0.37;
+      drawBevelBlock(ctx, interpPX - tOff - 4, PADDLE_Y - 6, 8, 8, '#94a3b8', 2, 0);
+      drawBevelBlock(ctx, interpPX + tOff - 4, PADDLE_Y - 6, 8, 8, '#94a3b8', 2, 0);
+    }
+    drawBevelBlock(ctx, interpPX - paddleW * 0.5, PADDLE_Y, paddleW, PADDLE_H, pCol, 7, 4);
+    // Glowing core emitter strip on paddle
+    ctx.fillStyle = laserTimer > 0 ? '#fecdd3' : '#5eead4';
     ctx.beginPath();
-    ctx.roundRect(paddleX - paddleW / 2, H - 36, paddleW, 13, 6);
+    ctx.roundRect(interpPX - paddleW * 0.24, PADDLE_Y + 4.5, paddleW * 0.48, 3.5, 2);
     ctx.fill();
 
-    // Balls + trail
+    // 3D Shaded Balls + Spin-curved Trails
     for (const b of balls) {
+      const bx = b.prevX + (b.x - b.prevX) * alpha;
+      const by = b.prevY + (b.y - b.prevY) * alpha;
+      const spinGlow = Math.min(1, Math.abs(b.spin) / 2.6);
+
       for (let i = 0; i < b.trail.length; i++) {
-        ctx.globalAlpha = (i / b.trail.length) * 0.28;
-        ctx.fillStyle = pierceTimer > 0 ? '#fbbf24' : '#5eead4';
+        const tr = b.trail[i];
+        ctx.globalAlpha = ((i + 1) / b.trail.length) * 0.28;
+        ctx.fillStyle = spinGlow > 0.35 ? '#a78bfa' : '#5eead4';
         ctx.beginPath();
-        ctx.arc(b.trail[i].x, b.trail[i].y, b.r * 0.75, 0, Math.PI * 2);
+        ctx.arc(tr.x, tr.y, b.r * (0.4 + 0.45 * (i / b.trail.length)), 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = pierceTimer > 0 ? '#fbbf24' : '#ffffff';
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      ctx.fill();
+
+      draw3DSphere(ctx, bx, by, b.r, spinGlow > 0.45 ? '#e0e7ff' : '#f8fafc', 3);
     }
 
     // Particles
     for (const p of particles) {
-      ctx.globalAlpha = Math.max(0, p.life / 0.55);
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
     }
     ctx.globalAlpha = 1;
 
-    // HUD
+    // Top Frame HUD
+    const archName = LEVEL_NAMES[(level - 1) % LEVEL_NAMES.length];
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 14px system-ui, sans-serif';
-    ctx.fillText(`Level ${level}`, 32, 28);
-    if (pierceTimer > 0) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(`PIERCE ${pierceTimer.toFixed(1)}s`, 110, 28);
+    ctx.font = '600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`LVL ${level} · ${archName.toUpperCase()}`, 20, 25);
+
+    if (laserTimer > 0) {
+      ctx.fillStyle = '#fda4af';
+      ctx.fillText(`TWIN-LASER ${laserTimer.toFixed(1)}s`, 255, 25);
+    } else if (wideTimer > 0) {
+      ctx.fillStyle = '#5eead4';
+      ctx.fillText(`BREIT ${wideTimer.toFixed(1)}s`, 255, 25);
     }
-    ctx.fillStyle = '#f43f5e';
-    ctx.textAlign = 'right';
-    ctx.fillText('●'.repeat(Math.max(0, lives)), W - 32, 28);
-    ctx.textAlign = 'left';
+
+    // 3D Sphere Life Indicators
+    for (let i = 0; i < lives; i++) {
+      draw3DSphere(ctx, W - 28 - i * 18, 20, 5.5, '#f43f5e', 1.5);
+    }
 
     if (!launched && !gameOver) {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 15px system-ui, sans-serif';
-      ctx.fillText('Klick oder Leertaste zum Starten', W / 2, H / 2 + 56);
-      ctx.textAlign = 'left';
-    }
-
-    if (gameOver) {
-      ctx.fillStyle = 'rgba(9,11,15,0.78)';
-      ctx.fillRect(0, 0, W, H);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f1f5f9';
-      ctx.font = '700 34px system-ui, sans-serif';
-      ctx.fillText('GAME OVER', W / 2, H / 2 - 18);
-      ctx.fillStyle = '#5eead4';
-      ctx.font = '600 18px system-ui, sans-serif';
-      ctx.fillText(`Score: ${score} · Level ${level}`, W / 2, H / 2 + 16);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '500 14px system-ui, sans-serif';
-      ctx.fillText('Klick oder Leertaste für Neustart', W / 2, H / 2 + 48);
-      ctx.textAlign = 'left';
+      if (showIntro) {
+        const best = typeof getBest === 'function' ? getBest() : 0;
+        drawOverlayCard(ctx, W, H, {
+          title: 'Prism Breaker',
+          subtitle: best > 0 ? `Rekord: ${best}` : `Level 1 · ${archName}`,
+          hint: 'Maus / ← → bewegen (Schwung gibt Spin!) · Klick / Space = Start',
+          accent: '#5eead4',
+        });
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+        ctx.font = '500 13.5px system-ui, -apple-system, sans-serif';
+        ctx.fillText('Klick oder Leertaste zum Abschuss', W * 0.5, H - 72);
+        ctx.textAlign = 'left';
+      }
+    } else if (gameOver) {
+      const best = Math.max(score, typeof getBest === 'function' ? getBest() : 0);
+      drawOverlayCard(ctx, W, H, {
+        title: 'Game Over',
+        subtitle: `Score ${score} · Level ${level} · Best ${best}`,
+        hint: 'Leertaste oder Klick für Neustart',
+        accent: '#5eead4',
+      });
     }
 
     ctx.restore();
@@ -423,31 +872,49 @@ export function mountPrismBreak(container, { onScore, sound }) {
 
   function loop(now) {
     if (!lastTime) lastTime = now;
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    const frameDt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
-    update(dt);
-    draw();
+
+    if (!paused) {
+      accumulator += frameDt;
+      while (accumulator >= FIXED_DT) {
+        physicsStep(FIXED_DT);
+        accumulator -= FIXED_DT;
+      }
+    }
+
+    draw(accumulator / FIXED_DT);
     rafId = requestAnimationFrame(loop);
   }
 
   const onPointerMove = (e) => {
-    const r = canvas.getBoundingClientRect();
-    paddleX = Math.max(paddleW / 2, Math.min(W - paddleW / 2, ((e.clientX - r.left) / r.width) * W));
+    const pt = pointerToCanvas(e, canvas, W, H);
+    targetPointerX = clamp(pt.x, WALL_L + paddleW * 0.5 + 2, WALL_R - paddleW * 0.5 - 2);
   };
-  const onPointerDown = () => {
-    if (gameOver) restart();
-    else if (!launched) { launched = true; sound.click(); }
+
+  const onPointerDown = (e) => {
+    e.preventDefault();
+    onPointerMove(e);
+    launchOrFire();
   };
+
   const onKeyDown = (e) => {
     const k = e.key.toLowerCase();
-    if (k === 'arrowleft' || k === 'a') keys.left = true;
-    if (k === 'arrowright' || k === 'd') keys.right = true;
-    if (k === ' ') {
+    if (k === 'arrowleft' || k === 'a') {
       e.preventDefault();
-      if (gameOver) restart();
-      else if (!launched) { launched = true; sound.click(); }
+      keys.left = true;
+    } else if (k === 'arrowright' || k === 'd') {
+      e.preventDefault();
+      keys.right = true;
+    } else if (k === ' ') {
+      e.preventDefault();
+      if (!e.repeat) launchOrFire();
+    } else if (gameOver && k === 'enter') {
+      e.preventDefault();
+      restart();
     }
   };
+
   const onKeyUp = (e) => {
     const k = e.key.toLowerCase();
     if (k === 'arrowleft' || k === 'a') keys.left = false;
@@ -464,7 +931,15 @@ export function mountPrismBreak(container, { onScore, sound }) {
 
   return {
     restart,
-    setPaused: (v) => { paused = v; },
+    setPaused: (v) => {
+      paused = Boolean(v);
+      if (paused) {
+        keys.left = false;
+        keys.right = false;
+      } else {
+        lastTime = 0;
+      }
+    },
     destroy: () => {
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('pointermove', onPointerMove);

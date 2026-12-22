@@ -1,34 +1,54 @@
-// Orbit Guard — Multi-wave radial defense with enemy types, splitters & Space shockwave pulse
-export function mountOrbitGuard(container, { onScore, sound }) {
+// Orbit Guard — 120Hz swept radial shield intersection, Perfect Parry reflection bolts & 3D planetary defense
+import { createHiDPICanvas, pointerToCanvas, draw3DSphere, drawOverlayCard } from './engine.js';
+
+export function mountOrbitGuard(container, { onScore, getBest, sound }) {
   const W = 680;
   const H = 480;
-  const CX = W / 2;
-  const CY = H / 2;
-  const SHIELD_R = 88;
-  const SHIELD_ARC = Math.PI * 0.44;
+  const CX = W * 0.5;
+  const CY = H * 0.5;
+  const PLANET_R = 28;
+  const SHIELD_R = 90;
+  const SHIELD_ARC = Math.PI * 0.46;
+  const PARRY_CORE_HALF = SHIELD_ARC * 0.135; // Center ~25-28% of arc triggers Perfect Parry!
+  const FIXED_DT = 1 / 120;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  container.appendChild(canvas);
-  const ctx = canvas.getContext('2d');
+  const { canvas, ctx } = createHiDPICanvas(container, W, H);
 
-  let angle = -Math.PI / 2;
+  let angle = -Math.PI * 0.5;
+  let prevAngle = -Math.PI * 0.5;
+  let targetAngle = null;
+  let shieldOmega = 0;
+  let parryFlash = 0;
   let keys = { left: false, right: false };
+
   let score = 0;
   let wave = 1;
   let lives = 3;
   let pulseCharge = 100;
   let pulseWave = 0;
+
   let enemies = [];
+  let reflectedBolts = []; // Friendly plasma bolts reflected by Perfect Parry!
+  let floatingPopups = [];
   let particles = [];
-  let spawnTimer = 0.7;
+  let stars = [];
+
+  let spawnTimer = 0.65;
   let elapsed = 0;
   let shake = 0;
+  let started = false;
   let paused = false;
   let gameOver = false;
+  let accumulator = 0;
   let rafId = 0;
   let lastTime = 0;
+
+  stars = Array.from({ length: 56 }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: 0.7 + Math.random() * 1.5,
+    a: 0.2 + Math.random() * 0.65,
+  }));
 
   function normAngle(a) {
     while (a > Math.PI) a -= Math.PI * 2;
@@ -36,26 +56,50 @@ export function mountOrbitGuard(container, { onScore, sound }) {
     return a;
   }
 
-  function burst(x, y, color, count = 12) {
+  function lerpAngle(a0, a1, t) {
+    return a0 + normAngle(a1 - a0) * t;
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function burst(x, y, color, count = 12, speedScale = 1) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 60 + Math.random() * 210;
-      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.38, color });
+      const sp = (55 + Math.random() * 210) * speedScale;
+      const life = 0.34 + Math.random() * 0.14;
+      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, maxLife: life, color });
     }
   }
 
+  function addPopup(x, y, text, color = '#5eead4') {
+    floatingPopups.push({ x, y, text, color, life: 0.65, maxLife: 0.65 });
+  }
+
   function triggerPulse() {
-    if (gameOver) { restart(); return; }
-    if (paused || pulseCharge < 100) return;
+    if (gameOver) {
+      restart();
+      return;
+    }
+    if (paused) return;
+    if (!started) {
+      started = true;
+      sound.click();
+      return;
+    }
+    if (pulseCharge < 100) return;
+
     pulseCharge = 0;
-    pulseWave = 30;
+    pulseWave = PLANET_R;
+    shake = 8;
     sound.powerup();
-    shake = 7;
+
     for (let i = enemies.length - 1; i >= 0; i--) {
       const en = enemies[i];
-      if (Math.hypot(en.x - CX, en.y - CY) < 220) {
-        burst(en.x, en.y, '#5eead4', 10);
-        score += 15;
+      if (Math.hypot(en.x - CX, en.y - CY) < 235) {
+        burst(en.x, en.y, '#5eead4', 11);
+        score += 18;
         enemies.splice(i, 1);
       }
     }
@@ -64,26 +108,55 @@ export function mountOrbitGuard(container, { onScore, sound }) {
 
   function spawnEnemy() {
     const a = Math.random() * Math.PI * 2;
-    const dist = Math.hypot(W / 2, H / 2) + 24;
-    const baseSpeed = 125 * Math.pow(1.08, wave - 1);
+    const dist = Math.hypot(W * 0.5, H * 0.5) + 26;
+    const baseSpeed = 126 * Math.pow(1.075, wave - 1);
     const r = Math.random();
 
-    let kind = 'normal';
+    let kind = 'meteor';
     let speed = baseSpeed;
     let rad = 11;
     let hp = 1;
-    if (r < 0.12) { kind = 'gold'; speed = baseSpeed * 1.1; rad = 9; }
-    else if (wave >= 2 && r < 0.32) { kind = 'dart'; speed = baseSpeed * 1.48; rad = 8; }
-    else if (wave >= 3 && r < 0.48) { kind = 'splitter'; speed = baseSpeed * 0.92; rad = 14; }
-    else if (wave >= 4 && r < 0.62) { kind = 'tank'; speed = baseSpeed * 0.72; rad = 16; hp = 2; }
+    let orbitOmega = 0;
 
+    if (r < 0.12) {
+      kind = 'gold';
+      speed = baseSpeed * 1.08;
+      rad = 9.5;
+    } else if (wave >= 2 && r < 0.30) {
+      kind = 'dart';
+      speed = baseSpeed * 1.56;
+      rad = 8.5;
+    } else if (wave >= 2 && r < 0.46) {
+      // Curving orbital seeker spirals tangentially while closing in!
+      kind = 'seeker';
+      speed = baseSpeed * 0.96;
+      rad = 10;
+      orbitOmega = (Math.random() < 0.5 ? 1 : -1) * (0.95 + Math.min(0.65, wave * 0.08));
+    } else if (wave >= 3 && r < 0.62) {
+      kind = 'splitter';
+      speed = baseSpeed * 0.9;
+      rad = 13.5;
+    } else if (wave >= 4 && r < 0.76) {
+      kind = 'comet';
+      speed = baseSpeed * 0.75;
+      rad = 15.5;
+      hp = 2;
+    }
+
+    const sx = CX + Math.cos(a) * dist;
+    const sy = CY + Math.sin(a) * dist;
     enemies.push({
-      x: CX + Math.cos(a) * dist,
-      y: CY + Math.sin(a) * dist,
+      x: sx,
+      y: sy,
+      prevX: sx,
+      prevY: sy,
       speed,
       r: rad,
       kind,
       hp,
+      maxHp: hp,
+      orbitOmega,
+      trail: [],
     });
   }
 
@@ -93,97 +166,52 @@ export function mountOrbitGuard(container, { onScore, sound }) {
     lives = 3;
     pulseCharge = 100;
     pulseWave = 0;
+    angle = -Math.PI * 0.5;
+    prevAngle = angle;
+    targetAngle = null;
+    shieldOmega = 0;
+    parryFlash = 0;
     enemies = [];
+    reflectedBolts = [];
+    floatingPopups = [];
     particles = [];
-    spawnTimer = 0.6;
+    spawnTimer = 0.45;
     elapsed = 0;
     shake = 0;
+    started = false;
     gameOver = false;
+    accumulator = 0;
     onScore(0);
   }
 
-  function update(dt) {
-    if (paused || gameOver) return;
-    elapsed += dt;
-    wave = 1 + Math.floor(elapsed / 16);
+  function spawnReflectedBolt(ix, iy, outAngle, isSuper = false) {
+    const sp = isSuper ? 610 : 540;
+    reflectedBolts.push({
+      x: ix,
+      y: iy,
+      prevX: ix,
+      prevY: iy,
+      vx: Math.cos(outAngle) * sp,
+      vy: Math.sin(outAngle) * sp,
+      r: isSuper ? 11 : 9.5,
+      color: isSuper ? '#fbbf24' : '#5eead4',
+      trail: [],
+    });
+  }
+
+  function physicsStep(dt) {
+    prevAngle = angle;
+    for (const en of enemies) {
+      en.prevX = en.x;
+      en.prevY = en.y;
+    }
+    for (const fb of reflectedBolts) {
+      fb.prevX = fb.x;
+      fb.prevY = fb.y;
+    }
+
     shake = Math.max(0, shake - dt * 26);
-    if (keys.left) angle -= dt * 5.6;
-    if (keys.right) angle += dt * 5.6;
-
-    if (pulseWave > 0) {
-      pulseWave += dt * 560;
-      if (pulseWave > 260) pulseWave = 0;
-    }
-
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      spawnEnemy();
-      if (wave >= 5 && Math.random() < 0.35) spawnEnemy();
-      spawnTimer = Math.max(0.28, 0.92 * Math.pow(0.9, wave - 1));
-    }
-
-    for (let i = enemies.length - 1; i >= 0; i--) {
-      const en = enemies[i];
-      const dx = CX - en.x;
-      const dy = CY - en.y;
-      const d = Math.hypot(dx, dy);
-      en.x += (dx / d) * en.speed * dt;
-      en.y += (dy / d) * en.speed * dt;
-
-      if (d <= SHIELD_R + en.r && d >= SHIELD_R - 14) {
-        const ea = Math.atan2(en.y - CY, en.x - CX);
-        if (Math.abs(normAngle(ea - angle)) <= SHIELD_ARC / 2 + 0.14) {
-          if (en.kind === 'tank' && en.hp > 1) {
-            en.hp -= 1;
-            en.x -= (dx / d) * 62;
-            en.y -= (dy / d) * 62;
-            sound.hit();
-            burst(en.x, en.y, '#94a3b8', 8);
-            continue;
-          }
-          if (en.kind === 'splitter') {
-            for (const off of [-0.45, 0.45]) {
-              const na = ea + off;
-              enemies.push({
-                x: CX + Math.cos(na) * (SHIELD_R + 75),
-                y: CY + Math.sin(na) * (SHIELD_R + 75),
-                speed: en.speed * 1.15,
-                r: 8,
-                kind: 'dart',
-                hp: 1,
-              });
-            }
-          }
-          pulseCharge = Math.min(100, pulseCharge + (en.kind === 'gold' ? 24 : 12));
-          if (en.kind === 'gold') {
-            score += 40;
-            if (lives < 3 && Math.random() < 0.25) lives += 1;
-            sound.powerup();
-            burst(en.x, en.y, '#fbbf24', 16);
-          } else {
-            score += en.kind === 'tank' ? 35 : 15;
-            sound.score();
-            burst(en.x, en.y, '#5eead4', 10);
-          }
-          onScore(score);
-          enemies.splice(i, 1);
-          continue;
-        }
-      }
-
-      if (d <= 26 + en.r) {
-        lives -= 1;
-        shake = 12;
-        burst(en.x, en.y, '#f43f5e', 20);
-        if (lives <= 0) {
-          gameOver = true;
-          sound.gameover();
-        } else {
-          sound.hit();
-        }
-        enemies.splice(i, 1);
-      }
-    }
+    parryFlash = Math.max(0, parryFlash - dt * 5);
 
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
@@ -192,113 +220,544 @@ export function mountOrbitGuard(container, { onScore, sound }) {
       p.life -= dt;
       if (p.life <= 0) particles.splice(i, 1);
     }
+    for (let i = floatingPopups.length - 1; i >= 0; i--) {
+      const fp = floatingPopups[i];
+      fp.y -= 28 * dt;
+      fp.life -= dt;
+      if (fp.life <= 0) floatingPopups.splice(i, 1);
+    }
+
+    // Rotate shield smoothly via keyboard or pointer tracking
+    if (keys.left || keys.right) {
+      targetAngle = null;
+      if (keys.left) angle = normAngle(angle - dt * 5.9);
+      if (keys.right) angle = normAngle(angle + dt * 5.9);
+    } else if (targetAngle !== null) {
+      const diff = normAngle(targetAngle - angle);
+      angle = normAngle(angle + diff * Math.min(1, dt * 34));
+    }
+
+    const instOmega = normAngle(angle - prevAngle) / dt;
+    shieldOmega = shieldOmega * 0.5 + instOmega * 0.5;
+
+    if (!started || gameOver) return;
+
+    elapsed += dt;
+    const nextWave = 1 + Math.floor(elapsed / 16);
+    if (nextWave > wave) {
+      wave = nextWave;
+      sound.powerup();
+    }
+
+    if (pulseWave > 0) {
+      pulseWave += dt * 580;
+      if (pulseWave > 270) pulseWave = 0;
+    }
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnEnemy();
+      if (wave >= 4 && Math.random() < 0.34) spawnEnemy();
+      spawnTimer = Math.max(0.27, 0.92 * Math.pow(0.9, wave - 1));
+    }
+
+    // Advance friendly Perfect-Parry plasma bolts & check enemy interceptions
+    for (let i = reflectedBolts.length - 1; i >= 0; i--) {
+      const fb = reflectedBolts[i];
+      fb.trail.push({ x: fb.x, y: fb.y });
+      if (fb.trail.length > 9) fb.trail.shift();
+
+      fb.x += fb.vx * dt;
+      fb.y += fb.vy * dt;
+
+      let consumed = false;
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const en = enemies[j];
+        if (Math.hypot(en.x - fb.x, en.y - fb.y) <= en.r + fb.r + 5) {
+          burst(en.x, en.y, fb.color, 18, 1.15);
+          score += 35;
+          pulseCharge = Math.min(100, pulseCharge + 10);
+          addPopup(en.x, en.y - 8, '+35', fb.color);
+          onScore(score);
+          sound.hitmarker();
+          enemies.splice(j, 1);
+          // Super bolts pierce; standard bolts detonate on first kill
+          if (fb.r < 10.5) {
+            consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (consumed || fb.x < -40 || fb.x > W + 40 || fb.y < -40 || fb.y > H + 40) {
+        reflectedBolts.splice(i, 1);
+      }
+    }
+
+    // Update Enemies with Swept Radial Segment Intersection against Shield!
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const en = enemies[i];
+      en.trail.push({ x: en.x, y: en.y });
+      if (en.trail.length > (en.kind === 'seeker' || en.kind === 'comet' ? 11 : 6)) en.trail.shift();
+
+      const prevDx = en.x - CX;
+      const prevDy = en.y - CY;
+      const prevDist = Math.hypot(prevDx, prevDy);
+
+      if (en.kind === 'seeker' && prevDist > SHIELD_R * 0.6) {
+        // Spiral inward: radial inward step + tangential orbital velocity
+        const theta = Math.atan2(prevDy, prevDx) + en.orbitOmega * dt * (145 / Math.max(80, prevDist));
+        const nextDist = Math.max(0, prevDist - en.speed * dt);
+        en.x = CX + Math.cos(theta) * nextDist;
+        en.y = CY + Math.sin(theta) * nextDist;
+      } else {
+        const invD = 1 / Math.max(0.001, prevDist);
+        en.x -= prevDx * invD * en.speed * dt;
+        en.y -= prevDy * invD * en.speed * dt;
+      }
+
+      const currDist = Math.hypot(en.x - CX, en.y - CY);
+      const hitShellOuter = SHIELD_R + en.r + 4;
+      const hitShellInner = SHIELD_R - 10;
+
+      // Swept radial segment check: catches ANY fast dart crossing from >= SHIELD_R-10 to <= SHIELD_R+r
+      const crossedShield = prevDist >= hitShellInner && currDist <= hitShellOuter;
+
+      if (crossedShield) {
+        // Exact parametric crossing fraction t in [0..1] where radial distance hit SHIELD_R + en.r * 0.35
+        const targetR = SHIELD_R + en.r * 0.35;
+        const denom = Math.max(0.0001, prevDist - currDist);
+        const t = clamp((prevDist - targetR) / denom, 0, 1);
+        const ix = en.prevX + (en.x - en.prevX) * t;
+        const iy = en.prevY + (en.y - en.prevY) * t;
+        const ea = Math.atan2(iy - CY, ix - CX);
+        const shieldAtHit = lerpAngle(prevAngle, angle, t);
+        const angOffset = normAngle(ea - shieldAtHit);
+        const angularPad = Math.atan2(en.r + 4, SHIELD_R);
+
+        if (Math.abs(angOffset) <= SHIELD_ARC * 0.5 + angularPad) {
+          // Determine Perfect Parry:
+          // 1) Impact within center 25% sweet-spot of shield arc, OR
+          // 2) Active shield sweep moving briskly into/across the meteor!
+          const activeSweepIntoMeteor =
+            Math.abs(shieldOmega) >= 3.1 &&
+            (angOffset * shieldOmega >= -0.04 || Math.abs(angOffset) <= SHIELD_ARC * 0.32);
+          const isPerfectParry = Math.abs(angOffset) <= PARRY_CORE_HALF || activeSweepIntoMeteor;
+
+          if (!isPerfectParry && en.kind === 'comet' && en.hp > 1) {
+            // Normal block on armored comet chips outer armor & knocks it back
+            en.hp -= 1;
+            en.x = CX + Math.cos(ea) * (SHIELD_R + en.r + 52);
+            en.y = CY + Math.sin(ea) * (SHIELD_R + en.r + 52);
+            en.prevX = en.x;
+            en.prevY = en.y;
+            burst(ix, iy, '#cbd5e1', 10);
+            sound.hit();
+            continue;
+          }
+
+          if (!isPerfectParry && en.kind === 'splitter') {
+            for (const off of [-0.46, 0.46]) {
+              const na = ea + off;
+              const sx = CX + Math.cos(na) * (SHIELD_R + 72);
+              const sy = CY + Math.sin(na) * (SHIELD_R + 72);
+              enemies.push({
+                x: sx,
+                y: sy,
+                prevX: sx,
+                prevY: sy,
+                speed: en.speed * 1.16,
+                r: 8,
+                kind: 'dart',
+                hp: 1,
+                maxHp: 1,
+                orbitOmega: 0,
+                trail: [],
+              });
+            }
+          }
+
+          if (en.kind === 'gold') {
+            score += isPerfectParry ? 65 : 45;
+            pulseCharge = Math.min(100, pulseCharge + 28);
+            if (lives < 3 && Math.random() < 0.3) lives += 1;
+            burst(ix, iy, '#fbbf24', 18);
+            sound.powerup();
+          } else if (isPerfectParry) {
+            score += 30;
+            pulseCharge = Math.min(100, pulseCharge + 18);
+            burst(ix, iy, '#fef08a', 16, 1.2);
+            sound.hitmarker();
+            sound.score();
+          } else {
+            score += en.kind === 'comet' ? 35 : 15;
+            pulseCharge = Math.min(100, pulseCharge + 11);
+            burst(ix, iy, '#5eead4', 11);
+            sound.score();
+          }
+
+          if (isPerfectParry) {
+            parryFlash = 1;
+            shake = Math.max(shake, 4);
+            // Reflect outward along specular/aimed radial bounce vector!
+            const reflectAngle = ea + clamp(angOffset * 0.55 + shieldOmega * 0.035, -0.45, 0.45);
+            spawnReflectedBolt(
+              CX + Math.cos(ea) * (SHIELD_R + 8),
+              CY + Math.sin(ea) * (SHIELD_R + 8),
+              reflectAngle,
+              en.kind === 'gold' || en.kind === 'comet'
+            );
+            addPopup(ix, iy - 10, 'PARRY!', '#fde047');
+          }
+
+          onScore(score);
+          enemies.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Planet core impact check
+      if (currDist <= PLANET_R + en.r - 2) {
+        lives -= 1;
+        shake = 13;
+        burst(en.x, en.y, '#f43f5e', 24, 1.15);
+        enemies.splice(i, 1);
+        if (lives <= 0) {
+          gameOver = true;
+          sound.gameover();
+          return;
+        }
+        sound.hit();
+      }
+    }
   }
 
-  function draw() {
+  function drawTiltedOrbitalRing(rx, ry, tilt, isFrontHalf, color, width = 1.5) {
     ctx.save();
-    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    ctx.translate(CX, CY);
+    ctx.rotate(tilt);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    if (isFrontHalf) {
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI);
+    } else {
+      ctx.ellipse(0, 0, rx, ry, 0, Math.PI, Math.PI * 2);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
 
-    ctx.fillStyle = '#090d16';
+  function drawPlanetCore3D() {
+    // Back halves of tilted 3D orbital rings (occluded behind planet!)
+    drawTiltedOrbitalRing(52, 17, -0.34, false, 'rgba(167, 139, 250, 0.32)', 2);
+    drawTiltedOrbitalRing(64, 20, 0.42, false, 'rgba(94, 234, 212, 0.22)', 1.4);
+
+    // Atmospheric planet corona
+    const atmo = ctx.createRadialGradient(CX, CY, PLANET_R * 0.6, CX, CY, PLANET_R * 2.1);
+    const coreColor = lives === 1 ? '#f43f5e' : '#6366f1';
+    atmo.addColorStop(0, lives === 1 ? 'rgba(244, 63, 94, 0.36)' : 'rgba(99, 102, 241, 0.36)');
+    atmo.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = atmo;
+    ctx.beginPath();
+    ctx.arc(CX, CY, PLANET_R * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3D studio-lit planet sphere
+    draw3DSphere(ctx, CX, CY, PLANET_R, coreColor, 4);
+
+    // Clipped planetary cloud bands & glowing core meridian
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(CX, CY, PLANET_R - 0.5, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(199, 210, 254, 0.28)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(CX, CY - 5, PLANET_R * 1.1, 7, -0.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(CX, CY + 7, PLANET_R * 1.1, 6, -0.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Front halves of tilted 3D orbital rings passing IN FRONT of the 3D planet!
+    drawTiltedOrbitalRing(52, 17, -0.34, true, 'rgba(196, 181, 253, 0.62)', 2.2);
+    drawTiltedOrbitalRing(64, 20, 0.42, true, 'rgba(94, 234, 212, 0.46)', 1.5);
+
+    // Tiny 3D moon satellite orbiting along the primary ring
+    const moonT = elapsed * 1.45;
+    const mxLocal = Math.cos(moonT) * 52;
+    const myLocal = Math.sin(moonT) * 17;
+    const cosR = Math.cos(-0.34);
+    const sinR = Math.sin(-0.34);
+    const mx = CX + mxLocal * cosR - myLocal * sinR;
+    const my = CY + mxLocal * sinR + myLocal * cosR;
+    // Draw moon in front (or subtle behind if sin(moonT) < 0 and close to planet)
+    if (Math.sin(moonT) >= 0 || Math.hypot(mx - CX, my - CY) > PLANET_R) {
+      draw3DSphere(ctx, mx, my, 4.2, '#e2e8f0', 1.5);
+    }
+  }
+
+  function drawVolumetricShield(sAngle) {
+    const a0 = sAngle - SHIELD_ARC * 0.5;
+    const a1 = sAngle + SHIELD_ARC * 0.5;
+
+    // 1. Wide outer volumetric bloom
+    ctx.strokeStyle = parryFlash > 0 ? 'rgba(253, 224, 71, 0.35)' : 'rgba(94, 234, 212, 0.22)';
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(CX, CY, SHIELD_R, a0, a1);
+    ctx.stroke();
+
+    // 2. Drop-shadow depth arc for 3D elevation
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(CX + 2, CY + 3, SHIELD_R, a0, a1);
+    ctx.stroke();
+
+    // 3. Main plasma arc body
+    ctx.strokeStyle = parryFlash > 0 ? '#fde047' : '#2dd4bf';
+    ctx.lineWidth = 9.5;
+    ctx.beginPath();
+    ctx.arc(CX, CY, SHIELD_R, a0, a1);
+    ctx.stroke();
+
+    // 4. Specular inner highlight filament
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(CX, CY, SHIELD_R - 1.5, a0 + 0.04, a1 - 0.04);
+    ctx.stroke();
+
+    // 5. Highlighted Center 25% Perfect Parry Sweet-Spot Emitter!
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.arc(CX, CY, SHIELD_R, sAngle - PARRY_CORE_HALF, sAngle + PARRY_CORE_HALF);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+
+    // 6. 3D Shaded Emitter Nodes at arc tips
+    for (const tipA of [a0, a1]) {
+      const tx = CX + Math.cos(tipA) * SHIELD_R;
+      const ty = CY + Math.sin(tipA) * SHIELD_R;
+      draw3DSphere(ctx, tx, ty, 5.2, '#cbd5e1', 2);
+    }
+  }
+
+  function drawEnemy3D(en, ex, ey) {
+    const colors = {
+      meteor: '#f43f5e',
+      gold: '#fbbf24',
+      dart: '#fb923c',
+      seeker: '#a78bfa',
+      splitter: '#e879f9',
+      comet: '#94a3b8',
+    };
+    const col = colors[en.kind] || '#f43f5e';
+
+    // Motion wake trail
+    for (let i = 0; i < en.trail.length; i++) {
+      const tr = en.trail[i];
+      ctx.globalAlpha = ((i + 1) / en.trail.length) * 0.25;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(tr.x, tr.y, en.r * (0.3 + 0.45 * (i / en.trail.length)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    if (en.kind === 'dart') {
+      const a = Math.atan2(CY - ey, CX - ex);
+      // 3D two-facet dart arrowhead (lit left wing, shaded right wing)
+      const tipX = ex + Math.cos(a) * en.r * 1.45;
+      const tipY = ey + Math.sin(a) * en.r * 1.45;
+      const tailX = ex - Math.cos(a) * en.r * 0.45;
+      const tailY = ey - Math.sin(a) * en.r * 0.45;
+      const w1X = ex + Math.cos(a + 2.38) * en.r * 1.15;
+      const w1Y = ey + Math.sin(a + 2.38) * en.r * 1.15;
+      const w2X = ex + Math.cos(a - 2.38) * en.r * 1.15;
+      const w2Y = ey + Math.sin(a - 2.38) * en.r * 1.15;
+
+      ctx.fillStyle = '#fed7aa';
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(w1X, w1Y);
+      ctx.lineTo(tailX, tailY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tailX, tailY);
+      ctx.lineTo(w2X, w2Y);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    draw3DSphere(ctx, ex, ey, en.r, col, 3);
+
+    if (en.kind === 'comet' && en.hp > 1) {
+      // Heavy armored ring around 2-HP comet
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, en.r + 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (en.kind === 'splitter') {
+      // Tri-core crystalline pips
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      for (let k = 0; k < 3; k++) {
+        const ka = elapsed * 4 + (k * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(ex + Math.cos(ka) * (en.r * 0.42), ey + Math.sin(ka) * (en.r * 0.42), 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (en.kind === 'seeker') {
+      ctx.strokeStyle = '#ddd6fe';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, en.r * 1.35, en.r * 0.55, elapsed * 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  function draw(alpha) {
+    const interpAngle = lerpAngle(prevAngle, angle, alpha);
+
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    // Deep space radial backdrop
+    const space = ctx.createRadialGradient(CX, CY, 20, CX, CY, W * 0.65);
+    space.addColorStop(0, '#10182b');
+    space.addColorStop(1, '#070a12');
+    ctx.fillStyle = space;
     ctx.fillRect(0, 0, W, H);
 
-    // Radar rings
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+    // Starfield
+    ctx.fillStyle = '#e2e8f0';
+    for (const s of stars) {
+      ctx.globalAlpha = s.a;
+      ctx.fillRect(s.x, s.y, s.r, s.r);
+    }
+    ctx.globalAlpha = 1;
+
+    // Subtle radar defense rings
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
     ctx.lineWidth = 1;
-    for (const r of [SHIELD_R, 155, 225]) {
+    for (const r of [SHIELD_R, 160, 230]) {
       ctx.beginPath();
       ctx.arc(CX, CY, r, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Expanding shockwave
+    // Expanding Spacebar Shockwave
     if (pulseWave > 0) {
       ctx.strokeStyle = '#5eead4';
-      ctx.globalAlpha = Math.max(0, 1 - pulseWave / 260);
-      ctx.lineWidth = 4;
+      ctx.globalAlpha = Math.max(0, 1 - pulseWave / 270);
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.arc(CX, CY, pulseWave, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
 
-    // Core
-    ctx.beginPath();
-    ctx.arc(CX, CY, 26, 0, Math.PI * 2);
-    ctx.fillStyle = '#a78bfa';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(CX, CY, 12, 0, Math.PI * 2);
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fill();
+    // 3D Planet Core + Occluded Orbital Rings
+    drawPlanetCore3D();
 
-    // Shield
-    ctx.beginPath();
-    ctx.arc(CX, CY, SHIELD_R, angle - SHIELD_ARC / 2, angle + SHIELD_ARC / 2);
-    ctx.strokeStyle = '#5eead4';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.stroke();
+    // Volumetric Multi-Layered Shield Arc
+    drawVolumetricShield(interpAngle);
 
-    // Enemies by type
-    const colors = { normal: '#f43f5e', gold: '#fbbf24', dart: '#fb923c', splitter: '#e879f9', tank: '#94a3b8' };
+    // Friendly Reflected Plasma Bolts (from Perfect Parry!)
+    for (const fb of reflectedBolts) {
+      const fx = fb.prevX + (fb.x - fb.prevX) * alpha;
+      const fy = fb.prevY + (fb.y - fb.prevY) * alpha;
+      for (let i = 0; i < fb.trail.length; i++) {
+        const tr = fb.trail[i];
+        ctx.globalAlpha = ((i + 1) / fb.trail.length) * 0.42;
+        ctx.fillStyle = fb.color;
+        ctx.beginPath();
+        ctx.arc(tr.x, tr.y, fb.r * (0.35 + 0.5 * (i / fb.trail.length)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      draw3DSphere(ctx, fx, fy, fb.r, fb.color, 0);
+    }
+
+    // Incoming 3D Enemies
     for (const en of enemies) {
-      ctx.fillStyle = colors[en.kind] || '#f43f5e';
-      ctx.beginPath();
-      if (en.kind === 'dart') {
-        const a = Math.atan2(CY - en.y, CX - en.x);
-        ctx.moveTo(en.x + Math.cos(a) * en.r * 1.3, en.y + Math.sin(a) * en.r * 1.3);
-        ctx.lineTo(en.x + Math.cos(a + 2.4) * en.r, en.y + Math.sin(a + 2.4) * en.r);
-        ctx.lineTo(en.x + Math.cos(a - 2.4) * en.r, en.y + Math.sin(a - 2.4) * en.r);
-        ctx.closePath();
-      } else {
-        ctx.arc(en.x, en.y, en.r, 0, Math.PI * 2);
-      }
-      ctx.fill();
-      if (en.kind === 'tank' && en.hp > 1) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
+      const ex = en.prevX + (en.x - en.prevX) * alpha;
+      const ey = en.prevY + (en.y - en.prevY) * alpha;
+      drawEnemy3D(en, ex, ey);
     }
 
     // Particles
     for (const p of particles) {
-      ctx.globalAlpha = Math.max(0, p.life / 0.38);
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
     }
     ctx.globalAlpha = 1;
 
+    // Floating PARRY! / +35 indicators
+    ctx.textAlign = 'center';
+    ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    for (const fp of floatingPopups) {
+      ctx.globalAlpha = Math.max(0, fp.life / fp.maxLife);
+      ctx.fillStyle = fp.color;
+      ctx.fillText(fp.text, fp.x, fp.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+
     // HUD
     ctx.fillStyle = '#f1f5f9';
-    ctx.font = '700 14px system-ui, sans-serif';
-    ctx.fillText(`Welle ${wave}`, 20, 28);
-    ctx.fillStyle = '#f43f5e';
-    ctx.fillText('●'.repeat(Math.max(0, lives)), W - 70, 28);
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`WELLE ${wave}`, 20, 26);
 
-    // Pulse bar
-    ctx.fillStyle = 'rgba(255,255,255,0.14)';
-    ctx.fillRect(20, 40, 110, 6);
+    for (let i = 0; i < lives; i++) {
+      draw3DSphere(ctx, W - 26 - i * 18, 21, 5.5, '#f43f5e', 1.5);
+    }
+
+    // Shockwave charge bar
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(20, 36, 118, 6, 3);
+    ctx.fill();
     ctx.fillStyle = pulseCharge >= 100 ? '#5eead4' : '#a78bfa';
-    ctx.fillRect(20, 40, 110 * (pulseCharge / 100), 6);
-    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.beginPath();
+    ctx.roundRect(20, 36, Math.max(4, 118 * (pulseCharge / 100)), 6, 3);
+    ctx.fill();
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = pulseCharge >= 100 ? '#5eead4' : '#94a3b8';
-    ctx.fillText(pulseCharge >= 100 ? 'SCHOCKWELLE (SPACE)' : 'LÄDT…', 20, 62);
+    ctx.fillText(pulseCharge >= 100 ? 'SCHOCKWELLE (SPACE)' : 'LÄDT…', 20, 56);
 
-    if (gameOver) {
-      ctx.fillStyle = 'rgba(7,9,13,0.78)';
-      ctx.fillRect(0, 0, W, H);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f1f5f9';
-      ctx.font = '700 32px system-ui, sans-serif';
-      ctx.fillText('KERN GETROFFEN', W / 2, H / 2 - 18);
-      ctx.fillStyle = '#5eead4';
-      ctx.font = '600 18px system-ui, sans-serif';
-      ctx.fillText(`Score: ${score} · Welle ${wave}`, W / 2, H / 2 + 16);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '500 14px system-ui, sans-serif';
-      ctx.fillText('Klick oder Leertaste für Neustart', W / 2, H / 2 + 48);
-      ctx.textAlign = 'left';
+    if (!started && !gameOver) {
+      const best = typeof getBest === 'function' ? getBest() : 0;
+      drawOverlayCard(ctx, W, H, {
+        title: 'Orbit Guard',
+        subtitle: best > 0 ? `Rekord: ${best}` : 'Planetary Shield',
+        hint: 'Maus / ← → drehen · Schildmitte = Perfect Parry Konter · Space = Puls',
+        accent: '#5eead4',
+      });
+    } else if (gameOver) {
+      const best = Math.max(score, typeof getBest === 'function' ? getBest() : 0);
+      drawOverlayCard(ctx, W, H, {
+        title: 'Kern Getroffen',
+        subtitle: `Score ${score} · Welle ${wave} · Best ${best}`,
+        hint: 'Leertaste oder Klick für Neustart',
+        accent: '#5eead4',
+      });
     }
 
     ctx.restore();
@@ -306,27 +765,68 @@ export function mountOrbitGuard(container, { onScore, sound }) {
 
   function loop(now) {
     if (!lastTime) lastTime = now;
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    const frameDt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
-    update(dt);
-    draw();
+
+    if (!paused) {
+      accumulator += frameDt;
+      while (accumulator >= FIXED_DT) {
+        physicsStep(FIXED_DT);
+        accumulator -= FIXED_DT;
+      }
+    }
+
+    draw(accumulator / FIXED_DT);
     rafId = requestAnimationFrame(loop);
   }
 
   const onPointerMove = (e) => {
-    const r = canvas.getBoundingClientRect();
-    angle = Math.atan2(((e.clientY - r.top) / r.height) * H - CY, ((e.clientX - r.left) / r.width) * W - CX);
+    const pt = pointerToCanvas(e, canvas, W, H);
+    targetAngle = Math.atan2(pt.y - CY, pt.x - CX);
   };
+
   const onPointerDown = (e) => {
-    if (gameOver) { restart(); return; }
+    e.preventDefault();
+    if (gameOver) {
+      restart();
+      return;
+    }
     onPointerMove(e);
+    if (!started) {
+      started = true;
+      sound.click();
+      return;
+    }
+    // Clicking the shockwave HUD pill or right-clicking fires shockwave for mouse/touch users!
+    const pt = pointerToCanvas(e, canvas, W, H);
+    if (e.button === 2 || (pt.x < 165 && pt.y < 70)) {
+      triggerPulse();
+    }
   };
+
+  const onContextMenu = (e) => {
+    e.preventDefault();
+  };
+
   const onKeyDown = (e) => {
     const k = e.key.toLowerCase();
-    if (k === 'arrowleft' || k === 'a') keys.left = true;
-    if (k === 'arrowright' || k === 'd') keys.right = true;
-    if (k === ' ') { e.preventDefault(); triggerPulse(); }
+    if (k === 'arrowleft' || k === 'a') {
+      e.preventDefault();
+      keys.left = true;
+      if (!started && !gameOver) started = true;
+    } else if (k === 'arrowright' || k === 'd') {
+      e.preventDefault();
+      keys.right = true;
+      if (!started && !gameOver) started = true;
+    } else if (k === ' ') {
+      e.preventDefault();
+      if (!e.repeat) triggerPulse();
+    } else if (gameOver && k === 'enter') {
+      e.preventDefault();
+      restart();
+    }
   };
+
   const onKeyUp = (e) => {
     const k = e.key.toLowerCase();
     if (k === 'arrowleft' || k === 'a') keys.left = false;
@@ -335,6 +835,7 @@ export function mountOrbitGuard(container, { onScore, sound }) {
 
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
@@ -343,11 +844,20 @@ export function mountOrbitGuard(container, { onScore, sound }) {
 
   return {
     restart,
-    setPaused: (v) => { paused = v; },
+    setPaused: (v) => {
+      paused = Boolean(v);
+      if (paused) {
+        keys.left = false;
+        keys.right = false;
+      } else {
+        lastTime = 0;
+      }
+    },
     destroy: () => {
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     },

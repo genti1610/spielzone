@@ -4,40 +4,52 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>SpielZone</title>
-  <meta name="description" content="Browser-Spiele ohne Werbung.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0e12'/%3E%3Cpath d='M19 42L32 16l13 26-13-8z' fill='%235eead4'/%3E%3C/svg%3E">
+  <title>Arcade</title>
+  <meta name="description" content="Sofort spielbare Browser-Spiele ohne Werbung">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="site-header">
     <div class="header-inner">
-      <a class="brand" href="#top" aria-label="SpielZone Startseite">
-        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M5 17L12 4l7 13-7-4z" fill="currentColor"/>
-        </svg>
-        <span>SpielZone</span>
+      <a class="brand" href="#top" aria-label="Startseite">
+        <img src="assets/logo-mark.png" alt="" width="30" height="24" decoding="async">
       </a>
 
       <nav id="category-tabs" class="category-tabs" role="tablist" aria-label="Kategorien">
-        <button type="button" class="tab active" role="tab" aria-selected="true" data-category="all">Alle</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-category="arcade">Arcade</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-category="reflex">Reflex</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-category="puzzle">Merkspiel</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-category="multiplayer">2-Spieler</button>
-        <button type="button" class="tab" role="tab" aria-selected="false" data-category="favorites">Favoriten</button>
+        <button type="button" class="tab active" role="tab" aria-selected="true" tabindex="0" data-category="all">Alle</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="action">Action &amp; 3D</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="arena">Arena .io</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="puzzle">Puzzle</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="board">Brett &amp; Karten</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="arcade">Arcade</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="favorites">Favoriten</button>
       </nav>
 
       <div class="header-right">
         <div class="search-wrap" role="search">
-          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"/>
-            <path d="m20 20-3.5-3.5"/>
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
           </svg>
-          <input id="search-input" type="search" placeholder="Suchen…" aria-label="Spiele durchsuchen" autocomplete="off">
+          <input id="search-input" type="search" placeholder="Suchen" aria-label="Spiele durchsuchen" autocomplete="off" spellcheck="false">
+          <kbd id="search-kbd" class="search-kbd" aria-hidden="true">⌘K</kbd>
         </div>
-        <button id="random-btn" class="btn btn-secondary" type="button">Zufall</button>
-        <button id="global-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton umschalten" title="Ton an/aus">
+
+        <button id="random-btn" class="btn btn-secondary" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3h5v5"/>
+            <path d="M4 20 21 3"/>
+            <path d="M21 16v5h-5"/>
+            <path d="M15 15l6 6"/>
+            <path d="M4 4l5 5"/>
+          </svg>
+          <span>Zufall</span>
+        </button>
+
+        <button id="global-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton stummschalten" title="Ton umschalten">
           <span class="mute-icon" aria-hidden="true"></span>
         </button>
       </div>
@@ -48,51 +60,63 @@
     <section id="catalog" aria-label="Spielekatalog">
       <div id="game-grid" class="game-grid"></div>
       <div id="empty-state" class="empty-state hidden">
-        <p>Keine Spiele gefunden.</p>
+        <p class="empty-title">Keine Spiele gefunden</p>
+        <p class="empty-copy">Passe den Suchbegriff an oder wähle eine andere Kategorie</p>
         <button id="reset-filters-btn" class="btn btn-secondary" type="button">Filter zurücksetzen</button>
       </div>
     </section>
   </main>
 
-  <!-- Native modal game player -->
   <dialog id="player-dialog" class="player-dialog" aria-labelledby="player-title" closedby="any">
     <div class="player-shell">
       <header class="player-bar">
         <div class="player-info">
           <h1 id="player-title" class="player-title">Spiel</h1>
-          <span id="player-badge" class="badge">Arcade</span>
+          <span id="player-badge" class="player-meta">Arcade</span>
         </div>
 
         <div class="player-hud" aria-live="polite">
-          <div class="hud-pill">
+          <div class="hud-stat">
             <span class="hud-label">Score</span>
             <strong id="hud-score">0</strong>
           </div>
-          <div class="hud-pill">
+          <span class="hud-sep" aria-hidden="true"></span>
+          <div class="hud-stat">
             <span class="hud-label">Best</span>
             <strong id="hud-best">0</strong>
           </div>
         </div>
 
         <div class="player-controls">
-          <button id="player-fav-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Als Favorit markieren" title="Favorit">
-            <span aria-hidden="true">☆</span>
+          <button id="player-fav-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Favorit" title="Favorit">
+            <span class="icon-slot" aria-hidden="true"></span>
           </button>
-          <button id="player-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton umschalten" title="Ton an/aus">
-            <span class="mute-icon" aria-hidden="true"></span>
+          <button id="player-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton stummschalten" title="Ton (Shift+M)">
+            <span class="mute-icon icon-slot" aria-hidden="true"></span>
           </button>
           <button id="player-pause-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Pause" title="Pause (P)">
-            <span aria-hidden="true">⏸</span>
+            <span class="icon-slot" aria-hidden="true"></span>
           </button>
-          <button id="player-restart-btn" class="btn btn-icon" type="button" aria-label="Neu starten" title="Neu starten (R)">
-            <span aria-hidden="true">↻</span>
+          <button id="player-restart-btn" class="btn btn-icon" type="button" aria-label="Neu starten" title="Neustart (Shift+R)">
+            <span class="icon-slot" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+            </span>
           </button>
-          <button id="player-fullscreen-btn" class="btn btn-icon" type="button" aria-label="Vollbild" title="Vollbild (F)">
-            <span aria-hidden="true">⛶</span>
+          <button id="player-fullscreen-btn" class="btn btn-icon" type="button" aria-label="Vollbild" title="Vollbild (Shift+F)">
+            <span class="icon-slot" aria-hidden="true"></span>
           </button>
+          <span class="controls-sep" aria-hidden="true"></span>
           <form method="dialog">
             <button id="player-close-btn" class="btn btn-icon btn-close" type="submit" aria-label="Spiel schließen" title="Schließen (Esc)">
-              <span aria-hidden="true">✕</span>
+              <span class="icon-slot" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 6 6 18"/>
+                  <path d="m6 6 12 12"/>
+                </svg>
+              </span>
             </button>
           </form>
         </div>
@@ -101,14 +125,27 @@
       <div id="player-stage" class="player-stage">
         <div id="game-mount" class="game-mount"></div>
         <div id="pause-overlay" class="pause-overlay hidden" role="status">
-          <p class="pause-title">Pausiert</p>
-          <button id="resume-btn" class="btn btn-primary" type="button">Weiterspielen</button>
+          <div class="pause-panel">
+            <p class="pause-title">Pausiert</p>
+            <div class="pause-actions">
+              <button id="resume-btn" class="btn btn-primary" type="button">Weiterspielen</button>
+              <button id="pause-restart-btn" class="btn btn-secondary" type="button">Neu starten</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <footer class="player-footer">
         <p id="player-controls-hint" class="controls-hint"></p>
-        <p class="muted shortcuts-hint"><kbd>P</kbd> Pause · <kbd>R</kbd> Neustart · <kbd>F</kbd> Vollbild · <kbd>Esc</kbd> Schließen</p>
+        <p class="shortcuts-hint">
+          <span><kbd>P</kbd> Pause</span>
+          <span class="hint-dot" aria-hidden="true">·</span>
+          <span><kbd>Shift</kbd>+<kbd>R</kbd> Neustart</span>
+          <span class="hint-dot" aria-hidden="true">·</span>
+          <span><kbd>Shift</kbd>+<kbd>F</kbd> Vollbild</span>
+          <span class="hint-dot" aria-hidden="true">·</span>
+          <span><kbd>Esc</kbd> Schließen</span>
+        </p>
       </footer>
     </div>
   </dialog>
