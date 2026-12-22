@@ -46,6 +46,7 @@ export const games = [
     online: { min: 2, max: 8, mode: 'game' },
     mount: mountKistenkampf,
     coverSvg: covers.kistenkampf,
+    preview: 'assets/previews/kistenkampf.mp4',
   },
   {
     id: 'chess-royal',
@@ -58,6 +59,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountChessRoyal,
     coverSvg: covers.chessRoyal,
+    preview: 'assets/previews/chess-royal.mp4',
   },
   {
     id: 'rasterbau',
@@ -70,6 +72,7 @@ export const games = [
     online: RACE,
     mount: mountRasterbau,
     coverSvg: covers.rasterbau,
+    preview: 'assets/previews/rasterbau.mp4',
   },
   {
     id: 'word-agents',
@@ -82,6 +85,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountWordAgents,
     coverSvg: covers.wordAgents,
+    preview: 'assets/previews/word-agents.mp4',
   },
   {
     id: 'scribble',
@@ -94,6 +98,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountScribble,
     coverSvg: covers.scribble,
+    preview: 'assets/previews/scribble.mp4',
   },
   {
     id: 'stadt-land',
@@ -106,6 +111,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountStadtLand,
     coverSvg: covers.stadtLand,
+    preview: 'assets/previews/stadt-land.mp4',
   },
   {
     id: 'stapelwerk',
@@ -118,6 +124,7 @@ export const games = [
     online: { min: 2, max: 6, mode: 'game' },
     mount: mountStapelwerk,
     coverSvg: covers.stapelwerk,
+    preview: 'assets/previews/stapelwerk.mp4',
   },
   {
     id: 'schlangenrevier',
@@ -130,6 +137,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountSchlangenrevier,
     coverSvg: covers.schlangenrevier,
+    preview: 'assets/previews/schlangenrevier.mp4',
   },
   {
     id: 'snake-lab',
@@ -142,6 +150,7 @@ export const games = [
     online: { min: 2, max: 8, mode: 'game' },
     mount: mountSnakeLab,
     coverSvg: covers.snakeLab,
+    preview: 'assets/previews/snake-lab.mp4',
   },
   {
     id: 'zellkampf',
@@ -154,6 +163,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountZellkampf,
     coverSvg: covers.zellkampf,
+    preview: 'assets/previews/zellkampf.mp4',
   },
   {
     id: 'kartensturm',
@@ -166,6 +176,7 @@ export const games = [
     online: { min: 2, max: 4, mode: 'game' },
     mount: mountKartensturm,
     coverSvg: covers.kartensturm,
+    preview: 'assets/previews/kartensturm.mp4',
   },
   {
     id: 'ludo-club',
@@ -178,6 +189,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountLudoClub,
     coverSvg: covers.ludoClub,
+    preview: 'assets/previews/ludo-club.mp4',
   },
   {
     id: 'wuestensprint',
@@ -190,6 +202,7 @@ export const games = [
     online: RACE,
     mount: mountWuestensprint,
     coverSvg: covers.wuestensprint,
+    preview: 'assets/previews/wuestensprint.mp4',
   },
   {
     id: 'gravity-flip',
@@ -202,6 +215,7 @@ export const games = [
     online: RACE,
     mount: mountGravityFlip,
     coverSvg: covers.gravityFlip,
+    preview: 'assets/previews/gravity-flip.mp4',
   },
   {
     id: 'neon-drift',
@@ -214,6 +228,7 @@ export const games = [
     online: RACE,
     mount: mountNeonDrift,
     coverSvg: covers.neonDrift,
+    preview: 'assets/previews/neon-drift.mp4',
   },
   {
     id: 'prism-break',
@@ -226,6 +241,7 @@ export const games = [
     online: RACE,
     mount: mountPrismBreak,
     coverSvg: covers.prismBreak,
+    preview: 'assets/previews/prism-break.mp4',
   },
   {
     id: 'orbit-guard',
@@ -238,6 +254,7 @@ export const games = [
     online: RACE,
     mount: mountOrbitGuard,
     coverSvg: covers.orbitGuard,
+    preview: 'assets/previews/orbit-guard.mp4',
   },
   {
     id: 'hex-snake',
@@ -250,6 +267,7 @@ export const games = [
     online: RACE,
     mount: mountHexSnake,
     coverSvg: covers.hexSnake,
+    preview: 'assets/previews/hex-snake.mp4',
   },
   {
     id: 'cyber-duel',
@@ -262,6 +280,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     mount: mountCyberDuel,
     coverSvg: covers.cyberDuel,
+    preview: 'assets/previews/cyber-duel.mp4',
   },
   {
     id: 'signalfolge',
@@ -274,5 +293,6 @@ export const games = [
     online: RACE,
     mount: mountSignalfolge,
     coverSvg: covers.signalfolge,
+    preview: 'assets/previews/signalfolge.mp4',
   },
 ];

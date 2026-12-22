@@ -1,0 +1,82 @@
+/* Hover video previews for game cards. Loaded after styles.css; relies on literals + var(--ease, …). */
+
+.game-card .media {
+  position: relative;
+}
+
+.game-card .media > video.card-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: #0a0b0f;
+  transition: opacity 220ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.game-card.is-preview-playing .media > video.card-preview {
+  opacity: 1;
+}
+
+/* While the clip plays, the centered play chip would only cover the action. */
+.game-card.is-preview-playing .play-chip {
+  opacity: 0;
+}
+
+/* Subtle "Vorschau" glass chip, bottom right inside the cover. */
+.preview-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(8, 9, 13, 0.6);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.preview-badge svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .game-card.has-preview:hover .preview-badge {
+    opacity: 1;
+  }
+
+  .game-card.has-preview.is-preview-playing .preview-badge,
+  .game-card.has-preview.is-preview-playing:hover .preview-badge {
+    opacity: 0;
+  }
+}
+
+/* Never advertise previews on touch/coarse pointers or with reduced motion. */
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .game-card .preview-badge {
+    display: none;
+  }
+}

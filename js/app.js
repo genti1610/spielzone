@@ -1,6 +1,7 @@
 import { games, categories } from './games/index.js';
 import { sound } from './sound.js';
 import { createLobby, parseRoomHash } from './net/lobby.js';
+import { attachCardPreview } from './previews.js';
 
 const STORAGE_BEST = 'spielzone_best';
 const STORAGE_FAVS = 'spielzone_favs';
@@ -32,6 +33,7 @@ const ICON_SOUND_ON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="non
 const ICON_SOUND_OFF = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>`;
 const ICON_PAUSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>`;
 const ICON_PLAY = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
+const ICON_PLAY_FILL = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="8 5 19 12 8 19"/></svg>`;
 const ICON_MAXIMIZE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>`;
 const ICON_MINIMIZE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>`;
 
@@ -71,6 +73,9 @@ const els = {
   randomBtn: document.getElementById('random-btn'),
   globalMuteBtn: document.getElementById('global-mute-btn'),
   categoryTabs: document.getElementById('category-tabs'),
+  spotlight: document.getElementById('spotlight'),
+  catalogTitle: document.getElementById('catalog-title'),
+  catalogCount: document.getElementById('catalog-count'),
   gameGrid: document.getElementById('game-grid'),
   emptyState: document.getElementById('empty-state'),
   emptyTitle: document.getElementById('empty-title'),
@@ -216,83 +221,30 @@ function toggleFavorite(gameId) {
   next.focus({ preventScroll: true });
 }
 
-function attachCardTilt(card) {
-  let rafId = 0;
-  let pointerX = 0;
-  let pointerY = 0;
-
-  const applyTilt = () => {
-    rafId = 0;
-    const rect = card.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const px = Math.min(1, Math.max(0, (pointerX - rect.left) / rect.width));
-    const py = Math.min(1, Math.max(0, (pointerY - rect.top) / rect.height));
-    const ry = (px - 0.5) * 9; // capped strictly to ±4.5deg
-    const rx = (0.5 - py) * 9; // capped strictly to ±4.5deg
-    card.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
-    card.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
-    card.style.setProperty('--shine-x', `${(px * 100).toFixed(1)}%`);
-    card.style.setProperty('--shine-y', `${(py * 100).toFixed(1)}%`);
-  };
-
-  card.addEventListener('pointerenter', (e) => {
-    if (reducedMotionQuery.matches || e.pointerType === 'touch') return;
-    card.classList.add('is-tilting');
-  });
-
-  card.addEventListener('pointermove', (e) => {
-    if (reducedMotionQuery.matches || e.pointerType === 'touch') return;
-    if (!card.classList.contains('is-tilting')) card.classList.add('is-tilting');
-    pointerX = e.clientX;
-    pointerY = e.clientY;
-    if (!rafId) rafId = requestAnimationFrame(applyTilt);
-  });
-
-  const resetTilt = () => {
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = 0;
-    }
-    card.classList.remove('is-tilting');
-    card.style.setProperty('--rx', '0deg');
-    card.style.setProperty('--ry', '0deg');
-  };
-
-  card.addEventListener('pointerleave', resetTilt);
-  card.addEventListener('pointercancel', resetTilt);
-}
-
 function metaParts(game) {
   return [getCategoryLabel(game.category), game.players, game.online && 'Online'].filter(Boolean);
 }
 
-function createCard(game, variantClass = '') {
-  const article = document.createElement('article');
-  article.className = variantClass ? `game-card ${variantClass}` : 'game-card';
-  article.dataset.gameId = game.id;
-
-  const media = document.createElement('div');
-  media.className = 'media';
-  media.innerHTML = game.coverSvg || '';
-  const svg = media.querySelector('svg');
+// A cover SVG always fills its artwork box edge to edge.
+function mountCover(container, game) {
+  container.innerHTML = game.coverSvg || '';
+  const svg = container.querySelector('svg');
   if (svg && !svg.hasAttribute('preserveAspectRatio')) {
     svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
   }
+}
 
-  const body = document.createElement('div');
-  body.className = 'card-body';
+function createCard(game) {
+  const article = document.createElement('article');
+  article.className = 'game-card';
+  article.dataset.gameId = game.id;
 
-  const top = document.createElement('div');
-  top.className = 'card-top';
+  // Artwork with overlay badges; badges let clicks fall through to the card trigger.
+  const media = document.createElement('div');
+  media.className = 'media';
+  mountCover(media, game);
 
-  const h3 = document.createElement('h3');
-  const trigger = document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'card-play-trigger';
-  trigger.textContent = game.title;
-  trigger.addEventListener('click', () => openGame(game.id));
-  h3.appendChild(trigger);
-
+  // Every game offers online play, so a badge on each card would only add noise.
   const favBtn = document.createElement('button');
   favBtn.type = 'button';
   favBtn.className = 'fav-btn';
@@ -305,9 +257,36 @@ function createCard(game, variantClass = '') {
     e.stopPropagation();
     toggleFavorite(game.id);
   });
+  media.appendChild(favBtn);
 
-  top.append(h3, favBtn);
-  body.appendChild(top);
+  const bestVal = state.best[game.id] || 0;
+  if (bestVal > 0) {
+    article.classList.add('has-best');
+    const record = document.createElement('span');
+    record.className = 'best-readout';
+    const strong = document.createElement('strong');
+    strong.textContent = bestVal.toLocaleString('de-DE');
+    record.append('Rekord ', strong);
+    media.appendChild(record);
+  }
+
+  const chip = document.createElement('span');
+  chip.className = 'play-chip';
+  chip.setAttribute('aria-hidden', 'true');
+  chip.innerHTML = ICON_PLAY_FILL;
+  media.appendChild(chip);
+
+  const body = document.createElement('div');
+  body.className = 'card-body';
+
+  const h3 = document.createElement('h3');
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'card-play-trigger';
+  trigger.textContent = game.title;
+  trigger.addEventListener('click', () => openGame(game.id));
+  h3.appendChild(trigger);
+  body.appendChild(h3);
 
   if (game.subtitle) {
     const sub = document.createElement('p');
@@ -316,54 +295,73 @@ function createCard(game, variantClass = '') {
     body.appendChild(sub);
   }
 
-  const meta = document.createElement('div');
-  meta.className = 'card-meta';
-
-  const metaLeft = document.createElement('span');
-  metaLeft.className = 'meta-left';
-  // "Arcade · 1–12P · Online". Narrow cards drop the category (styles.css).
-  metaParts(game).forEach((text, i) => {
-    const part = document.createElement('span');
-    if (i === 0) part.className = 'meta-cat';
-    else {
-      const dot = document.createElement('span');
-      dot.className = 'meta-dot';
-      dot.setAttribute('aria-hidden', 'true');
-      dot.textContent = '·';
-      metaLeft.appendChild(dot);
-    }
-    part.textContent = text;
-    metaLeft.appendChild(part);
-  });
-
-  const metaRight = document.createElement('span');
-  metaRight.className = 'meta-right';
-
-  const bestVal = state.best[game.id] || 0;
-  if (bestVal > 0) {
-    article.classList.add('has-best');
-    const recSpan = document.createElement('span');
-    recSpan.className = 'best-readout';
-    const strong = document.createElement('strong');
-    strong.textContent = bestVal.toLocaleString('de-DE');
-    recSpan.append('Rekord ', strong);
-    metaRight.appendChild(recSpan);
-  }
-
-  if (variantClass) {
-    const playCue = document.createElement('span');
-    playCue.className = 'play-affordance';
-    playCue.setAttribute('aria-hidden', 'true');
-    playCue.innerHTML = 'Spielen <kbd>↵</kbd>';
-    metaRight.appendChild(playCue);
-  }
-
-  meta.append(metaLeft, metaRight);
-  body.appendChild(meta);
-
   article.append(media, body);
-  attachCardTilt(article);
+  attachCardPreview(article, game);
   return article;
+}
+
+// Spotlight hero: one featured game, one surface. Text left, artwork bleeding in from the right.
+function featuredGame() {
+  return games.find((g) => g.featured === 'lead') || games[0] || null;
+}
+
+function createSpotlightHero(game) {
+  const hero = document.createElement('article');
+  hero.className = 'spotlight-hero';
+
+  const body = document.createElement('div');
+  body.className = 'spotlight-body';
+
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'spotlight-eyebrow';
+  eyebrow.textContent = 'Empfohlen';
+
+  const title = document.createElement('h2');
+  title.className = 'spotlight-title';
+  title.textContent = game.title;
+
+  const meta = document.createElement('p');
+  meta.className = 'spotlight-meta';
+  meta.textContent = metaParts(game).join(' · ');
+
+  const cta = document.createElement('button');
+  cta.type = 'button';
+  cta.className = 'spotlight-cta';
+  cta.innerHTML = `${ICON_PLAY_FILL}<span>Jetzt spielen</span>`;
+  cta.addEventListener('click', () => openGame(game.id));
+
+  body.append(eyebrow, title);
+  if (game.subtitle) {
+    const subtitle = document.createElement('p');
+    subtitle.className = 'spotlight-subtitle';
+    subtitle.textContent = game.subtitle;
+    body.appendChild(subtitle);
+  }
+  body.append(meta, cta);
+
+  const art = document.createElement('div');
+  art.className = 'spotlight-art';
+  art.setAttribute('aria-hidden', 'true');
+  mountCover(art, game);
+
+  hero.append(body, art);
+  return hero;
+}
+
+// Only the unfiltered "Alle" view with an empty search shows the featured hero.
+function renderSpotlight() {
+  const host = els.spotlight;
+  if (!host) return;
+  const game = featuredGame();
+  if (state.category !== 'all' || state.query.trim() || !game) {
+    host.classList.add('hidden');
+    return;
+  }
+  if (host.dataset.gameId !== game.id) {
+    host.replaceChildren(createSpotlightHero(game));
+    host.dataset.gameId = game.id;
+  }
+  host.classList.remove('hidden');
 }
 
 // "blocke" finds "Blöcke", "wuste" finds "Wüste".
@@ -402,71 +400,50 @@ function renderEmptyState() {
   els.resetFiltersBtn.textContent = noFavorites ? 'Alle Spiele anzeigen' : 'Filter zurücksetzen';
 }
 
+// Flat catalog: always the registry order; the featured game also stays in the grid.
 function buildCatalogOrder(list) {
-  const isShowcaseMode = state.category === 'all' && !state.query.trim();
-  if (!isShowcaseMode || list.length === 0) {
-    return list.map((game) => ({ game, variant: '' }));
-  }
-
-  const hasExplicitFeatured = list.some((g) => Boolean(g.featured));
-  let showcase = [];
-  let remaining = [];
-
-  if (hasExplicitFeatured) {
-    const leads = list.filter((g) => g.featured === 'lead');
-    const others = list.filter((g) => g.featured && g.featured !== 'lead');
-    showcase = [...leads, ...others];
-    remaining = list.filter((g) => !g.featured);
-  } else if (list.length >= 3) {
-    showcase = list.slice(0, 3);
-    remaining = list.slice(3);
-  } else {
-    return list.map((game) => ({ game, variant: '' }));
-  }
-
-  const entries = [];
-  if (showcase.length === 1) {
-    entries.push({ game: showcase[0], variant: 'is-featured-banner' });
-  } else if (showcase.length === 2) {
-    entries.push({ game: showcase[0], variant: 'is-featured-split-lead' });
-    entries.push({ game: showcase[1], variant: 'is-featured-split-sub' });
-  } else if (showcase.length === 4) {
-    entries.push({ game: showcase[0], variant: 'is-featured-half' });
-    entries.push({ game: showcase[1], variant: 'is-featured-half' });
-    entries.push({ game: showcase[2], variant: 'is-featured-wide' });
-    entries.push({ game: showcase[3], variant: 'is-featured-wide' });
-  } else {
-    // Standard 3-card asymmetric Console Showcase (6-col 2-row flagship + two stacked 6-col wide modules)
-    entries.push({ game: showcase[0], variant: 'is-featured-lead' });
-    entries.push({ game: showcase[1], variant: 'is-featured-wide' });
-    entries.push({ game: showcase[2], variant: 'is-featured-wide' });
-    for (let i = 3; i < showcase.length; i++) {
-      remaining.unshift(showcase[i]);
-    }
-  }
-
-  for (const game of remaining) {
-    entries.push({ game, variant: '' });
-  }
-  return entries;
+  return list;
 }
 
+function catalogTitleText() {
+  if (state.query.trim()) return 'Suchergebnisse';
+  if (state.category === 'all') return 'Alle Spiele';
+  if (state.category === 'favorites') return 'Favoriten';
+  return getCategoryLabel(state.category);
+}
+
+let hasRenderedCatalog = false;
+
 function renderCatalog() {
+  renderSpotlight();
+
   const list = getFilteredGames();
+  els.catalogTitle.textContent = catalogTitleText();
+  els.catalogCount.textContent = `${list.length} ${list.length === 1 ? 'Spiel' : 'Spiele'}`;
+
   els.gameGrid.innerHTML = '';
+  els.gameGrid.classList.remove('is-entering');
+
   if (list.length === 0) {
+    hasRenderedCatalog = true;
     renderEmptyState();
     els.emptyState.classList.remove('hidden');
     return;
   }
   els.emptyState.classList.add('hidden');
 
-  const ordered = buildCatalogOrder(list);
+  // Staggered fade-up only on the first paint, never on search/category re-renders.
+  const animate = !hasRenderedCatalog && !reducedMotionQuery.matches;
+  hasRenderedCatalog = true;
+
   const frag = document.createDocumentFragment();
-  for (const { game, variant } of ordered) {
-    frag.appendChild(createCard(game, variant));
-  }
+  buildCatalogOrder(list).forEach((game, index) => {
+    const card = createCard(game);
+    if (animate) card.style.setProperty('--i', String(Math.min(index, 14)));
+    frag.appendChild(card);
+  });
   els.gameGrid.appendChild(frag);
+  if (animate) els.gameGrid.classList.add('is-entering');
 }
 
 function setScore(score) {

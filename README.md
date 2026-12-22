@@ -32,6 +32,8 @@ Technik: `server/worker.js` (ein Durable Object pro Raum als reines Relais, kein
 
 ## Portal
 
+- Startseite: Spotlight-Hero mit einem empfohlenen Spiel, darunter ein kompaktes Kartenraster (5/4/3/2 Spalten)
+- Am Desktop: Beim Hovern über eine Karte spielt eine kurze stumme Gameplay-Vorschau (`assets/previews/<id>.mp4`, lädt erst beim ersten Hover; nicht bei reduzierter Bewegung, Save-Data oder Touch)
 - Suche, Kategorien, Favoriten, Zufallsspiel und Bestwerte (alles nur im `localStorage` des Geräts)
 - Jedes Spiel hat einen eigenen Link, z. B. `#/stapelwerk`. Die Zurück-Taste schließt das Spiel.
 - Am Smartphone: kompaktes Zweier-Raster und Vollbild-Player

@@ -14,6 +14,13 @@ In den 16 bisherigen wurden Touch-Bedienung, Hochformat-Layouts und Startzustän
   Schlangenrevier, Snake Lab, Zellkampf, Cyber Duel. `race`: die Einzelspieler-Spiele.
 - Kosten im Free-Plan: eingehende WebSocket-Nachrichten zählen 20:1 gegen das Tageslimit an Anfragen.
 
+### Home-Screen (Obsidian Arcade, 12/2026)
+
+- Aufbau: `#spotlight` (ein fester Hero: `featured: 'lead'` aus `js/games/index.js`, sonst das erste Spiel; nur bei Kategorie `all` ohne Suche) über `.catalog-head` (`#catalog-title`/`#catalog-count`) und dem flachen `#game-grid` (5/4/3/2 Spalten, direkte Kinder sind die Karten).
+- Karten: `article.game-card[data-game-id]` → `.media` (Cover-SVG, Overlays `.fav-btn`, `.best-readout`, `.play-chip`) + `.card-body` (Titel-Button `.card-play-trigger`, `.card-subtitle`). Kein Tilt, keine Außenbox, keine Meta-Zeile; `metaParts()` bleibt für Suche und Player.
+- Hover-Vorschauen: `js/previews.js` (`attachCardPreview(card, game)` in `createCard`, nach `coverSvg`-Hook), Styles in `js/previews.css` (nach `styles.css` geladen), Clips unter `assets/previews/<id>.mp4` (560×350, H.264/yuv420p, stumm, 3,6–4,4 s, ~1,2 MB gesamt; Registry-Feld `preview` in `js/games/index.js`). Nur bei `(hover: hover) and (pointer: fine)`, nicht bei `prefers-reduced-motion: reduce` oder Save-Data; 400 ms Hover-Intent, ein aktives Video global, `preload="none"`, Video erst beim ersten Hover erzeugt, Fehler/Timeout fallen still aufs Cover zurück. `is-preview-playing` blendet das Video über dem Cover ein (`.preview-badge` als Indikator).
+- Tokens stehen in `:root` in `styles.css`.
+
 ### Portal (fertig, im Headless-Chromium durchgetestet)
 
 - Smartphone: Katalog zweispaltig; Player bildschirmfüllend mit einzeiliger Leiste (Safe-Areas, `100dvh`).

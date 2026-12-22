@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#111215">
+  <meta name="theme-color" content="#0a0b0f">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,6 +16,7 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="js/previews.css">
   <link rel="stylesheet" href="js/net/online.css">
 </head>
 <body>
@@ -46,7 +47,7 @@
           <kbd id="search-kbd" class="search-kbd" aria-hidden="true">⌘K</kbd>
         </div>
 
-        <button id="random-btn" class="btn btn-secondary" type="button" aria-label="Zufälliges Spiel">
+        <button id="random-btn" class="btn btn-ghost" type="button" aria-label="Zufälliges Spiel">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M16 3h5v5"/>
             <path d="M4 20 21 3"/>
@@ -66,6 +67,13 @@
 
   <main id="top" class="container">
     <section id="catalog" aria-label="Spielekatalog">
+      <section id="spotlight" class="spotlight hidden" aria-label="Empfohlenes Spiel"></section>
+
+      <div class="catalog-head">
+        <h2 id="catalog-title" class="catalog-title">Alle Spiele</h2>
+        <p id="catalog-count" class="catalog-count" aria-live="polite"></p>
+      </div>
+
       <div id="game-grid" class="game-grid"></div>
       <div id="empty-state" class="empty-state hidden">
         <p id="empty-title" class="empty-title">Keine Spiele gefunden</p>
