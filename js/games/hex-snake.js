@@ -1,6 +1,6 @@
-// Turbo Snake — Smooth Snake with wrap portals, boost & golden apples
+// Turbo Snake — Level obstacle stages, smooth eyes, combo timer & exponential speed
 export function mountHexSnake(container, { onScore, sound }) {
-  const COLS = 24;
+  const COLS = 26;
   const ROWS = 18;
   const CELL = 26;
   const W = COLS * CELL;
@@ -12,12 +12,30 @@ export function mountHexSnake(container, { onScore, sound }) {
   container.appendChild(canvas);
   const ctx = canvas.getContext('2d');
 
+  // Stage obstacle maps (x, y) — safe center spawn kept open
+  function wallsForStage(stage) {
+    const out = [];
+    if (stage >= 2) {
+      for (let x = 9; x <= 16; x++) out.push({ x, y: 4 });
+    }
+    if (stage >= 3) {
+      for (let x = 9; x <= 16; x++) out.push({ x, y: 13 });
+    }
+    if (stage >= 4) {
+      for (let y = 6; y <= 11; y++) { out.push({ x: 4, y }); out.push({ x: 21, y }); }
+    }
+    return out;
+  }
+
   let snake = [];
+  let walls = [];
+  let stage = 1;
   let dir = { x: 1, y: 0 };
   let nextDir = { x: 1, y: 0 };
   let apple = null;
   let gold = null;
   let goldTimer = 0;
+  let slowTimer = 0;
   let boost = false;
   let score = 0;
   let tickAcc = 0;
@@ -27,24 +45,32 @@ export function mountHexSnake(container, { onScore, sound }) {
   let lastTime = 0;
   let touchStart = null;
 
+  function isBlocked(x, y) {
+    return snake.some((s) => s.x === x && s.y === y) || walls.some((w) => w.x === x && w.y === y);
+  }
+
   function randomEmpty() {
-    while (true) {
+    for (let tries = 0; tries < 200; tries++) {
       const p = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) };
-      if (!snake.some((s) => s.x === p.x && s.y === p.y)) return p;
+      if (!isBlocked(p.x, p.y)) return p;
     }
+    return { x: 1, y: 1 };
   }
 
   function restart() {
+    stage = 1;
+    walls = wallsForStage(stage);
     snake = [
-      { x: 6, y: 9 },
-      { x: 5, y: 9 },
-      { x: 4, y: 9 },
+      { x: 13, y: 9 },
+      { x: 12, y: 9 },
+      { x: 11, y: 9 },
     ];
     dir = { x: 1, y: 0 };
     nextDir = { x: 1, y: 0 };
     apple = randomEmpty();
     gold = null;
     goldTimer = 0;
+    slowTimer = 0;
     score = 0;
     tickAcc = 0;
     gameOver = false;
@@ -58,7 +84,7 @@ export function mountHexSnake(container, { onScore, sound }) {
       y: (snake[0].y + dir.y + ROWS) % ROWS,
     };
 
-    if (snake.some((s) => s.x === head.x && s.y === head.y)) {
+    if (isBlocked(head.x, head.y)) {
       gameOver = true;
       sound.gameover();
       return;
@@ -67,20 +93,32 @@ export function mountHexSnake(container, { onScore, sound }) {
     snake.unshift(head);
 
     if (head.x === apple.x && head.y === apple.y) {
-      score += 10;
+      score += 10 * stage;
+      const newStage = Math.min(4, 1 + Math.floor(score / 120));
+      if (newStage > stage) {
+        stage = newStage;
+        walls = wallsForStage(stage).filter((w) => !snake.some((s) => s.x === w.x && s.y === w.y));
+        sound.powerup();
+      } else {
+        sound.score();
+      }
       onScore(score);
-      sound.score();
       apple = randomEmpty();
-      if (!gold && Math.random() < 0.28) {
-        gold = randomEmpty();
-        goldTimer = 7.5;
+      if (!gold && Math.random() < 0.3) {
+        gold = { ...randomEmpty(), kind: Math.random() < 0.4 ? 'slow' : 'gold' };
+        goldTimer = 7;
       }
     } else if (gold && head.x === gold.x && head.y === gold.y) {
-      score += 40;
+      if (gold.kind === 'slow') {
+        slowTimer = 6;
+        score += 25;
+      } else {
+        score += 50;
+        snake.push({ ...snake[snake.length - 1] });
+      }
       onScore(score);
       sound.powerup();
       gold = null;
-      snake.push({ ...snake[snake.length - 1] });
     } else {
       snake.pop();
     }
@@ -89,6 +127,110 @@ export function mountHexSnake(container, { onScore, sound }) {
   function setDir(x, y) {
     if (x === -dir.x && y === -dir.y) return;
     nextDir = { x, y };
+  }
+
+  function update(dt) {
+    if (paused || gameOver) return;
+    if (gold) {
+      goldTimer -= dt;
+      if (goldTimer <= 0) gold = null;
+    }
+    if (slowTimer > 0) slowTimer = Math.max(0, slowTimer - dt);
+
+    const baseRate = Math.min(18, 7.5 * Math.pow(1.12, stage - 1) + score / 280);
+    const rate = slowTimer > 0 ? baseRate * 0.68 : boost ? baseRate * 1.6 : baseRate;
+    const interval = 1 / rate;
+    tickAcc += dt;
+    while (tickAcc >= interval) {
+      tickAcc -= interval;
+      step();
+      if (gameOver) break;
+    }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#091214';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= W; x += CELL) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y <= H; y += CELL) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Walls
+    ctx.fillStyle = '#334155';
+    for (const w of walls) {
+      ctx.beginPath();
+      ctx.roundRect(w.x * CELL + 1, w.y * CELL + 1, CELL - 2, CELL - 2, 4);
+      ctx.fill();
+    }
+
+    // Apple
+    if (apple) {
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(apple.x * CELL + CELL / 2, apple.y * CELL + CELL / 2, CELL * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bonus / Slow crystal
+    if (gold) {
+      ctx.fillStyle = gold.kind === 'slow' ? '#38bdf8' : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(gold.x * CELL + CELL / 2, gold.y * CELL + CELL / 2, CELL * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Snake body
+    snake.forEach((s, i) => {
+      const t = i / Math.max(1, snake.length);
+      ctx.fillStyle = i === 0 ? '#f1f5f9' : `rgba(94,234,212,${1 - t * 0.55})`;
+      ctx.beginPath();
+      ctx.roundRect(s.x * CELL + 2, s.y * CELL + 2, CELL - 4, CELL - 4, 6);
+      ctx.fill();
+    });
+
+    // Head eyes tracking direction
+    const h = snake[0];
+    if (h) {
+      const hx = h.x * CELL + CELL / 2 + dir.x * 5;
+      const hy = h.y * CELL + CELL / 2 + dir.y * 5;
+      ctx.fillStyle = '#091214';
+      ctx.beginPath();
+      ctx.arc(hx - dir.y * 4, hy + dir.x * 4, 2.3, 0, Math.PI * 2);
+      ctx.arc(hx + dir.y * 4, hy - dir.x * 4, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(241,245,249,0.75)';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillText(`Stage ${stage}${slowTimer > 0 ? ' · SLOW' : ''}`, 12, 20);
+
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(7,9,13,0.78)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '700 34px system-ui, sans-serif';
+      ctx.fillText('GAME OVER', W / 2, H / 2 - 18);
+      ctx.fillStyle = '#5eead4';
+      ctx.font = '600 18px system-ui, sans-serif';
+      ctx.fillText(`Score: ${score} · Stage ${stage}`, W / 2, H / 2 + 16);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '500 14px system-ui, sans-serif';
+      ctx.fillText('Klick oder Leertaste für Neustart', W / 2, H / 2 + 48);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  function loop(now) {
+    if (!lastTime) lastTime = now;
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    draw();
+    rafId = requestAnimationFrame(loop);
   }
 
   const onKeyDown = (e) => {
@@ -100,16 +242,11 @@ export function mountHexSnake(container, { onScore, sound }) {
     else if (k === 'arrowdown' || k === 's') { e.preventDefault(); setDir(0, 1); }
     else if (gameOver && (k === ' ' || k === 'enter')) restart();
   };
-
-  const onKeyUp = (e) => {
-    if (e.key.toLowerCase() === 'shift') boost = false;
-  };
-
+  const onKeyUp = (e) => { if (e.key.toLowerCase() === 'shift') boost = false; };
   const onPointerDown = (e) => {
     if (gameOver) { restart(); return; }
     touchStart = { x: e.clientX, y: e.clientY };
   };
-
   const onPointerUp = (e) => {
     if (!touchStart) return;
     const dx = e.clientX - touchStart.x;
@@ -124,93 +261,6 @@ export function mountHexSnake(container, { onScore, sound }) {
   window.addEventListener('keyup', onKeyUp);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerup', onPointerUp);
-
-  function update(dt) {
-    if (paused || gameOver) return;
-    if (gold) {
-      goldTimer -= dt;
-      if (goldTimer <= 0) gold = null;
-    }
-    const baseRate = Math.min(16, 8 + score / 80);
-    const interval = 1 / (boost ? baseRate * 1.65 : baseRate);
-    tickAcc += dt;
-    while (tickAcc >= interval) {
-      tickAcc -= interval;
-      step();
-      if (gameOver) break;
-    }
-  }
-
-  function draw() {
-    ctx.fillStyle = '#071214';
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle grid
-    ctx.strokeStyle = 'rgba(94, 234, 212, 0.06)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= W; x += CELL) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-    }
-    for (let y = 0; y <= H; y += CELL) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-    }
-
-    // Apple
-    if (apple) {
-      ctx.fillStyle = '#fb7185';
-      ctx.shadowColor = '#fb7185';
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      ctx.arc(apple.x * CELL + CELL / 2, apple.y * CELL + CELL / 2, CELL * 0.36, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-
-    // Golden bonus
-    if (gold) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.shadowColor = '#fbbf24';
-      ctx.shadowBlur = 18;
-      ctx.beginPath();
-      ctx.arc(gold.x * CELL + CELL / 2, gold.y * CELL + CELL / 2, CELL * 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-
-    // Snake body
-    snake.forEach((s, i) => {
-      const t = i / Math.max(1, snake.length);
-      ctx.fillStyle = i === 0 ? '#eef2ff' : `rgba(94, 234, 212, ${1 - t * 0.55})`;
-      ctx.beginPath();
-      ctx.roundRect(s.x * CELL + 2, s.y * CELL + 2, CELL - 4, CELL - 4, 7);
-      ctx.fill();
-    });
-
-    if (gameOver) {
-      ctx.fillStyle = 'rgba(6,8,15,0.74)';
-      ctx.fillRect(0, 0, W, H);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#eef2ff';
-      ctx.font = '800 34px system-ui, sans-serif';
-      ctx.fillText('SELBSTKISS!', W / 2, H / 2 - 18);
-      ctx.fillStyle = '#5eead4';
-      ctx.font = '600 18px system-ui, sans-serif';
-      ctx.fillText(`Score: ${score}`, W / 2, H / 2 + 18);
-      ctx.fillStyle = '#9aa6c7';
-      ctx.font = '500 15px system-ui, sans-serif';
-      ctx.fillText('Klicken oder Leertaste zum Neustarten', W / 2, H / 2 + 50);
-      ctx.textAlign = 'left';
-    }
-  }
-
-  function loop(now) {
-    if (!lastTime) lastTime = now;
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
-    update(dt);
-    draw();
-    rafId = requestAnimationFrame(loop);
-  }
 
   restart();
   rafId = requestAnimationFrame(loop);

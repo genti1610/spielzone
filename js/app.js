@@ -3,21 +3,18 @@ import { sound } from './sound.js';
 
 const STORAGE_BEST = 'spielzone_best';
 const STORAGE_FAVS = 'spielzone_favs';
-const STORAGE_RECENT = 'spielzone_recent';
 
-const ICON_SOUND_ON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`;
-const ICON_SOUND_OFF = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+const ICON_SOUND_ON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`;
+const ICON_SOUND_OFF = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
 
 const state = {
   category: 'all',
   query: '',
-  sort: 'featured',
   activeGame: null,
   activeInstance: null,
   paused: false,
   best: loadJson(STORAGE_BEST, {}),
   favs: new Set(loadJson(STORAGE_FAVS, [])),
-  recent: loadJson(STORAGE_RECENT, []),
 };
 
 const els = {
@@ -25,11 +22,7 @@ const els = {
   randomBtn: document.getElementById('random-btn'),
   globalMuteBtn: document.getElementById('global-mute-btn'),
   categoryTabs: document.getElementById('category-tabs'),
-  sortSelect: document.getElementById('sort-select'),
-  recentSection: document.getElementById('recent-section'),
-  recentGrid: document.getElementById('recent-grid'),
   gameGrid: document.getElementById('game-grid'),
-  resultsCount: document.getElementById('results-count'),
   emptyState: document.getElementById('empty-state'),
   resetFiltersBtn: document.getElementById('reset-filters-btn'),
   dialog: document.getElementById('player-dialog'),
@@ -62,7 +55,7 @@ function saveJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // ignore storage quota errors
+    // ignore storage errors
   }
 }
 
@@ -75,15 +68,12 @@ function syncMuteButtons() {
 }
 
 function toggleFavorite(gameId) {
-  if (state.favs.has(gameId)) {
-    state.favs.delete(gameId);
-  } else {
-    state.favs.add(gameId);
-  }
+  if (state.favs.has(gameId)) state.favs.delete(gameId);
+  else state.favs.add(gameId);
   saveJson(STORAGE_FAVS, [...state.favs]);
   sound.click();
   syncPlayerFavButton();
-  renderAll();
+  renderCatalog();
 }
 
 function syncPlayerFavButton() {
@@ -91,11 +81,6 @@ function syncPlayerFavButton() {
   const isFav = state.favs.has(state.activeGame.id);
   els.playerFavBtn.setAttribute('aria-pressed', String(isFav));
   els.playerFavBtn.firstElementChild.textContent = isFav ? '★' : '☆';
-}
-
-function recordRecent(gameId) {
-  state.recent = [gameId, ...state.recent.filter((id) => id !== gameId)].slice(0, 4);
-  saveJson(STORAGE_RECENT, state.recent);
 }
 
 function createCard(game) {
@@ -106,7 +91,12 @@ function createCard(game) {
   media.className = 'media';
   media.innerHTML = game.coverSvg;
 
-  const header = document.createElement('header');
+  const body = document.createElement('div');
+  body.className = 'card-body';
+
+  const top = document.createElement('div');
+  top.className = 'card-top';
+
   const h3 = document.createElement('h3');
   const trigger = document.createElement('button');
   trigger.type = 'button';
@@ -114,22 +104,6 @@ function createCard(game) {
   trigger.textContent = game.title;
   trigger.addEventListener('click', () => openGame(game.id));
   h3.appendChild(trigger);
-
-  const badge = document.createElement('span');
-  badge.className = 'badge';
-  badge.textContent = categories[game.category] || game.category;
-  header.append(h3, badge);
-
-  const desc = document.createElement('p');
-  desc.textContent = game.description;
-
-  const footer = document.createElement('footer');
-  const record = document.createElement('span');
-  record.className = 'record-text';
-  const bestVal = state.best[game.id] || 0;
-  record.innerHTML = bestVal > 0
-    ? `Best: <strong>${bestVal.toLocaleString('de-DE')}</strong>`
-    : '—';
 
   const favBtn = document.createElement('button');
   favBtn.type = 'button';
@@ -143,14 +117,25 @@ function createCard(game) {
     toggleFavorite(game.id);
   });
 
-  footer.append(record, favBtn);
-  article.append(media, header, desc, footer);
+  top.append(h3, favBtn);
+
+  const meta = document.createElement('div');
+  meta.className = 'card-meta';
+  const catSpan = document.createElement('span');
+  catSpan.textContent = categories[game.category] || game.category;
+  const recSpan = document.createElement('span');
+  const bestVal = state.best[game.id] || 0;
+  recSpan.innerHTML = bestVal > 0 ? `Best <strong>${bestVal.toLocaleString('de-DE')}</strong>` : '';
+  meta.append(catSpan, recSpan);
+
+  body.append(top, meta);
+  article.append(media, body);
   return article;
 }
 
 function getFilteredGames() {
   const q = state.query.trim().toLowerCase();
-  let list = games.filter((g) => {
+  return games.filter((g) => {
     if (state.category === 'favorites' && !state.favs.has(g.id)) return false;
     if (state.category !== 'all' && state.category !== 'favorites' && g.category !== state.category) {
       return false;
@@ -158,45 +143,14 @@ function getFilteredGames() {
     if (!q) return true;
     return (
       g.title.toLowerCase().includes(q) ||
-      g.description.toLowerCase().includes(q) ||
       (categories[g.category] || '').toLowerCase().includes(q)
     );
   });
-
-  if (state.sort === 'title') {
-    list = [...list].sort((a, b) => a.title.localeCompare(b.title, 'de'));
-  } else if (state.sort === 'best') {
-    list = [...list].sort((a, b) => (state.best[b.id] || 0) - (state.best[a.id] || 0));
-  } else if (state.sort === 'recent') {
-    list = [...list].sort((a, b) => {
-      const ia = state.recent.indexOf(a.id);
-      const ib = state.recent.indexOf(b.id);
-      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-    });
-  }
-  return list;
-}
-
-function renderRecent() {
-  const recentGames = state.recent
-    .map((id) => games.find((g) => g.id === id))
-    .filter(Boolean);
-  if (recentGames.length === 0 || state.query.trim() || state.category !== 'all') {
-    els.recentSection.classList.add('hidden');
-    return;
-  }
-  els.recentSection.classList.remove('hidden');
-  els.recentGrid.innerHTML = '';
-  for (const game of recentGames) {
-    els.recentGrid.appendChild(createCard(game));
-  }
 }
 
 function renderCatalog() {
   const list = getFilteredGames();
   els.gameGrid.innerHTML = '';
-  els.resultsCount.textContent = `${list.length} ${list.length === 1 ? 'Spiel' : 'Spiele'}`;
-
   if (list.length === 0) {
     els.emptyState.classList.remove('hidden');
     return;
@@ -205,11 +159,6 @@ function renderCatalog() {
   for (const game of list) {
     els.gameGrid.appendChild(createCard(game));
   }
-}
-
-function renderAll() {
-  renderRecent();
-  renderCatalog();
 }
 
 function setScore(score) {
@@ -254,7 +203,6 @@ function openGame(gameId) {
   destroyActiveGame();
 
   state.activeGame = game;
-  recordRecent(game.id);
   sound.click();
 
   els.playerTitle.textContent = game.title;
@@ -265,17 +213,13 @@ function openGame(gameId) {
   syncPlayerFavButton();
   syncMuteButtons();
 
-  if (!els.dialog.open) {
-    els.dialog.showModal();
-  }
+  if (!els.dialog.open) els.dialog.showModal();
 
   state.activeInstance = game.mount(els.gameMount, {
     onScore: setScore,
     getBest: () => state.best[game.id] || 0,
     sound,
   });
-
-  renderAll();
 }
 
 function restartActiveGame() {
@@ -291,11 +235,8 @@ function restartActiveGame() {
 }
 
 function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    document.exitFullscreen().catch(() => {});
-  } else {
-    els.playerStage.requestFullscreen?.().catch(() => {});
-  }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else els.playerStage.requestFullscreen?.().catch(() => {});
 }
 
 if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -304,58 +245,47 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
   let pressedOutside = false;
-  els.dialog.addEventListener('pointerdown', (e) => {
-    pressedOutside = isOutside(e, els.dialog);
-  });
+  els.dialog.addEventListener('pointerdown', (e) => { pressedOutside = isOutside(e, els.dialog); });
   els.dialog.addEventListener('pointerup', (e) => {
-    if (pressedOutside && isOutside(e, els.dialog)) {
-      els.dialog.close();
-    }
+    if (pressedOutside && isOutside(e, els.dialog)) els.dialog.close();
   });
 }
 
 els.dialog.addEventListener('close', () => {
   els.dialog.returnValue = '';
-  if (document.fullscreenElement) {
-    document.exitFullscreen().catch(() => {});
-  }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   destroyActiveGame();
-  renderAll();
+  renderCatalog();
 });
 
 els.search.addEventListener('input', (e) => {
   state.query = e.target.value;
-  renderAll();
-});
-
-els.sortSelect.addEventListener('change', (e) => {
-  state.sort = e.target.value;
-  renderAll();
+  renderCatalog();
 });
 
 els.categoryTabs.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-category]');
   if (!btn) return;
   state.category = btn.dataset.category;
-  for (const tab of els.categoryTabs.querySelectorAll('.chip')) {
+  for (const tab of els.categoryTabs.querySelectorAll('.tab')) {
     const active = tab === btn;
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', String(active));
   }
   sound.click();
-  renderAll();
+  renderCatalog();
 });
 
 els.resetFiltersBtn.addEventListener('click', () => {
   state.query = '';
   state.category = 'all';
   els.search.value = '';
-  for (const tab of els.categoryTabs.querySelectorAll('.chip')) {
+  for (const tab of els.categoryTabs.querySelectorAll('.tab')) {
     const active = tab.dataset.category === 'all';
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', String(active));
   }
-  renderAll();
+  renderCatalog();
 });
 
 els.randomBtn.addEventListener('click', () => {
@@ -363,28 +293,11 @@ els.randomBtn.addEventListener('click', () => {
   openGame(pick.id);
 });
 
-els.globalMuteBtn.addEventListener('click', () => {
-  sound.toggleMute();
-  syncMuteButtons();
-});
-
-els.playerMuteBtn.addEventListener('click', () => {
-  sound.toggleMute();
-  syncMuteButtons();
-});
-
-els.playerFavBtn.addEventListener('click', () => {
-  if (state.activeGame) toggleFavorite(state.activeGame.id);
-});
-
-els.playerPauseBtn.addEventListener('click', () => {
-  setPaused(!state.paused);
-});
-
-els.resumeBtn.addEventListener('click', () => {
-  setPaused(false);
-});
-
+els.globalMuteBtn.addEventListener('click', () => { sound.toggleMute(); syncMuteButtons(); });
+els.playerMuteBtn.addEventListener('click', () => { sound.toggleMute(); syncMuteButtons(); });
+els.playerFavBtn.addEventListener('click', () => { if (state.activeGame) toggleFavorite(state.activeGame.id); });
+els.playerPauseBtn.addEventListener('click', () => setPaused(!state.paused));
+els.resumeBtn.addEventListener('click', () => setPaused(false));
 els.playerRestartBtn.addEventListener('click', restartActiveGame);
 els.playerFullscreenBtn.addEventListener('click', toggleFullscreen);
 
@@ -392,20 +305,11 @@ window.addEventListener('keydown', (e) => {
   if (!els.dialog.open || !state.activeGame) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const key = e.key.toLowerCase();
-  if (key === 'p') {
-    e.preventDefault();
-    setPaused(!state.paused);
-  } else if (key === 'r') {
-    e.preventDefault();
-    restartActiveGame();
-  } else if (key === 'f') {
-    e.preventDefault();
-    toggleFullscreen();
-  } else if (key === 'm') {
-    sound.toggleMute();
-    syncMuteButtons();
-  }
+  if (key === 'p') { e.preventDefault(); setPaused(!state.paused); }
+  else if (key === 'r') { e.preventDefault(); restartActiveGame(); }
+  else if (key === 'f') { e.preventDefault(); toggleFullscreen(); }
+  else if (key === 'm') { sound.toggleMute(); syncMuteButtons(); }
 });
 
 syncMuteButtons();
-renderAll();
+renderCatalog();

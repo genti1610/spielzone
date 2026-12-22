@@ -1,8 +1,8 @@
+import { mountDinoDash } from './dino-dash.js';
+import { mountGravityFlip } from './gravity-flip.js';
 import { mountNeonDrift } from './neon-drift.js';
 import { mountOrbitGuard } from './orbit-guard.js';
 import { mountPrismBreak } from './prism-break.js';
-import { mountFusion2048 } from './fusion-2048.js';
-import { mountGravityFlip } from './gravity-flip.js';
 import { mountHexSnake } from './hex-snake.js';
 import { mountDuelPong } from './duel-pong.js';
 import { mountMemoryPulse } from './memory-pulse.js';
@@ -10,149 +10,186 @@ import { mountMemoryPulse } from './memory-pulse.js';
 export const categories = {
   arcade: 'Arcade',
   reflex: 'Reflex',
-  puzzle: 'Knobeln',
+  puzzle: 'Merkspiel',
   multiplayer: '2-Spieler',
 };
 
 export const games = [
   {
+    id: 'dino-dash',
+    title: 'Dino Run',
+    category: 'reflex',
+    controls: 'Leertaste / ↑ / W springen (halten = höher) · ↓ / S ducken · Klick/Touch',
+    mount: mountDinoDash,
+    coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs><linearGradient id="dd-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171923"/><stop offset="1" stop-color="#0d1117"/></linearGradient></defs>
+      <rect width="320" height="200" fill="url(#dd-bg)"/>
+      <circle cx="256" cy="48" r="22" fill="#e2e8f0" opacity=".9"/>
+      <circle cx="248" cy="44" r="20" fill="#171923"/>
+      <path d="M0 144 Q60 112 120 138 T240 128 T320 140 V200 H0 Z" fill="#161b26"/>
+      <line x1="0" y1="158" x2="320" y2="158" stroke="#475569" stroke-width="2"/>
+      <!-- Dino silhouette -->
+      <g fill="#5eead4" transform="translate(64,104)">
+        <rect x="18" y="0" width="24" height="18" rx="3"/>
+        <rect x="26" y="4" width="4" height="4" fill="#0d1117"/>
+        <rect x="12" y="16" width="20" height="24" rx="2"/>
+        <rect x="2" y="26" width="12" height="10" rx="2"/>
+        <rect x="14" y="40" width="6" height="14"/>
+        <rect x="24" y="40" width="6" height="11"/>
+      </g>
+      <!-- Cactus -->
+      <g fill="#e05d6f" transform="translate(212,114)">
+        <rect x="8" y="0" width="8" height="44" rx="2"/>
+        <rect x="0" y="14" width="8" height="6" rx="2"/>
+        <rect x="0" y="8" width="5" height="12" rx="2"/>
+        <rect x="16" y="20" width="8" height="6" rx="2"/>
+        <rect x="19" y="12" width="5" height="14" rx="2"/>
+      </g>
+      <!-- Bird -->
+      <path d="M168 68 l10 -6 l10 6 l-10 4 z" fill="#fbbf24"/>
+    </svg>`,
+  },
+  {
     id: 'gravity-flip',
     title: 'Gravity Flip',
     category: 'arcade',
-    description: 'Schwerkraft wechseln und Hindernissen ausweichen.',
     controls: 'Leertaste / ↑ / ↓ / Klick zum Wechseln der Schwerkraft',
     mount: mountGravityFlip,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <rect x="0" y="0" width="320" height="22" fill="#1e2430"/>
-      <rect x="0" y="178" width="320" height="22" fill="#1e2430"/>
-      <rect x="158" y="22" width="22" height="66" fill="#e05d6f"/>
-      <rect x="242" y="112" width="22" height="66" fill="#e05d6f"/>
-      <path d="M 60 164 L 116 36" fill="none" stroke="#5eead4" stroke-width="2" stroke-dasharray="5 5" opacity=".7"/>
-      <rect x="46" y="152" width="24" height="24" rx="4" fill="#5eead4"/>
-      <circle cx="204" cy="148" r="8" fill="#fbbf24"/>
+      <rect width="320" height="200" fill="#0c1018"/>
+      <rect x="0" y="0" width="320" height="20" fill="#1a2130"/>
+      <rect x="0" y="180" width="320" height="20" fill="#1a2130"/>
+      <rect x="0" y="18" width="320" height="2" fill="#334155"/>
+      <rect x="0" y="180" width="320" height="2" fill="#5eead4"/>
+      <rect x="150" y="20" width="22" height="72" fill="#f43f5e"/>
+      <rect x="236" y="106" width="22" height="74" fill="#f43f5e"/>
+      <path d="M62 152 Q105 90 124 38" fill="none" stroke="#5eead4" stroke-width="2.5" stroke-dasharray="5 5" opacity=".75"/>
+      <rect x="46" y="148" width="28" height="28" rx="5" fill="#5eead4"/>
+      <polygon points="60,168 54,158 66,158" fill="#0c1018"/>
+      <circle cx="198" cy="144" r="9" fill="#fbbf24"/>
     </svg>`,
   },
   {
     id: 'neon-drift',
     title: 'Neon Drift',
     category: 'reflex',
-    description: '3 Spuren, ausweichen, Orbs sammeln und dashen.',
-    controls: '← / → oder A / D · Leertaste / ↑ für Dash · Klick links/rechts',
+    controls: '← / → oder A / D Spur wechseln · Leertaste / ↑ für Dash · Klick links/rechts',
     mount: mountNeonDrift,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <polygon points="120,0 200,0 290,200 30,200" fill="#151b26"/>
-      <line x1="146" y1="0" x2="115" y2="200" stroke="#334155" stroke-dasharray="10 10" stroke-width="2"/>
-      <line x1="174" y1="0" x2="205" y2="200" stroke="#334155" stroke-dasharray="10 10" stroke-width="2"/>
-      <rect x="78" y="64" width="44" height="18" rx="4" fill="#e05d6f"/>
-      <rect x="190" y="96" width="48" height="20" rx="4" fill="#e05d6f"/>
-      <circle cx="160" cy="86" r="9" fill="#fbbf24"/>
-      <polygon points="160,128 180,170 160,160 140,170" fill="#5eead4"/>
-    </svg>`,
-  },
-  {
-    id: 'orbit-guard',
-    title: 'Orbit Guard',
-    category: 'reflex',
-    description: 'Schild um den Kern drehen und Treffer abblocken.',
-    controls: 'Maus / Touch oder ← / → (A / D)',
-    mount: mountOrbitGuard,
-    coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <circle cx="160" cy="100" r="68" fill="none" stroke="#262e3d" stroke-width="2"/>
-      <path d="M 105 56 A 70 70 0 0 1 215 56" fill="none" stroke="#5eead4" stroke-width="9" stroke-linecap="round"/>
-      <circle cx="160" cy="100" r="22" fill="#e4e4e7"/>
-      <circle cx="72" cy="148" r="9" fill="#e05d6f"/>
-      <circle cx="248" cy="136" r="8" fill="#fbbf24"/>
-      <circle cx="232" cy="40" r="9" fill="#e05d6f"/>
+      <defs>
+        <linearGradient id="nd-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e1136"/><stop offset="1" stop-color="#0b1222"/></linearGradient>
+      </defs>
+      <rect width="320" height="200" fill="url(#nd-sky)"/>
+      <circle cx="160" cy="64" r="36" fill="#f43f5e" opacity=".75"/>
+      <rect x="0" y="68" width="320" height="132" fill="#0a0f1c"/>
+      <polygon points="132,68 188,68 300,200 20,200" fill="#141b2d"/>
+      <line x1="150" y1="68" x2="113" y2="200" stroke="#5eead4" stroke-opacity=".35" stroke-dasharray="8 8" stroke-width="2"/>
+      <line x1="170" y1="68" x2="207" y2="200" stroke="#5eead4" stroke-opacity=".35" stroke-dasharray="8 8" stroke-width="2"/>
+      <line x1="132" y1="68" x2="20" y2="200" stroke="#5eead4" stroke-width="2"/>
+      <line x1="188" y1="68" x2="300" y2="200" stroke="#5eead4" stroke-width="2"/>
+      <rect x="92" y="114" width="40" height="14" rx="3" fill="#f43f5e"/>
+      <rect x="192" y="138" width="48" height="16" rx="3" fill="#f43f5e"/>
+      <circle cx="160" cy="112" r="8" fill="#fbbf24"/>
+      <polygon points="160,148 184,182 160,174 136,182" fill="#5eead4"/>
     </svg>`,
   },
   {
     id: 'prism-break',
     title: 'Prism Breaker',
     category: 'arcade',
-    description: 'Steine abräumen mit Multiball und mehreren Levels.',
-    controls: 'Maus / Touch oder ← / → (A / D) · Leertaste zum Starten',
+    controls: 'Maus / Touch oder ← / → (A / D) · Leertaste / Klick zum Starten',
     mount: mountPrismBreak,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <rect x="34" y="28" width="58" height="20" rx="4" fill="#5eead4"/>
-      <rect x="100" y="28" width="58" height="20" rx="4" fill="#38bdf8"/>
-      <rect x="166" y="28" width="58" height="20" rx="4" fill="#94a3b8"/>
-      <rect x="232" y="28" width="54" height="20" rx="4" fill="#e05d6f"/>
-      <rect x="34" y="56" width="58" height="20" rx="4" fill="#fbbf24"/>
-      <rect x="100" y="56" width="58" height="20" rx="4" fill="#5eead4"/>
-      <rect x="232" y="56" width="54" height="20" rx="4" fill="#38bdf8"/>
-      <circle cx="195" cy="118" r="9" fill="#e4e4e7"/>
-      <rect x="114" y="164" width="92" height="10" rx="4" fill="#e4e4e7"/>
+      <rect width="320" height="200" fill="#0b0f18"/>
+      <g>
+        <rect x="28" y="24" width="48" height="18" rx="3" fill="#f43f5e"/>
+        <rect x="82" y="24" width="48" height="18" rx="3" fill="#fb923c"/>
+        <rect x="136" y="24" width="48" height="18" rx="3" fill="#fbbf24"/>
+        <rect x="190" y="24" width="48" height="18" rx="3" fill="#5eead4"/>
+        <rect x="244" y="24" width="48" height="18" rx="3" fill="#38bdf8"/>
+        <rect x="55" y="48" width="48" height="18" rx="3" fill="#475569"/>
+        <rect x="109" y="48" width="48" height="18" rx="3" fill="#a78bfa"/>
+        <rect x="163" y="48" width="48" height="18" rx="3" fill="#f43f5e"/>
+        <rect x="217" y="48" width="48" height="18" rx="3" fill="#475569"/>
+        <rect x="109" y="72" width="48" height="18" rx="3" fill="#38bdf8"/>
+        <rect x="163" y="72" width="48" height="18" rx="3" fill="#5eead4"/>
+      </g>
+      <circle cx="192" cy="120" r="8" fill="#ffffff"/>
+      <circle cx="122" cy="136" r="8" fill="#5eead4"/>
+      <rect x="192" y="138" width="16" height="16" rx="4" fill="#fbbf24"/>
+      <rect x="112" y="168" width="96" height="10" rx="5" fill="#e2e8f0"/>
     </svg>`,
   },
   {
-    id: 'fusion-2048',
-    title: 'Fusion 2048',
-    category: 'puzzle',
-    description: 'Zahlen kombinieren mit Undo und Wischsteuerung.',
-    controls: 'Pfeiltasten / WASD oder Wischen · Z für Rückgängig',
-    mount: mountFusion2048,
+    id: 'orbit-guard',
+    title: 'Orbit Guard',
+    category: 'reflex',
+    controls: 'Maus / Touch oder ← / → (A / D) · Leertaste für Schockwelle',
+    mount: mountOrbitGuard,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <rect x="86" y="26" width="148" height="148" rx="10" fill="#181c23" stroke="#262b35" stroke-width="2"/>
-      <rect x="98" y="38" width="58" height="58" rx="6" fill="#38bdf8"/>
-      <text x="127" y="75" text-anchor="middle" fill="#09111a" font-family="system-ui" font-weight="700" font-size="22">64</text>
-      <rect x="164" y="38" width="58" height="58" rx="6" fill="#a78bfa"/>
-      <text x="193" y="75" text-anchor="middle" fill="#0b0d14" font-family="system-ui" font-weight="700" font-size="20">256</text>
-      <rect x="98" y="104" width="58" height="58" rx="6" fill="#5eead4"/>
-      <text x="127" y="141" text-anchor="middle" fill="#041514" font-family="system-ui" font-weight="700" font-size="20">512</text>
-      <rect x="164" y="104" width="58" height="58" rx="6" fill="#fbbf24"/>
-      <text x="193" y="141" text-anchor="middle" fill="#111" font-family="system-ui" font-weight="700" font-size="18">2048</text>
+      <rect width="320" height="200" fill="#0a0e18"/>
+      <circle cx="160" cy="100" r="82" fill="none" stroke="#1e293b" stroke-width="1.5"/>
+      <circle cx="160" cy="100" r="56" fill="none" stroke="#1e293b" stroke-width="1.5"/>
+      <path d="M112 66 A58 58 0 0 1 208 66" fill="none" stroke="#5eead4" stroke-width="9" stroke-linecap="round"/>
+      <circle cx="160" cy="100" r="20" fill="#a78bfa"/>
+      <circle cx="160" cy="100" r="10" fill="#f1f5f9"/>
+      <circle cx="64" cy="138" r="9" fill="#f43f5e"/>
+      <circle cx="256" cy="124" r="7" fill="#fbbf24"/>
+      <polygon points="222,34 234,50 212,48" fill="#fb923c"/>
     </svg>`,
   },
   {
     id: 'hex-snake',
     title: 'Turbo Snake',
     category: 'arcade',
-    description: 'Snake mit Rand-Durchgang, Shift-Turbo und Gold-Äpfeln.',
     controls: 'Pfeiltasten / WASD · Shift für Turbo · Wischen auf Touch',
     mount: mountHexSnake,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <path d="M 60 120 H 150 V 72 H 214" fill="none" stroke="#5eead4" stroke-width="22" stroke-linecap="square" stroke-linejoin="miter"/>
-      <rect x="203" y="61" width="22" height="22" rx="4" fill="#e4e4e7"/>
-      <circle cx="256" cy="128" r="11" fill="#e05d6f"/>
-      <circle cx="104" cy="64" r="8" fill="#fbbf24"/>
+      <rect width="320" height="200" fill="#091314"/>
+      <rect x="148" y="34" width="22" height="60" rx="4" fill="#1f2937"/>
+      <path d="M62 128 H140 V112 H214 V72" fill="none" stroke="#5eead4" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="214" cy="70" r="12" fill="#f1f5f9"/>
+      <circle cx="218" cy="66" r="2.5" fill="#091314"/>
+      <circle cx="262" cy="132" r="11" fill="#f43f5e"/>
+      <circle cx="96" cy="62" r="8" fill="#fbbf24"/>
     </svg>`,
   },
   {
     id: 'duel-pong',
     title: 'Cyber Duel',
     category: 'multiplayer',
-    description: 'Pong gegen KI oder lokal zu zweit an einer Tastatur.',
     controls: 'P1: W / S · P2: ↑ / ↓ (Maus im 1P-Modus) · Leertaste wechselt 1P/2P',
     mount: mountDuelPong,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <line x1="160" y1="16" x2="160" y2="184" stroke="#262b35" stroke-width="3" stroke-dasharray="8 8"/>
-      <rect x="34" y="64" width="12" height="68" rx="3" fill="#5eead4"/>
-      <rect x="274" y="78" width="12" height="68" rx="3" fill="#e4e4e7"/>
-      <circle cx="182" cy="96" r="10" fill="#fbbf24"/>
-      <text x="116" y="48" text-anchor="middle" fill="#5eead4" font-family="system-ui" font-weight="700" font-size="22">3</text>
-      <text x="204" y="48" text-anchor="middle" fill="#e4e4e7" font-family="system-ui" font-weight="700" font-size="22">2</text>
+      <rect width="320" height="200" fill="#0b0d16"/>
+      <line x1="160" y1="16" x2="160" y2="184" stroke="#242b3b" stroke-width="3" stroke-dasharray="8 8"/>
+      <rect x="30" y="56" width="12" height="72" rx="4" fill="#5eead4"/>
+      <rect x="278" y="76" width="12" height="72" rx="4" fill="#a78bfa"/>
+      <circle cx="160" cy="100" r="14" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="4 4"/>
+      <circle cx="192" cy="92" r="9" fill="#f1f5f9"/>
+      <text x="112" y="46" text-anchor="middle" fill="#5eead4" font-family="system-ui" font-weight="700" font-size="22">4</text>
+      <text x="208" y="46" text-anchor="middle" fill="#a78bfa" font-family="system-ui" font-weight="700" font-size="22">3</text>
     </svg>`,
   },
   {
     id: 'memory-pulse',
     title: 'Memory Pulse',
     category: 'puzzle',
-    description: 'Ton- und Farbfolgen merken. Jede Runde wird schneller.',
-    controls: 'Klick / Touch auf die Felder oder Tasten 1–4',
+    controls: 'Klick / Touch auf die Felder · ab Lvl 5: 6 Felder · ab Lvl 10: 9 Felder',
     mount: mountMemoryPulse,
     coverSvg: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect width="320" height="200" fill="#0d1117"/>
-      <rect x="88" y="28" width="66" height="66" rx="8" fill="#5eead4"/>
-      <rect x="166" y="28" width="66" height="66" rx="8" fill="#a78bfa"/>
-      <rect x="88" y="106" width="66" height="66" rx="8" fill="#e05d6f"/>
-      <rect x="166" y="106" width="66" height="66" rx="8" fill="#fbbf24"/>
+      <rect width="320" height="200" fill="#0c0e16"/>
+      <g transform="translate(86,26)">
+        <rect x="0" y="0" width="44" height="44" rx="8" fill="#5eead4"/>
+        <rect x="52" y="0" width="44" height="44" rx="8" fill="#38bdf8"/>
+        <rect x="104" y="0" width="44" height="44" rx="8" fill="#a78bfa"/>
+        <rect x="0" y="52" width="44" height="44" rx="8" fill="#f43f5e"/>
+        <rect x="52" y="52" width="44" height="44" rx="8" fill="#fbbf24"/>
+        <rect x="104" y="52" width="44" height="44" rx="8" fill="#4ade80"/>
+        <rect x="0" y="104" width="44" height="44" rx="8" fill="#fb923c"/>
+        <rect x="52" y="104" width="44" height="44" rx="8" fill="#e879f9"/>
+        <rect x="104" y="104" width="44" height="44" rx="8" fill="#2dd4bf"/>
+      </g>
     </svg>`,
   },
 ];

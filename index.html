@@ -6,25 +6,36 @@
   <meta name="color-scheme" content="dark">
   <title>SpielZone</title>
   <meta name="description" content="Browser-Spiele ohne Werbung.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111317'/%3E%3Cpath d='M19 42L32 16l13 26-13-8z' fill='%23e4e4e7'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0e12'/%3E%3Cpath d='M19 42L32 16l13 26-13-8z' fill='%235eead4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="#top" aria-label="SpielZone Startseite">
-        <span class="brand-text">SpielZone</span>
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M5 17L12 4l7 13-7-4z" fill="currentColor"/>
+        </svg>
+        <span>SpielZone</span>
       </a>
 
-      <div class="search-wrap" role="search">
-        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="7"/>
-          <path d="m20 20-3.5-3.5"/>
-        </svg>
-        <input id="search-input" type="search" placeholder="Suchen…" aria-label="Spiele durchsuchen" autocomplete="off">
-      </div>
+      <nav id="category-tabs" class="category-tabs" role="tablist" aria-label="Kategorien">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-category="all">Alle</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-category="arcade">Arcade</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-category="reflex">Reflex</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-category="puzzle">Merkspiel</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-category="multiplayer">2-Spieler</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-category="favorites">Favoriten</button>
+      </nav>
 
-      <div class="header-actions">
+      <div class="header-right">
+        <div class="search-wrap" role="search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="m20 20-3.5-3.5"/>
+          </svg>
+          <input id="search-input" type="search" placeholder="Suchen…" aria-label="Spiele durchsuchen" autocomplete="off">
+        </div>
         <button id="random-btn" class="btn btn-secondary" type="button">Zufall</button>
         <button id="global-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton umschalten" title="Ton an/aus">
           <span class="mute-icon" aria-hidden="true"></span>
@@ -34,35 +45,7 @@
   </header>
 
   <main id="top" class="container">
-    <section class="toolbar" aria-label="Filter">
-      <div id="category-tabs" class="category-tabs" role="tablist" aria-label="Kategorien">
-        <button type="button" class="chip active" role="tab" aria-selected="true" data-category="all">Alle</button>
-        <button type="button" class="chip" role="tab" aria-selected="false" data-category="arcade">Arcade</button>
-        <button type="button" class="chip" role="tab" aria-selected="false" data-category="reflex">Reflex</button>
-        <button type="button" class="chip" role="tab" aria-selected="false" data-category="puzzle">Knobeln</button>
-        <button type="button" class="chip" role="tab" aria-selected="false" data-category="multiplayer">2-Spieler</button>
-        <button type="button" class="chip" role="tab" aria-selected="false" data-category="favorites">Favoriten</button>
-      </div>
-      <div class="toolbar-right">
-        <span id="results-count" class="muted count-label">8 Spiele</span>
-        <label for="sort-select" class="sr-only">Sortierung</label>
-        <select id="sort-select" class="select-control">
-          <option value="featured">Standard</option>
-          <option value="best">Rekord</option>
-          <option value="title">A – Z</option>
-          <option value="recent">Zuletzt</option>
-        </select>
-      </div>
-    </section>
-
-    <section id="recent-section" class="section hidden" aria-labelledby="recent-title">
-      <div class="section-head">
-        <h2 id="recent-title">Zuletzt gespielt</h2>
-      </div>
-      <div id="recent-grid" class="game-grid recent-grid"></div>
-    </section>
-
-    <section id="catalog" class="section" aria-label="Spielekatalog">
+    <section id="catalog" aria-label="Spielekatalog">
       <div id="game-grid" class="game-grid"></div>
       <div id="empty-state" class="empty-state hidden">
         <p>Keine Spiele gefunden.</p>
@@ -70,12 +53,6 @@
       </div>
     </section>
   </main>
-
-  <footer class="site-footer">
-    <div class="footer-inner">
-      <p class="muted">SpielZone · Keine Werbung, kein Tracking, lokale Highscores.</p>
-    </div>
-  </footer>
 
   <!-- Native modal game player -->
   <dialog id="player-dialog" class="player-dialog" aria-labelledby="player-title" closedby="any">

@@ -1,28 +1,31 @@
-// Gravity Flip — Fixed-timestep deterministic gravity-switch runner
+// Gravity Flip — Fixed-timestep deterministic runner with zones, parallax pillars & double-gate patterns
 export function mountGravityFlip(container, { onScore, sound }) {
-  const W = 720;
+  const W = 740;
   const H = 400;
   const FLOOR_H = 36;
-  const PLAYER_X = 128;
+  const PLAYER_X = 132;
   const PLAYER_SIZE = 28;
   const MIN_Y = FLOOR_H;
   const MAX_Y = H - FLOOR_H - PLAYER_SIZE;
   const CORRIDOR_TRAVEL = MAX_Y - MIN_Y;
 
-  // Deterministic physics constants
   const FIXED_DT = 1 / 120;
-  const GRAVITY = 2600;       // px/s²
-  const LAUNCH_VY = 260;      // instant snap off the surface
-  const MAX_VY = 920;         // terminal velocity cap
-  const COYOTE_TIME = 0.09;   // forgiving late-flip window after leaving ground
-  const BUFFER_TIME = 0.12;   // forgiving early-flip window before landing
-  const START_SPEED = 290;
-  const MAX_SPEED = 520;
-  const HITBOX_INSET = 4;     // small fair margin inside visual rectangle
+  const GRAVITY = 2700;
+  const LAUNCH_VY = 265;
+  const MAX_VY = 940;
+  const COYOTE_TIME = 0.09;
+  const BUFFER_TIME = 0.12;
+  const START_SPEED = 295;
+  const MAX_SPEED = 620;
+  const HITBOX_INSET = 4;
+  const FLIP_CROSS_TIME = 0.39;
 
-  // Exact time to cross from floor to ceiling under these constants:
-  // s = v0*t + 0.5*a*t^2  (simplified with cap fallback ~0.39s)
-  const FLIP_CROSS_TIME = 0.40;
+  const ZONES = [
+    { accent: '#5eead4', bg: '#0c1018', wall: '#f43f5e' },
+    { accent: '#fbbf24', bg: '#14120c', wall: '#fb7185' },
+    { accent: '#a78bfa', bg: '#100c1a', wall: '#fb923c' },
+    { accent: '#38bdf8', bg: '#0a131c', wall: '#ef4444' },
+  ];
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -32,7 +35,7 @@ export function mountGravityFlip(container, { onScore, sound }) {
 
   let y = MAX_Y;
   let vy = 0;
-  let gravDir = 1; // 1 = down (floor), -1 = up (ceiling)
+  let gravDir = 1;
   let grounded = true;
   let coyoteTimer = COYOTE_TIME;
   let bufferTimer = 0;
@@ -41,15 +44,18 @@ export function mountGravityFlip(container, { onScore, sound }) {
   let distance = 0;
   let bonus = 0;
   let score = 0;
+  let zone = 1;
   let lastSide = 'bottom';
   let nextWallX = W + 220;
 
   let walls = [];
   let coins = [];
   let dust = [];
+  let pillars = [];
 
   let squashX = 1;
   let squashY = 1;
+  let shake = 0;
   let started = false;
   let paused = false;
   let gameOver = false;
@@ -57,16 +63,21 @@ export function mountGravityFlip(container, { onScore, sound }) {
   let rafId = 0;
   let lastTime = 0;
 
-  function spawnLandingDust(posY, isCeiling) {
+  pillars = Array.from({ length: 10 }, (_, i) => ({
+    x: i * 110,
+    w: 22 + Math.random() * 26,
+  }));
+
+  function spawnLandingDust(isCeiling) {
     const baseY = isCeiling ? FLOOR_H : H - FLOOR_H;
     const dirY = isCeiling ? 1 : -1;
     for (let i = 0; i < 6; i++) {
       dust.push({
         x: PLAYER_X + PLAYER_SIZE * (0.2 + Math.random() * 0.6),
         y: baseY,
-        vx: -speed * 0.35 + (Math.random() - 0.5) * 90,
+        vx: -speed * 0.32 + (Math.random() - 0.5) * 90,
         vy: dirY * (30 + Math.random() * 75),
-        life: 0.22 + Math.random() * 0.12,
+        life: 0.24 + Math.random() * 0.1,
         maxLife: 0.34,
         size: 3 + Math.random() * 2,
       });
@@ -74,14 +85,9 @@ export function mountGravityFlip(container, { onScore, sound }) {
   }
 
   function queueFlip() {
-    if (gameOver) {
-      restart();
-      return;
-    }
+    if (gameOver) { restart(); return; }
     if (paused) return;
-    if (!started) {
-      started = true;
-    }
+    if (!started) started = true;
     bufferTimer = BUFFER_TIME;
   }
 
@@ -97,33 +103,40 @@ export function mountGravityFlip(container, { onScore, sound }) {
   }
 
   function scheduleNextWall() {
-    // Alternate sides often, occasionally repeat same side for rhythm
-    const flipSide = Math.random() < 0.72;
-    const side = flipSide ? (lastSide === 'top' ? 'bottom' : 'top') : lastSide;
+    const side = Math.random() < 0.72 ? (lastSide === 'top' ? 'bottom' : 'top') : lastSide;
     lastSide = side;
 
     const wallW = 28;
-    // Height strictly capped so player always has a clear wide opening
-    const minH = Math.round(CORRIDOR_TRAVEL * 0.28);
-    const maxH = Math.round(CORRIDOR_TRAVEL * 0.52);
-    const wallH = minH + Math.floor(Math.random() * (maxH - minH + 1));
+    const isGate = zone >= 2 && Math.random() < Math.min(0.45, 0.18 + zone * 0.06);
 
-    const wallY = side === 'top' ? FLOOR_H : H - FLOOR_H - wallH;
-    walls.push({ x: nextWallX, y: wallY, w: wallW, h: wallH, side });
-
-    // Place coin cleanly in the open lane, aligned with the opposite surface
-    if (Math.random() < 0.75) {
-      coins.push({
-        x: nextWallX + wallW / 2,
-        y: side === 'top' ? H - FLOOR_H - 32 : FLOOR_H + 32,
-        r: 8,
-      });
+    if (isGate) {
+      // Paired ceiling + floor gate with wide guaranteed passage
+      const gapH = Math.max(108, 152 - zone * 8);
+      const topH = 44 + Math.floor(Math.random() * (H - FLOOR_H * 2 - gapH - 88));
+      const botY = FLOOR_H + topH + gapH;
+      const botH = H - FLOOR_H - botY;
+      walls.push({ x: nextWallX, y: FLOOR_H, w: wallW, h: topH });
+      walls.push({ x: nextWallX, y: botY, w: wallW, h: botH });
+      coins.push({ x: nextWallX + wallW / 2, y: FLOOR_H + topH + gapH / 2, r: 8 });
+    } else {
+      const minH = Math.round(CORRIDOR_TRAVEL * 0.3);
+      const maxH = Math.round(CORRIDOR_TRAVEL * 0.56);
+      const wallH = minH + Math.floor(Math.random() * (maxH - minH + 1));
+      const wallY = side === 'top' ? FLOOR_H : H - FLOOR_H - wallH;
+      walls.push({ x: nextWallX, y: wallY, w: wallW, h: wallH });
+      if (Math.random() < 0.8) {
+        coins.push({
+          x: nextWallX + wallW / 2,
+          y: side === 'top' ? H - FLOOR_H - 32 : FLOOR_H + 32,
+          r: 8,
+        });
+      }
     }
 
-    // Mathematically guaranteed clearable spacing based on current speed
-    const reactionMargin = Math.max(0.18, 0.34 - (speed - START_SPEED) / 1400);
+    const diff = Math.min(1, zone / 8);
+    const reactionMargin = Math.max(0.14, 0.34 - diff * 0.18);
     const minGap = speed * (FLIP_CROSS_TIME + reactionMargin);
-    const extraGap = 40 + Math.random() * 140;
+    const extraGap = (1 - diff * 0.45) * (35 + Math.random() * 125);
     nextWallX += wallW + minGap + extraGap;
   }
 
@@ -134,120 +147,100 @@ export function mountGravityFlip(container, { onScore, sound }) {
     grounded = true;
     coyoteTimer = COYOTE_TIME;
     bufferTimer = 0;
-
     speed = START_SPEED;
     distance = 0;
     bonus = 0;
     score = 0;
+    zone = 1;
     lastSide = 'bottom';
     walls = [];
     coins = [];
     dust = [];
     squashX = 1;
     squashY = 1;
-    nextWallX = W + 180;
+    shake = 0;
+    nextWallX = W + 190;
     started = false;
     gameOver = false;
     accumulator = 0;
-
-    // Pre-populate upcoming walls cleanly
     for (let i = 0; i < 4; i++) scheduleNextWall();
     onScore(0);
   }
 
   function physicsStep(dt) {
-    // Relax squash-and-stretch smoothly back to 1
     squashX += (1 - squashX) * Math.min(1, dt * 16);
     squashY += (1 - squashY) * Math.min(1, dt * 16);
+    shake = Math.max(0, shake - dt * 26);
 
     if (!started || gameOver) return;
 
-    // Gradual, predictable speed progression
-    speed = Math.min(MAX_SPEED, speed + dt * 7.5);
+    // Exponential speed progression
+    speed = Math.min(MAX_SPEED, speed + dt * (8 + speed * 0.008));
     distance += speed * dt;
-    score = Math.floor(distance / 28) + bonus;
+    const prevZone = zone;
+    zone = 1 + Math.floor(score / 180);
+    if (zone > prevZone) sound.powerup();
+
+    score = Math.floor(distance / 26) + bonus;
     onScore(score);
 
-    // Coyote & buffer timers
-    if (grounded) {
-      coyoteTimer = COYOTE_TIME;
-    } else {
-      coyoteTimer = Math.max(0, coyoteTimer - dt);
-    }
+    if (grounded) coyoteTimer = COYOTE_TIME;
+    else coyoteTimer = Math.max(0, coyoteTimer - dt);
+
     if (bufferTimer > 0) {
       bufferTimer = Math.max(0, bufferTimer - dt);
-      if (coyoteTimer > 0) {
-        executeFlip();
-      }
+      if (coyoteTimer > 0) executeFlip();
     }
 
-    // Vertical gravity integration with hard terminal velocity
     vy += gravDir * GRAVITY * dt;
     if (vy > MAX_VY) vy = MAX_VY;
     if (vy < -MAX_VY) vy = -MAX_VY;
     y += vy * dt;
 
-    // Floor / ceiling collision & clean landing state
     const wasGrounded = grounded;
     if (y >= MAX_Y) {
-      y = MAX_Y;
-      vy = 0;
-      grounded = gravDir === 1;
-      if (grounded && !wasGrounded) {
-        squashX = 1.22;
-        squashY = 0.8;
-        spawnLandingDust(y, false);
-      }
+      y = MAX_Y; vy = 0; grounded = gravDir === 1;
+      if (grounded && !wasGrounded) { squashX = 1.22; squashY = 0.8; spawnLandingDust(false); }
     } else if (y <= MIN_Y) {
-      y = MIN_Y;
-      vy = 0;
-      grounded = gravDir === -1;
-      if (grounded && !wasGrounded) {
-        squashX = 1.22;
-        squashY = 0.8;
-        spawnLandingDust(y, true);
-      }
+      y = MIN_Y; vy = 0; grounded = gravDir === -1;
+      if (grounded && !wasGrounded) { squashX = 1.22; squashY = 0.8; spawnLandingDust(true); }
     } else {
       grounded = false;
     }
 
-    // Scroll world
     const dx = speed * dt;
     nextWallX -= dx;
+    for (const p of pillars) {
+      p.x -= dx * 0.25;
+      if (p.x + p.w < -10) p.x = W + 60 + Math.random() * 80;
+    }
     for (const w of walls) w.x -= dx;
     for (const c of coins) c.x -= dx;
+    while (nextWallX < W + 340) scheduleNextWall();
 
-    while (nextWallX < W + 320) {
-      scheduleNextWall();
-    }
-
-    // Player forgiving hitbox
     const pL = PLAYER_X + HITBOX_INSET;
     const pR = PLAYER_X + PLAYER_SIZE - HITBOX_INSET;
     const pT = y + HITBOX_INSET;
     const pB = y + PLAYER_SIZE - HITBOX_INSET;
 
-    // Wall collision & cleanup
     for (let i = walls.length - 1; i >= 0; i--) {
       const w = walls[i];
       if (pR > w.x && pL < w.x + w.w && pB > w.y && pT < w.y + w.h) {
         gameOver = true;
+        shake = 10;
         sound.gameover();
         return;
       }
-      if (w.x + w.w < -40) {
-        walls.splice(i, 1);
-      }
+      if (w.x + w.w < -40) walls.splice(i, 1);
     }
 
-    // Coin pickup & cleanup
     const pCX = PLAYER_X + PLAYER_SIZE / 2;
     const pCY = y + PLAYER_SIZE / 2;
     for (let i = coins.length - 1; i >= 0; i--) {
       const c = coins[i];
       if (Math.hypot(c.x - pCX, c.y - pCY) <= c.r + PLAYER_SIZE * 0.52) {
         bonus += 15;
-        score = Math.floor(distance / 28) + bonus;
+        score = Math.floor(distance / 26) + bonus;
         onScore(score);
         sound.score();
         coins.splice(i, 1);
@@ -256,7 +249,6 @@ export function mountGravityFlip(container, { onScore, sound }) {
       }
     }
 
-    // Dust particles
     for (let i = dust.length - 1; i >= 0; i--) {
       const p = dust[i];
       p.x += p.vx * dt;
@@ -267,29 +259,30 @@ export function mountGravityFlip(container, { onScore, sound }) {
   }
 
   function draw() {
-    ctx.fillStyle = '#0d1117';
+    const zPal = ZONES[(zone - 1) % ZONES.length];
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+    ctx.fillStyle = zPal.bg;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle corridor guide lines
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
-    ctx.lineWidth = 1;
-    const midY = H / 2;
-    ctx.beginPath();
-    ctx.moveTo(0, midY);
-    ctx.lineTo(W, midY);
-    ctx.stroke();
+    // Subtle parallax background pillars
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    for (const p of pillars) {
+      ctx.fillRect(p.x, FLOOR_H, p.w, H - FLOOR_H * 2);
+    }
 
     // Floor & ceiling
-    ctx.fillStyle = '#1b212c';
+    ctx.fillStyle = '#181e29';
     ctx.fillRect(0, 0, W, FLOOR_H);
     ctx.fillRect(0, H - FLOOR_H, W, FLOOR_H);
-    ctx.fillStyle = gravDir === -1 ? '#5eead4' : '#323c4e';
+    ctx.fillStyle = gravDir === -1 ? zPal.accent : '#2f394a';
     ctx.fillRect(0, FLOOR_H - 2, W, 2);
-    ctx.fillStyle = gravDir === 1 ? '#5eead4' : '#323c4e';
+    ctx.fillStyle = gravDir === 1 ? zPal.accent : '#2f394a';
     ctx.fillRect(0, H - FLOOR_H, W, 2);
 
     // Walls
-    ctx.fillStyle = '#e05d6f';
+    ctx.fillStyle = zPal.wall;
     for (const w of walls) {
       ctx.fillRect(Math.round(w.x), Math.round(w.y), w.w, w.h);
     }
@@ -302,7 +295,7 @@ export function mountGravityFlip(container, { onScore, sound }) {
       ctx.fill();
     }
 
-    // Landing dust
+    // Dust
     for (const p of dust) {
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife) * 0.65;
       ctx.fillStyle = '#cbd5e1';
@@ -310,68 +303,67 @@ export function mountGravityFlip(container, { onScore, sound }) {
     }
     ctx.globalAlpha = 1;
 
-    // Player with clean squash & stretch anchored at contact edge
+    // Player
     const drawW = PLAYER_SIZE * squashX;
     const drawH = PLAYER_SIZE * squashY;
     const drawX = PLAYER_X + (PLAYER_SIZE - drawW) / 2;
     const drawY = gravDir === 1 ? y + (PLAYER_SIZE - drawH) : y;
 
-    ctx.fillStyle = grounded ? '#5eead4' : '#e4e4e7';
+    ctx.fillStyle = grounded ? zPal.accent : '#f1f5f9';
     ctx.beginPath();
-    ctx.roundRect(drawX, drawY, drawW, drawH, 4);
+    ctx.roundRect(drawX, drawY, drawW, drawH, 5);
     ctx.fill();
 
-    // Small direction chevron inside player so gravity polarity is unmistakable
+    // Direction chevron
     ctx.fillStyle = '#0d1117';
     const cx = drawX + drawW / 2;
     const cy = drawY + drawH / 2;
     ctx.beginPath();
     if (gravDir === 1) {
-      ctx.moveTo(cx - 5, cy - 2);
-      ctx.lineTo(cx + 5, cy - 2);
-      ctx.lineTo(cx, cy + 4);
+      ctx.moveTo(cx - 5, cy - 2); ctx.lineTo(cx + 5, cy - 2); ctx.lineTo(cx, cy + 4);
     } else {
-      ctx.moveTo(cx - 5, cy + 2);
-      ctx.lineTo(cx + 5, cy + 2);
-      ctx.lineTo(cx, cy - 4);
+      ctx.moveTo(cx - 5, cy + 2); ctx.lineTo(cx + 5, cy + 2); ctx.lineTo(cx, cy - 4);
     }
     ctx.closePath();
     ctx.fill();
 
-    // Clean start prompt
+    // Zone indicator
+    ctx.fillStyle = 'rgba(241,245,249,0.8)';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.fillText(`Zone ${zone}`, 18, 22);
+
     if (!started && !gameOver) {
-      ctx.fillStyle = 'rgba(13, 17, 23, 0.55)';
+      ctx.fillStyle = 'rgba(10,12,18,0.5)';
       ctx.fillRect(0, FLOOR_H, W, H - FLOOR_H * 2);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#e4e4e7';
+      ctx.fillStyle = '#f1f5f9';
       ctx.font = '600 18px system-ui, sans-serif';
       ctx.fillText('Leertaste oder Klick zum Starten', W / 2, H / 2 + 6);
       ctx.textAlign = 'left';
     }
 
-    // Game over overlay
     if (gameOver) {
-      ctx.fillStyle = 'rgba(9, 11, 15, 0.78)';
+      ctx.fillStyle = 'rgba(9,11,15,0.78)';
       ctx.fillRect(0, 0, W, H);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#eceef2';
-      ctx.font = '700 30px system-ui, sans-serif';
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '700 32px system-ui, sans-serif';
       ctx.fillText('Vorbei', W / 2, H / 2 - 18);
-      ctx.fillStyle = '#5eead4';
+      ctx.fillStyle = zPal.accent;
       ctx.font = '600 18px system-ui, sans-serif';
-      ctx.fillText(`Score: ${score}`, W / 2, H / 2 + 16);
-      ctx.fillStyle = '#939aa8';
+      ctx.fillText(`Score: ${score} · Zone ${zone}`, W / 2, H / 2 + 16);
+      ctx.fillStyle = '#94a3b8';
       ctx.font = '500 14px system-ui, sans-serif';
       ctx.fillText('Leertaste oder Klick für Neustart', W / 2, H / 2 + 48);
       ctx.textAlign = 'left';
     }
+    ctx.restore();
   }
 
   function loop(now) {
     if (!lastTime) lastTime = now;
     const frameDt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
-
     if (!paused) {
       accumulator += frameDt;
       while (accumulator >= FIXED_DT) {
@@ -379,7 +371,6 @@ export function mountGravityFlip(container, { onScore, sound }) {
         accumulator -= FIXED_DT;
       }
     }
-
     draw();
     rafId = requestAnimationFrame(loop);
   }
@@ -392,11 +383,7 @@ export function mountGravityFlip(container, { onScore, sound }) {
       queueFlip();
     }
   };
-
-  const onPointerDown = (e) => {
-    e.preventDefault();
-    queueFlip();
-  };
+  const onPointerDown = (e) => { e.preventDefault(); queueFlip(); };
 
   window.addEventListener('keydown', onKeyDown);
   canvas.addEventListener('pointerdown', onPointerDown);
@@ -406,10 +393,7 @@ export function mountGravityFlip(container, { onScore, sound }) {
 
   return {
     restart,
-    setPaused: (v) => {
-      paused = v;
-      if (!paused) lastTime = 0;
-    },
+    setPaused: (v) => { paused = v; if (!paused) lastTime = 0; },
     destroy: () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
