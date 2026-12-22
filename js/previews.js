@@ -7,8 +7,6 @@ const PLAY_TIMEOUT_MS = 4000;
 const FADE_OUT_MS = 180;
 const HOVER_FINE_QUERY = '(hover: hover) and (pointer: fine)';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const BADGE_HTML =
-  '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Vorschau</span>';
 
 const canQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function';
 const hoverFineQuery = canQuery ? window.matchMedia(HOVER_FINE_QUERY) : null;
@@ -42,11 +40,6 @@ export function attachCardPreview(card, game) {
   if (!media) return;
 
   card.classList.add('has-preview');
-  const badge = document.createElement('span');
-  badge.className = 'preview-badge';
-  badge.setAttribute('aria-hidden', 'true');
-  badge.innerHTML = BADGE_HTML;
-  media.appendChild(badge);
 
   let video = null;
   let intentTimer = 0, playTimer = 0, hideTimer = 0;
@@ -95,10 +88,9 @@ export function attachCardPreview(card, game) {
     resetState();
     card.classList.remove('has-preview');
     removeVideo();
-    badge.remove();
   }
 
-  // Transient timeout: abort this attempt, keep the badge and allow a later retry.
+  // Transient timeout: abort this attempt, allow a later retry.
   function abandon() { resetState(); removeVideo(); }
 
   function onPlaying() {

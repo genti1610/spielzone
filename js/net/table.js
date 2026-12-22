@@ -1,0 +1,387 @@
+// What the player shows when a game is opened with the group: choosing players, proposing, waiting, playing.
+// Same shape as the lobby of a single room, so the portal treats both alike.
+import { createRaceBar } from './race.js';
+import { pickPlayers } from './group-session.js';
+import { button, coverOf, createSheet, el, icon, nameField, nameList, storeName } from './ui.js';
+
+export function avatar(member, index) {
+  const node = el('span', 'grp-avatar', Array.from(member.name)[0]?.toUpperCase() ?? '?');
+  node.style.setProperty('--seat', String(index % 8));
+  node.dataset.seat = String(index % 8);
+  node.setAttribute('aria-hidden', 'true');
+  return node;
+}
+
+/**
+ * options:
+ *   container, game, group
+ *   soloLabel
+ *   inviteBlock()   element with code and share buttons (from group.js)
+ *   onStart(net)    mount the game; net is undefined for races
+ *   onExit(action)  'close' | 'solo' | 'room' (invite for this game only)
+ *   onChange()      re-read started, isHost, otherCount
+ *   notify(text)    message that survives closing the player
+ */
+export function createTable({ container, game, group, soloLabel, inviteBlock, share, onStart, onExit, onChange, notify }) {
+  const ui = createSheet(container);
+  const race = game.online.mode === 'race';
+  const minSeats = game.online.min ?? 2;
+  const maxSeats = Math.min(12, game.online.max ?? 12);
+
+  let view = ''; // 'found' | 'choose' | 'propose' | 'bench' | 'leave' | '' while playing
+  let playing = 0; // round number
+  let net = null;
+  let bar = null;
+  let picked = null; // Set once the leader has changed the suggestion
+  let starting = 0;
+  let founding = false;
+  let foundError = '';
+  let destroyed = false;
+
+  const solo = () => button(soloLabel, 'btn-secondary', () => onExit('solo'));
+  const back = (label = 'Zur Gruppe') => button(label, 'btn-secondary', () => onExit('close'));
+  const text = (value) => el('p', 'net-text', value);
+  const names = (ids) => nameList(ids.map((id) => (id === group.selfId ? 'du' : group.nameOf(id))));
+
+  function show(next, title, ...content) {
+    const same = view === next;
+    const scroll = ui.sheet.parentElement.scrollTop;
+    const focusKey = same ? document.activeElement?.dataset?.key : null;
+    view = next;
+    ui.show({ title }, next === 'leave' ? null : coverOf(game, 'net-cover'), ...content);
+    if (!same) return;
+    ui.sheet.parentElement.scrollTop = scroll;
+    if (focusKey) ui.sheet.querySelector(`[data-key="${focusKey}"]`)?.focus({ preventScroll: true });
+  }
+
+  /* ---- Screens ---- */
+
+  function showFound() {
+    if (view === 'found' && !foundError && !founding) return;
+    const form = el('form', 'net-form');
+    const { wrap, input } = nameField();
+    const submit = el('button', 'btn btn-primary net-primary', founding ? 'Einen Moment …' : 'Gruppe gründen');
+    submit.type = 'submit';
+    submit.disabled = founding;
+    form.append(wrap, submit);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      storeName(input.value.trim());
+      founding = true;
+      foundError = '';
+      showFound();
+      try {
+        await group.found(input.value.trim());
+      } catch (error) {
+        foundError =
+          error.reason === 'rate' ? 'Zu viele Anfragen. Warte kurz und versuche es noch einmal.' : 'Der Online-Server ist nicht erreichbar.';
+      }
+      founding = false;
+      if (!destroyed) update();
+    });
+    const error = foundError ? el('p', 'net-error', foundError) : null;
+    foundError = '';
+    show(
+      'found',
+      'Zusammen spielen',
+      text('Einmal einladen, den ganzen Abend spielen: Deine Gruppe bleibt zusammen, auch beim nächsten Spiel.'),
+      form,
+      error,
+      solo(),
+      button('Nur für dieses Spiel einladen', 'btn-ghost', () => onExit('room')),
+    );
+  }
+
+  function showConnecting() {
+    show(
+      'connecting',
+      group.phase === 'elsewhere' ? 'In einem anderen Tab offen' : 'Verbinde …',
+      text(
+        group.phase === 'elsewhere'
+          ? 'Deine Gruppe läuft gerade in einem anderen Tab.'
+          : group.failed
+            ? 'Der Server antwortet gerade nicht. Wir versuchen es weiter.'
+            : 'Deine Gruppe ist gleich da.',
+      ),
+      group.phase === 'elsewhere' ? button('Hier öffnen', 'btn-primary net-primary', () => group.takeOver()) : null,
+      solo(),
+    );
+  }
+
+  function showChoose() {
+    const here = group.here;
+    const ids = new Set(here.map((m) => m.id));
+    let chosen = picked ? [...picked].filter((id) => ids.has(id)) : pickPlayers(here, maxSeats, group.leader?.id);
+    const chosenSet = new Set(chosen);
+    const missing = Math.max(minSeats, 1) - here.length;
+    if (missing > 0) {
+      return show(
+        'choose',
+        game.title,
+        text(
+          here.length < 2
+            ? 'Noch bist du allein. Schick den Link los, dann geht es hier weiter.'
+            : `Dafür braucht es ${minSeats} Leute. ${missing === 1 ? 'Eine Person fehlt' : `${missing} fehlen`} noch.`,
+        ),
+        inviteBlock(),
+        solo(),
+        back(),
+      );
+    }
+
+    const tight = here.length > maxSeats;
+    const list = el('div', 'grp-pick');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', 'Wer spielt mit?');
+    for (const member of here) {
+      const on = chosenSet.has(member.id);
+      const chip = button('', 'grp-chip', () => {
+        picked = new Set(chosen);
+        if (on) picked.delete(member.id);
+        else picked.add(member.id);
+        update();
+      });
+      chip.dataset.key = member.id;
+      chip.setAttribute('aria-pressed', String(on));
+      chip.disabled = !on && chosen.length >= maxSeats;
+      const mark = el('span', 'grp-tick');
+      if (on) mark.append(icon('check'));
+      chip.append(avatar(member, group.members.indexOf(member)), el('span', 'net-name', member.id === group.selfId ? 'Du' : member.name), mark);
+      list.append(chip);
+    }
+    const benched = here.filter((m) => !chosenSet.has(m.id)).map((m) => m.id);
+    let hint = 'Alle spielen mit.';
+    if (chosen.length < minSeats) hint = `Mindestens ${minSeats} müssen mitspielen.`;
+    else if (benched.length) {
+      const only = benched.length === 1 ? benched[0] : null;
+      hint = `${names(benched).replace(/^du/, 'Du')} ${only ? (only === group.selfId ? 'setzt aus und bist' : 'setzt aus und ist') : 'setzen aus und sind'} beim nächsten Mal zuerst dran.`;
+      if (only === group.selfId) hint = 'Du setzt aus und bist beim nächsten Mal zuerst dran.';
+    }
+    const running = group.game;
+    const start = button(
+      starting ? 'Startet …' : running ? 'Beenden und starten' : benched.length ? `Mit ${chosen.length} starten` : 'Für alle starten',
+      'btn-primary net-primary',
+      () => {
+        starting = setTimeout(() => {
+          starting = 0;
+          update();
+        }, 3000);
+        group.start({ game, players: chosen });
+        update();
+      },
+    );
+    start.dataset.key = 'start';
+    start.disabled = Boolean(starting) || chosen.length < minSeats;
+    show(
+      'choose',
+      game.title,
+      text(tight ? `Hier ist Platz für ${maxSeats}. Wer spielt mit?` : 'Es öffnet sich gleich bei allen, die mitspielen.'),
+      list,
+      el('p', 'net-hint', hint),
+      running ? el('p', 'net-hint', `${titleOf(running)} läuft noch und wird dann für alle beendet.`) : null,
+      start,
+      solo(),
+    );
+  }
+
+  function showPropose() {
+    const leader = group.leader;
+    const vote = group.votes.find((v) => v.game === game.id);
+    const mine = vote?.by.includes(group.selfId);
+    const others = (vote?.by ?? []).filter((id) => id !== group.selfId);
+    show(
+      'propose',
+      game.title,
+      text(
+        mine
+          ? `Vorgeschlagen. ${leader?.name ?? 'Die Leitung'} sieht das und kann es starten.`
+          : `${leader?.name ?? 'Die Leitung'} startet die Spiele. Schlag dieses hier vor!`,
+      ),
+      others.length ? el('p', 'net-hint', `Auch dafür: ${names(others)}`) : null,
+      mine
+        ? button('Vorschlag zurücknehmen', 'btn-secondary', () => group.vote(game.id, false))
+        : button('Vorschlagen', 'btn-primary net-primary', () => {
+            group.vote(game.id, true);
+            onExit('close');
+            notify(`${game.title} vorgeschlagen`);
+          }),
+      solo(),
+      back(),
+    );
+  }
+
+  function showBench() {
+    const { players, max } = group.game;
+    const mine = players.includes(group.selfId);
+    const free = players.length < max;
+    const active = group.game.in.length ? group.game.in : players;
+    const row = el('div', 'grp-row');
+    for (const id of active) {
+      const index = group.members.findIndex((m) => m.id === id);
+      if (index >= 0) row.append(avatar(group.members[index], index));
+    }
+    show(
+      'bench',
+      mine || free ? `${game.title} läuft` : 'Diese Runde setzt du aus',
+      row,
+      text(
+        mine
+          ? 'Du bist gerade draußen. Dein Platz ist noch frei.'
+          : free
+            ? `${names(active)} ${active.length === 1 ? 'spielt' : 'spielen'} schon. Ein Platz ist noch frei.`
+            : `${names(active)} ${active.length === 1 ? 'spielt' : 'spielen'}. Alle ${max} Plätze sind besetzt, beim nächsten Spiel bist du zuerst dran.`,
+      ),
+      mine || free
+        ? button(mine ? 'Zurück ins Spiel' : 'Mitspielen', 'btn-primary net-primary', () => group.walkIn())
+        : el('p', 'net-hint', 'Sobald die Runde vorbei ist, geht es hier von selbst weiter.'),
+      button('Solange allein spielen', 'btn-secondary', () => onExit('solo')),
+      group.isLeader ? button('Runde für alle beenden', 'btn-secondary', () => group.end()) : null,
+      back(),
+    );
+  }
+
+  function showLeave() {
+    const canEnd = group.isLeader || (!race && net.isHost);
+    const carriesGame = !race && net.isHost;
+    const others = nameList(otherPlayers().map((p) => p.name));
+    show(
+      'leave',
+      'Zurück zur Gruppe?',
+      text(
+        carriesGame && !group.isLeader
+          ? `Das Spiel läuft über dein Gerät. Gehst du raus, endet die Runde auch für ${others}.`
+          : `${others} ${otherPlayers().length === 1 ? 'ist' : 'sind'} noch im Spiel.`,
+      ),
+      canEnd ? button('Alle zurück zur Gruppe', 'btn-primary net-primary', () => group.end()) : null,
+      group.isLeader
+        ? button('Noch eine Runde', 'btn-secondary', () => again())
+        : null,
+      carriesGame ? null : button('Nur ich gehe raus', 'btn-secondary', () => onExit('close')),
+      button('Weiterspielen', 'btn-secondary', () => {
+        view = '';
+        ui.hide();
+        container.focus?.({ preventScroll: true });
+      }),
+    );
+    ui.sheet.parentElement.classList.add('is-over');
+  }
+
+  /* ---- Round ---- */
+
+  const otherPlayers = () => (net && playing ? net.players().filter((p) => p.connected && p.id !== net.selfId) : []);
+  const titleOf = (running) => (running.game === game.id ? game.title : 'Ein anderes Spiel');
+
+  /** The same game once more, with the turn passing on if there are more people than seats. */
+  function again() {
+    group.start({ game, players: pickPlayers(group.here, maxSeats, group.leader?.id) });
+  }
+
+  function begin() {
+    playing = group.game.n;
+    view = '';
+    ui.hide();
+    net = group.openRound();
+    net.onPlayers(() => {
+      bar?.playersChanged();
+      updateNotice();
+      onChange();
+    });
+    if (race) {
+      bar = createRaceBar({ container, net, round: playing, canRestart: () => group.isLeader, onRestart: again });
+    }
+    onStart(race ? undefined : net);
+    updateNotice();
+    onChange();
+  }
+
+  function updateNotice() {
+    if (destroyed) return;
+    let notice = '';
+    if (playing && group.phase === 'reconnecting') notice = 'Verbindung unterbrochen, verbinde neu …';
+    else if (playing && !race) {
+      const host = net.players().find((p) => p.isHost);
+      if (host && !host.connected) notice = `${host.name} ist gerade weg. Wir warten einen Moment …`;
+    }
+    ui.notice(notice);
+  }
+
+  /** Brings the screen in line with the group. The portal closes the table when its round is over. */
+  function update() {
+    if (destroyed) return;
+    if (playing) {
+      if (view === 'leave') showLeave();
+      return updateNotice();
+    }
+    const running = group.game;
+    if (view === 'bench' && group.online && !running) return; // the portal closes it
+    if (group.phase === 'none') return showFound();
+    if (!group.online) return showConnecting();
+    if (running?.game === game.id) {
+      if (group.inRound) return begin();
+      return showBench();
+    }
+    if (group.isLeader) showChoose();
+    else showPropose();
+  }
+
+  const offChange = group.onChange(update);
+  const offNote = group.onNote((kind, why) => {
+    if (kind !== 'deny') return;
+    clearTimeout(starting);
+    starting = 0;
+    const messages = {
+      few: 'Es sind nicht mehr genug Leute da.',
+      full: 'Der letzte Platz ist gerade weg.',
+      rate: 'Kurz durchatmen, das waren viele Klicks.',
+    };
+    if (messages[why]) ui.notice(messages[why], updateNotice);
+    update();
+  });
+  const onInvite = () => share();
+  container.addEventListener('spielzone:invite', onInvite);
+
+  return {
+    kind: 'group',
+    code: null,
+    get isHost() {
+      return Boolean(net?.isHost);
+    },
+    get started() {
+      return Boolean(playing);
+    },
+    get round() {
+      return playing;
+    },
+    /** Waiting while the others play. */
+    get benched() {
+      return view === 'bench';
+    },
+    get otherCount() {
+      return otherPlayers().length;
+    },
+    share,
+    reportScore: (score) => bar?.report(score),
+    open: update,
+    /** Asks first if leaving affects others. Returns false if nothing needs asking. */
+    askToLeave() {
+      if (!playing || group.game?.n !== playing || !group.online || !otherPlayers().length) return false;
+      if (!group.isLeader && !(net.isHost && !race)) return false;
+      showLeave();
+      return true;
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      clearTimeout(starting);
+      offChange();
+      offNote();
+      container.removeEventListener('spielzone:invite', onInvite);
+      if (playing) {
+        bar?.remove();
+        group.closeRound();
+        if (group.game?.n === playing && group.inRound) group.walkOut();
+      }
+      ui.remove();
+    },
+  };
+}

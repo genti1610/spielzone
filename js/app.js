@@ -1,19 +1,13 @@
-import { games, categories } from './games/index.js';
+import { games } from './games/index.js';
 import { sound } from './sound.js';
 import { createLobby, parseRoomHash } from './net/lobby.js';
-import { attachCardPreview } from './previews.js';
+import { createGroup } from './net/group.js';
+import { parseGroupHash } from './net/group-session.js';
+import { createTable } from './net/table.js';
+import { initCatalog, renderCatalog, getFilteredGames, metaParts, starIcon } from './catalog.js';
 
 const STORAGE_BEST = 'spielzone_best';
 const STORAGE_FAVS = 'spielzone_favs';
-
-const FALLBACK_CATEGORIES = {
-  party: 'Party & Online',
-  action: 'Action & 3D',
-  arena: 'Arena .io',
-  puzzle: 'Puzzle',
-  board: 'Brett & Karten',
-  arcade: 'Arcade',
-};
 
 // Games renamed in December 2026. Stored records, favourites and shared links still carry the old ids.
 const RENAMED_IDS = new Map([
@@ -26,6 +20,8 @@ const RENAMED_IDS = new Map([
   ['dino-dash', 'wuestensprint'],
   ['memory-pulse', 'signalfolge'],
   ['duel-pong', 'cyber-duel'],
+  ['hex-snake', 'snake'],
+  ['snake-lab', 'snake'],
 ]);
 
 // Consistent 16px stroke-1.5 Lucide inline SVGs
@@ -33,18 +29,12 @@ const ICON_SOUND_ON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="non
 const ICON_SOUND_OFF = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>`;
 const ICON_PAUSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>`;
 const ICON_PLAY = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
-const ICON_PLAY_FILL = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="8 5 19 12 8 19"/></svg>`;
 const ICON_MAXIMIZE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>`;
 const ICON_MINIMIZE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>`;
 
 const ICON_PLAYERS = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
 const ICON_INVITE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>`;
 
-function starIcon(filled) {
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
-}
-
-const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const coarseQuery = window.matchMedia('(pointer: coarse)');
 
 const BASE_TITLE = document.title;
@@ -59,7 +49,7 @@ const state = {
   query: '',
   activeGame: null,
   activeInstance: null,
-  lobby: null, // set while the open game is played online
+  lobby: null, // set while the open game is played online: a single room (lobby.js) or the group (table.js)
   paused: false,
   best: loadBest(),
   favs: loadFavs(),
@@ -152,10 +142,6 @@ function upgradeHash() {
   if (id) history.replaceState(history.state, '', `#/${id}${match[2] || ''}`);
 }
 
-function getCategoryLabel(categoryKey) {
-  return categories[categoryKey] || FALLBACK_CATEGORIES[categoryKey] || categoryKey;
-}
-
 function isEditableTarget(target) {
   if (!target || !(target instanceof Element)) return false;
   const tag = target.tagName;
@@ -221,231 +207,6 @@ function toggleFavorite(gameId) {
   next.focus({ preventScroll: true });
 }
 
-function metaParts(game) {
-  return [getCategoryLabel(game.category), game.players, game.online && 'Online'].filter(Boolean);
-}
-
-// A cover SVG always fills its artwork box edge to edge.
-function mountCover(container, game) {
-  container.innerHTML = game.coverSvg || '';
-  const svg = container.querySelector('svg');
-  if (svg && !svg.hasAttribute('preserveAspectRatio')) {
-    svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
-  }
-}
-
-function createCard(game) {
-  const article = document.createElement('article');
-  article.className = 'game-card';
-  article.dataset.gameId = game.id;
-
-  // Artwork with overlay badges; badges let clicks fall through to the card trigger.
-  const media = document.createElement('div');
-  media.className = 'media';
-  mountCover(media, game);
-
-  // Every game offers online play, so a badge on each card would only add noise.
-  const favBtn = document.createElement('button');
-  favBtn.type = 'button';
-  favBtn.className = 'fav-btn';
-  const isFav = state.favs.has(game.id);
-  favBtn.setAttribute('aria-pressed', String(isFav));
-  favBtn.setAttribute('aria-label', `${game.title} Favorit`);
-  favBtn.title = 'Favorit';
-  favBtn.innerHTML = starIcon(isFav);
-  favBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleFavorite(game.id);
-  });
-  media.appendChild(favBtn);
-
-  const bestVal = state.best[game.id] || 0;
-  if (bestVal > 0) {
-    article.classList.add('has-best');
-    const record = document.createElement('span');
-    record.className = 'best-readout';
-    const strong = document.createElement('strong');
-    strong.textContent = bestVal.toLocaleString('de-DE');
-    record.append('Rekord ', strong);
-    media.appendChild(record);
-  }
-
-  const chip = document.createElement('span');
-  chip.className = 'play-chip';
-  chip.setAttribute('aria-hidden', 'true');
-  chip.innerHTML = ICON_PLAY_FILL;
-  media.appendChild(chip);
-
-  const body = document.createElement('div');
-  body.className = 'card-body';
-
-  const h3 = document.createElement('h3');
-  const trigger = document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'card-play-trigger';
-  trigger.textContent = game.title;
-  trigger.addEventListener('click', () => openGame(game.id));
-  h3.appendChild(trigger);
-  body.appendChild(h3);
-
-  if (game.subtitle) {
-    const sub = document.createElement('p');
-    sub.className = 'card-subtitle';
-    sub.textContent = game.subtitle;
-    body.appendChild(sub);
-  }
-
-  article.append(media, body);
-  attachCardPreview(article, game);
-  return article;
-}
-
-// Spotlight hero: one featured game, one surface. Text left, artwork bleeding in from the right.
-function featuredGame() {
-  return games.find((g) => g.featured === 'lead') || games[0] || null;
-}
-
-function createSpotlightHero(game) {
-  const hero = document.createElement('article');
-  hero.className = 'spotlight-hero';
-
-  const body = document.createElement('div');
-  body.className = 'spotlight-body';
-
-  const eyebrow = document.createElement('p');
-  eyebrow.className = 'spotlight-eyebrow';
-  eyebrow.textContent = 'Empfohlen';
-
-  const title = document.createElement('h2');
-  title.className = 'spotlight-title';
-  title.textContent = game.title;
-
-  const meta = document.createElement('p');
-  meta.className = 'spotlight-meta';
-  meta.textContent = metaParts(game).join(' · ');
-
-  const cta = document.createElement('button');
-  cta.type = 'button';
-  cta.className = 'spotlight-cta';
-  cta.innerHTML = `${ICON_PLAY_FILL}<span>Jetzt spielen</span>`;
-  cta.addEventListener('click', () => openGame(game.id));
-
-  body.append(eyebrow, title);
-  if (game.subtitle) {
-    const subtitle = document.createElement('p');
-    subtitle.className = 'spotlight-subtitle';
-    subtitle.textContent = game.subtitle;
-    body.appendChild(subtitle);
-  }
-  body.append(meta, cta);
-
-  const art = document.createElement('div');
-  art.className = 'spotlight-art';
-  art.setAttribute('aria-hidden', 'true');
-  mountCover(art, game);
-
-  hero.append(body, art);
-  return hero;
-}
-
-// Only the unfiltered "Alle" view with an empty search shows the featured hero.
-function renderSpotlight() {
-  const host = els.spotlight;
-  if (!host) return;
-  const game = featuredGame();
-  if (state.category !== 'all' || state.query.trim() || !game) {
-    host.classList.add('hidden');
-    return;
-  }
-  if (host.dataset.gameId !== game.id) {
-    host.replaceChildren(createSpotlightHero(game));
-    host.dataset.gameId = game.id;
-  }
-  host.classList.remove('hidden');
-}
-
-// "blocke" finds "Blöcke", "wuste" finds "Wüste".
-function fold(text) {
-  return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
-}
-
-function getFilteredGames() {
-  const terms = fold(state.query).split(/\s+/).filter(Boolean);
-  return games.filter((g) => {
-    if (state.category === 'favorites' && !state.favs.has(g.id)) return false;
-    if (state.category !== 'all' && state.category !== 'favorites' && g.category !== state.category) {
-      return false;
-    }
-    if (!terms.length) return true;
-    const haystack = fold(
-      [g.title, g.subtitle, g.id, ...metaParts(g)].filter(Boolean).join(' '),
-    );
-    return terms.every((term) => haystack.includes(term));
-  });
-}
-
-function renderEmptyState() {
-  const inFavorites = state.category === 'favorites';
-  const noFavorites = inFavorites && !games.some((g) => state.favs.has(g.id));
-  let title = 'Keine Spiele gefunden';
-  let copy = 'Passe den Suchbegriff an oder wähle eine andere Kategorie';
-  if (noFavorites) {
-    title = 'Noch keine Favoriten';
-    copy = `${coarseQuery.matches ? 'Tippe' : 'Klicke'} auf den Stern bei einem Spiel, dann findest du es hier`;
-  } else if (inFavorites) {
-    title = 'Kein Favorit passt zur Suche';
-  }
-  els.emptyTitle.textContent = title;
-  els.emptyCopy.textContent = copy;
-  els.resetFiltersBtn.textContent = noFavorites ? 'Alle Spiele anzeigen' : 'Filter zurücksetzen';
-}
-
-// Flat catalog: always the registry order; the featured game also stays in the grid.
-function buildCatalogOrder(list) {
-  return list;
-}
-
-function catalogTitleText() {
-  if (state.query.trim()) return 'Suchergebnisse';
-  if (state.category === 'all') return 'Alle Spiele';
-  if (state.category === 'favorites') return 'Favoriten';
-  return getCategoryLabel(state.category);
-}
-
-let hasRenderedCatalog = false;
-
-function renderCatalog() {
-  renderSpotlight();
-
-  const list = getFilteredGames();
-  els.catalogTitle.textContent = catalogTitleText();
-  els.catalogCount.textContent = `${list.length} ${list.length === 1 ? 'Spiel' : 'Spiele'}`;
-
-  els.gameGrid.innerHTML = '';
-  els.gameGrid.classList.remove('is-entering');
-
-  if (list.length === 0) {
-    hasRenderedCatalog = true;
-    renderEmptyState();
-    els.emptyState.classList.remove('hidden');
-    return;
-  }
-  els.emptyState.classList.add('hidden');
-
-  // Staggered fade-up only on the first paint, never on search/category re-renders.
-  const animate = !hasRenderedCatalog && !reducedMotionQuery.matches;
-  hasRenderedCatalog = true;
-
-  const frag = document.createDocumentFragment();
-  buildCatalogOrder(list).forEach((game, index) => {
-    const card = createCard(game);
-    if (animate) card.style.setProperty('--i', String(Math.min(index, 14)));
-    frag.appendChild(card);
-  });
-  els.gameGrid.appendChild(frag);
-  if (animate) els.gameGrid.classList.add('is-entering');
-}
-
 function setScore(score) {
   if (!state.activeGame) return;
   const numeric = Math.max(0, Math.floor(Number(score) || 0));
@@ -506,6 +267,7 @@ function destroyInstance() {
   els.pauseOverlay.classList.add('hidden');
   els.hudBest.classList.remove('is-new-best');
   syncPauseButton();
+  els.gameMount.classList.remove('is-loading');
   els.gameMount.innerHTML = '';
 }
 
@@ -517,14 +279,18 @@ function destroyActiveGame() {
   syncOnlineUi();
 }
 
-function mountGame(net) {
+async function mountGame(net) {
   const game = state.activeGame;
   els.hudScore.textContent = '0';
 
   // A stray late callback from an earlier game must never write into this game's record.
   const token = mountToken;
   try {
-    state.activeInstance = game.mount(els.gameMount, {
+    els.gameMount.classList.add('is-loading');
+    const mount = await game.load();
+    if (token !== mountToken) return; // closed or replaced while loading
+    els.gameMount.classList.remove('is-loading');
+    state.activeInstance = mount(els.gameMount, {
       onScore: (score) => {
         if (token !== mountToken) return;
         setScore(score);
@@ -534,8 +300,12 @@ function mountGame(net) {
       sound,
       net,
     });
+    if (document.hidden) setPaused(true); // opened in a background tab: wait for the player
+    focusStage();
   } catch (error) {
     console.error(error);
+    if (token !== mountToken) return;
+    els.gameMount.classList.remove('is-loading');
     const message = document.createElement('p');
     message.className = 'mount-error';
     message.textContent = 'Dieses Spiel konnte auf diesem Gerät nicht gestartet werden';
@@ -546,6 +316,11 @@ function mountGame(net) {
 /* ---- Online: the lobby owns the room, the portal mounts and restarts the game when told ---- */
 
 // In a 'game' room only the host restarts; in a race everyone restarts their own run.
+// Playing a round of the group right now.
+function inGroupRound() {
+  return state.lobby?.kind === 'group' && state.lobby.started;
+}
+
 function canRestart() {
   if (!state.lobby) return true;
   return state.lobby.started && (state.activeGame.online.mode === 'race' || state.lobby.isHost);
@@ -554,6 +329,7 @@ function canRestart() {
 // Closing now would end or disturb other people's game, so Esc and outside clicks are ignored.
 function roomIsBusy() {
   const { lobby, activeGame } = state;
+  if (lobby?.kind === 'group') return lobby.started && lobby.otherCount > 0;
   // A party room is 'started' while the host is still alone on the setup screen.
   return Boolean(lobby && (lobby.otherCount > 0 || (lobby.started && activeGame.category !== 'party')));
 }
@@ -561,13 +337,14 @@ function roomIsBusy() {
 function syncOnlineUi() {
   const lobby = state.lobby;
   const inRoom = Boolean(lobby?.code);
-  const label = inRoom ? 'Einladen' : 'Online spielen';
+  const label = inRoom ? 'Einladen' : group.session.phase === 'none' ? 'Zusammen spielen' : 'Mit der Gruppe spielen';
   const button = els.playerOnlineBtn;
   button.classList.toggle('hidden', !state.activeGame?.online || Boolean(lobby && !inRoom));
   button.setAttribute('aria-pressed', String(inRoom));
   button.setAttribute('aria-label', label);
   button.title = label;
   button.firstElementChild.innerHTML = inRoom ? ICON_INVITE : ICON_PLAYERS;
+  playerGroupBtn.classList.toggle('hidden', !inGroupRound());
   els.playerPauseBtn.classList.toggle('hidden', Boolean(lobby));
   els.playerRestartBtn.classList.toggle('hidden', !canRestart());
   els.dialog.setAttribute('closedby', roomIsBusy() ? 'none' : 'any');
@@ -598,14 +375,117 @@ function openLobby(game, code) {
   syncOnlineUi();
 }
 
+/* ---- Group: one invitation for many games. The server says which round runs, the portal follows. ---- */
+
+const group = createGroup({
+  games,
+  openGame,
+  getStage: () => (els.dialog.open ? els.playerStage : null),
+  scrollUp: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+});
+
+// "Zur Gruppe" is the way out of every group game, so it is a labelled button and not one more icon.
+const playerGroupBtn = document.createElement('button');
+playerGroupBtn.type = 'button';
+playerGroupBtn.className = 'btn btn-primary player-group-btn hidden';
+playerGroupBtn.textContent = 'Zur Gruppe';
+els.playerOnlineBtn.before(playerGroupBtn);
+playerGroupBtn.addEventListener('click', () => {
+  if (!state.lobby?.askToLeave?.()) els.dialog.close();
+});
+
+function openTable(game) {
+  state.lobby = createTable({
+    container: els.playerStage,
+    game,
+    group: group.session,
+    soloLabel: game.category === 'party' ? 'An diesem Gerät spielen' : 'Allein spielen',
+    inviteBlock: group.inviteBlock,
+    share: group.share,
+    notify: group.notify,
+    onStart: (net) => {
+      // A reload or a shared address leads back to the group, never to a dead room.
+      const { code, game: round } = group.session;
+      history.replaceState(history.state, '', `#/${game.id}?gruppe=${code}-${round.n}`);
+      destroyInstance();
+      mountGame(net);
+      focusStage();
+    },
+    onExit: (action) => {
+      if (action === 'solo') {
+        playSolo();
+      } else if (action === 'room') {
+        state.lobby.destroy();
+        openLobby(game, null);
+      } else {
+        els.dialog.close();
+      }
+    },
+    onChange: syncOnlineUi,
+  });
+  syncOnlineUi();
+  state.lobby.open();
+}
+
+// Opens the player for a round without a click: replaces whatever is open, otherwise adds a history entry.
+function enterRound(game) {
+  if (leaving) return void window.addEventListener('popstate', () => enterRound(game), { once: true });
+  if (!group.session.game || state.lobby?.round === group.session.game.n) return;
+  if (els.dialog.open) {
+    history.replaceState(history.state, '', `#/${game.id}`);
+  } else {
+    returnFocus = null;
+    pushGameEntry(`#/${game.id}`);
+  }
+  showGame(game, { table: true });
+}
+
+function followRound(round, over) {
+  const { lobby } = state;
+  const table = lobby?.kind === 'group' ? lobby : null;
+  if (!round) {
+    if (!table || !(table.started || table.benched)) return;
+    const wasPlaying = table.started;
+    els.dialog.close();
+    if (over?.reason === 'host-left') group.notify(`${over.by ?? 'Jemand'} ist raus, damit ist die Runde vorbei`);
+    else if (over?.reason === 'ended' && wasPlaying && !group.session.isLeader) group.notify('Runde beendet. Weiter geht es in der Gruppe');
+    else if (!over && group.session.online) group.notify('Die Runde ist inzwischen vorbei');
+    return;
+  }
+  const game = group.gameOf(round.game);
+  if (!game) return; // an old page and a new game: reloading helps
+  if (table?.round === round.n) return;
+  if (lobby?.kind === 'room' && (lobby.started || lobby.otherCount > 0)) {
+    // Never tear somebody out of a round with other people.
+    if (group.session.inRound) {
+      group.session.walkOut();
+      group.notify(`Deine Gruppe spielt ${game.title}`, { label: 'Mitspielen', run: () => group.session.walkIn() });
+    }
+    return;
+  }
+  if (group.session.inRound) return enterRound(game);
+  if (round.players.includes(group.session.selfId)) return; // walked out before
+  if (!els.dialog.open || table) enterRound(game);
+  else group.notify(`Die Gruppe spielt ${game.title}. Du bist beim nächsten Mal zuerst dran`);
+}
+group.session.onRound(followRound);
+// Coming back into a running round by button does not change the round, only who is in it.
+group.session.onChange(() => {
+  const { inRound, game } = group.session;
+  if (!inRound || state.lobby?.round === game.n || state.lobby?.kind === 'room') return;
+  if (state.lobby?.kind === 'group' && state.activeGame?.id === game.game) return; // the table does it
+  const entry = group.gameOf(game.game);
+  if (entry) queueMicrotask(() => enterRound(entry));
+});
+
 function playSolo() {
   const game = state.activeGame;
-  if (parseRoomHash(location.hash)) history.replaceState(history.state, '', `#/${game.id}`);
+  if (location.hash.includes('?')) history.replaceState(history.state, '', `#/${game.id}`);
   showGame(game, { solo: true });
   focusStage();
 }
 
-function showGame(game, { solo = false } = {}) {
+function showGame(game, { solo = false, table = false } = {}) {
   destroyActiveGame();
   state.activeGame = game;
 
@@ -627,14 +507,13 @@ function showGame(game, { solo = false } = {}) {
   if (!els.dialog.open) els.dialog.showModal();
   focusStage();
 
-  // Invite links go to the room; party games ask first whether to play online or on this device.
+  // Invite links go to the room. With people in the group, and for party games, ask first how to play.
   const room = parseRoomHash(location.hash);
   const code = room?.gameId === game.id ? room.code : null;
-  if (game.online && !solo && (code || game.category === 'party')) openLobby(game, code);
+  if (!game.online || solo) mountGame();
+  else if (code) openLobby(game, code);
+  else if (table || group.session.hasCompany || game.category === 'party') openTable(game);
   else mountGame();
-
-  // Deep link opened in a background tab: wait for the player.
-  if (document.hidden) setPaused(true);
 }
 
 /* ---- Routing: #/<game-id> is shareable, survives reloads, and Back closes the game ---- */
@@ -661,8 +540,28 @@ function openGame(gameId) {
   showGame(game);
 }
 
+// Closing goes back in history, which takes a moment: nothing may be opened on top until then.
+let leaving = false;
+
+function handleInviteLink() {
+  const code = parseGroupHash(location.hash);
+  if (!code) return false;
+  history.replaceState(null, '', catalogUrl());
+  if (els.dialog.open) els.dialog.close();
+  group.handleInvite(code);
+  return true;
+}
+
 function syncRoute() {
+  leaving = false;
+  if (inGroupRound() && !location.hash && state.lobby.askToLeave()) {
+    // Back would end the round for everybody: stay and ask.
+    const { code, game } = group.session;
+    pushGameEntry(`#/${state.activeGame.id}?gruppe=${code}-${game.n}`);
+    return;
+  }
   upgradeHash();
+  if (handleInviteLink()) return;
   const game = gameFromHash();
   if (game) {
     const room = parseRoomHash(location.hash)?.code;
@@ -675,6 +574,10 @@ function syncRoute() {
 
 function initRoute() {
   upgradeHash();
+  const invited = parseGroupHash(location.hash);
+  if (invited) history.replaceState(null, '', catalogUrl());
+  group.session.restore().then(() => invited && group.handleInvite(invited));
+  if (invited) return;
   const game = gameFromHash();
   if (!game) return; // unknown ids are ignored
   // Direct visit: put the catalog underneath so Back closes the game instead of leaving.
@@ -690,6 +593,7 @@ function handleDialogClosed() {
   // The close event is queued: ignore it if another game was opened in the meantime.
   if (els.dialog.open) return;
   const closedId = state.activeGame?.id;
+  const fromGroup = state.lobby?.kind === 'group' && (state.lobby.started || state.lobby.benched);
   els.dialog.returnValue = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   destroyActiveGame();
@@ -697,12 +601,15 @@ function handleDialogClosed() {
 
   // Closed with X, Esc or the backdrop (not with Back): drop the game from the address.
   if (gameFromHash()) {
-    if (history.state?.spielzone === 'game') history.back();
-    else history.replaceState(null, '', catalogUrl());
+    if (history.state?.spielzone === 'game') {
+      leaving = true;
+      history.back();
+    } else history.replaceState(null, '', catalogUrl());
   }
 
   renderCatalog();
   restoreFocus(closedId);
+  if (fromGroup) window.scrollTo(0, 0); // the group panel says what happens next
 }
 
 function restoreFocus(gameId) {
@@ -792,6 +699,10 @@ els.dialog.addEventListener('cancel', (e) => {
 });
 
 els.playerCloseBtn.addEventListener('click', (e) => {
+  if (state.lobby?.kind === 'group') {
+    if (state.lobby.askToLeave()) e.preventDefault();
+    return;
+  }
   const othersDependOnMe = state.lobby?.isHost && state.lobby.otherCount > 0;
   if (othersDependOnMe && !window.confirm('Raum schließen? Alle Mitspieler werden getrennt.')) e.preventDefault();
 });
@@ -804,7 +715,7 @@ els.playerOnlineBtn.addEventListener('click', (e) => {
     return;
   }
   destroyInstance(); // the solo run ends here
-  openLobby(state.activeGame, null);
+  openTable(state.activeGame);
 });
 window.addEventListener('popstate', syncRoute);
 
@@ -986,6 +897,7 @@ if (coarseQuery.matches) {
   }
 }
 
+initCatalog({ state, els, openGame, toggleFavorite });
 syncSearchShortcutLabel();
 syncMuteButtons();
 syncPlayerFavButton();

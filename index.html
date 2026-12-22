@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0a0b0f">
+  <meta name="theme-color" content="#07402f">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -38,6 +38,7 @@
       </nav>
 
       <div class="header-right">
+        <div id="group-slot" class="group-slot"></div>
         <div class="search-wrap" role="search">
           <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
@@ -47,17 +48,6 @@
           <kbd id="search-kbd" class="search-kbd" aria-hidden="true">⌘K</kbd>
         </div>
 
-        <button id="random-btn" class="btn btn-ghost" type="button" aria-label="Zufälliges Spiel">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M16 3h5v5"/>
-            <path d="M4 20 21 3"/>
-            <path d="M21 16v5h-5"/>
-            <path d="M15 15l6 6"/>
-            <path d="M4 4l5 5"/>
-          </svg>
-          <span>Zufall</span>
-        </button>
-
         <button id="global-mute-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Ton stummschalten" title="Ton umschalten">
           <span class="mute-icon" aria-hidden="true"></span>
         </button>
@@ -66,16 +56,25 @@
   </header>
 
   <main id="top" class="container">
+    <section id="group-panel" class="group-panel" aria-label="Gruppe"></section>
     <section id="catalog" aria-label="Spielekatalog">
-      <section id="spotlight" class="spotlight hidden" aria-label="Empfohlenes Spiel"></section>
-
       <div class="catalog-head">
-        <h2 id="catalog-title" class="catalog-title">Alle Spiele</h2>
-        <p id="catalog-count" class="catalog-count" aria-live="polite"></p>
+        <div class="catalog-heading">
+          <h2 id="catalog-title" class="catalog-title">Was spielen wir heute?</h2>
+          <p id="catalog-count" class="catalog-count" aria-live="polite"></p>
+        </div>
+        <button id="random-btn" class="btn btn-primary btn-dice" type="button" aria-label="Würfeln: zufälliges Spiel">
+          <svg class="dice-icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="currentColor"/>
+            <g class="dice-pips"><circle cx="7" cy="7" r="2"/><circle cx="17" cy="7" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></g>
+          </svg>
+          <span>Würfeln</span>
+        </button>
       </div>
 
       <div id="game-grid" class="game-grid"></div>
       <div id="empty-state" class="empty-state hidden">
+        <div class="empty-shelf" aria-hidden="true"><span></span><span></span><span></span></div>
         <p id="empty-title" class="empty-title">Keine Spiele gefunden</p>
         <p id="empty-copy" class="empty-copy">Passe den Suchbegriff an oder wähle eine andere Kategorie</p>
         <button id="reset-filters-btn" class="btn btn-secondary" type="button">Filter zurücksetzen</button>

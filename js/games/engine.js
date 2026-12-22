@@ -43,49 +43,47 @@ export function pointerToCanvas(e, canvas, logicalW, logicalH) {
 }
 
 /**
- * Draws a tactile 3D beveled block (great for falling pieces, block puzzles, Bricks, Tiles, Walls).
+ * Draws a lacquered wooden block: solid lower edge, flat face, one crisp light strip on top.
  */
 export function drawBevelBlock(ctx, x, y, w, h, color, radius = 5, elevation = 3) {
-  // Contact drop shadow
-  if (elevation > 0) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  const rounded = (rx, ry, rw, rh, r) => {
     ctx.beginPath();
-    ctx.roundRect(x, y + elevation, w, h, radius);
+    ctx.roundRect(rx, ry, Math.max(0.5, rw), Math.max(0.5, rh), Math.max(0, r));
     ctx.fill();
+  };
+
+  // Contact shadow
+  if (elevation > 0) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    rounded(x, y + elevation, w, h, radius);
   }
 
-  // Main body
+  // Body with a darker lower edge
   ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
-  ctx.fill();
+  rounded(x, y, w, h, radius);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  rounded(x, y, w, h, radius);
 
-  // Top-left specular highlight bevel
-  const grad = ctx.createLinearGradient(x, y, x, y + h);
-  grad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
-  grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.06)');
-  grad.addColorStop(0.78, 'rgba(0, 0, 0, 0.04)');
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0.28)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, radius);
-  ctx.fill();
+  // Face
+  const edge = Math.min(5, h * 0.14);
+  ctx.fillStyle = color;
+  rounded(x, y, w, h - edge, radius);
 
-  // Crisp inner rim
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1), Math.max(1, radius - 0.5));
-  ctx.stroke();
+  // Light strip along the top; panels and wide bars only get a hairline
+  const piece = h < 90 && w < h * 2.6;
+  const inset = Math.min(radius * 0.75 + 0.5, w * 0.25);
+  const strip = piece ? Math.min(3, h * 0.09) : 1;
+  ctx.fillStyle = piece ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.16)';
+  rounded(x + inset, y + strip * 0.7, w - inset * 2, strip, strip / 2);
 }
 
 /**
- * Draws a studio-lit 3D shaded sphere (great for cells, snake segments, Balls, Tokens).
+ * Draws a matte wooden bead with one clear highlight (cells, snake segments, balls, tokens).
  */
 export function draw3DSphere(ctx, x, y, r, baseColor, shadowOffset = 3) {
   if (r <= 0.5) return;
   if (shadowOffset > 0) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
     ctx.beginPath();
     ctx.arc(x + shadowOffset * 0.4, y + shadowOffset, r, 0, Math.PI * 2);
     ctx.fill();
@@ -96,31 +94,48 @@ export function draw3DSphere(ctx, x, y, r, baseColor, shadowOffset = 3) {
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
 
-  const hl = ctx.createRadialGradient(x - r * 0.32, y - r * 0.35, r * 0.05, x, y, r);
-  hl.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
-  hl.addColorStop(0.35, 'rgba(255, 255, 255, 0.12)');
-  hl.addColorStop(0.78, 'rgba(0, 0, 0, 0.05)');
-  hl.addColorStop(1, 'rgba(0, 0, 0, 0.36)');
-  ctx.fillStyle = hl;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  // Light from the upper left, soft shade on the lower right
+  const shade = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x - r * 0.15, y - r * 0.18, r * 1.2);
+  shade.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
+  shade.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+  shade.addColorStop(0.72, 'rgba(0, 0, 0, 0.02)');
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0.32)');
+  ctx.fillStyle = shade;
   ctx.fill();
+
+  if (r > 4) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(x - r * 0.38, y - r * 0.46, r * 0.2, r * 0.12, -0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-// Shared canvas UI tokens (the same values as styles.css).
+// Shared canvas UI tokens (the same values as styles.css). Text colours are for the dark green surfaces.
 export const UI = {
-  well: '#0b0c0e',
-  surface: '#17191e',
-  raised: '#20232a',
-  text: '#eef0f5',
-  text2: '#a1a6b3',
-  text3: '#858b9a',
-  line: 'rgba(238, 240, 245, 0.08)',
-  lineStrong: 'rgba(238, 240, 245, 0.15)',
-  accent: '#56c2f0',
-  accentInk: '#07131a',
-  sans: 'system-ui, -apple-system, "Segoe UI", sans-serif',
-  mono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  well: '#07402f',
+  surface: '#0f6049',
+  raised: '#14705a',
+  text: '#fff6df',
+  text2: '#d3e6d5',
+  text3: '#b4d3c0',
+  line: 'rgba(255, 246, 223, 0.16)',
+  lineStrong: 'rgba(255, 246, 223, 0.32)',
+  accent: '#ffc02e',
+  accentInk: '#2a1c00',
+  sans: '"Figtree", system-ui, -apple-system, "Segoe UI", sans-serif',
+  mono: '"Figtree", system-ui, -apple-system, "Segoe UI", sans-serif',
+};
+
+// Paper side of the same system: cards, signs and keys drawn on top of a play field.
+const PAPER = {
+  face: '#fff6df',
+  edge: '#d9c493',
+  ink: '#16281f',
+  ink2: '#42554a',
+  coral: '#ff7558',
+  coralEdge: '#c4452b',
+  display: '"Bricolage Grotesque", "Figtree", system-ui, sans-serif',
 };
 
 /** Logical canvas units per CSS pixel, so text and radii keep their size on screen. */
@@ -149,92 +164,99 @@ function wrapLines(ctx, text, maxWidth) {
 }
 
 /**
- * The one overlay sheet for start and round-over screens: scrim, sheet, title, line, hint.
- * The accent colour is reserved for a new record.
+ * The one overlay sign for start and round-over screens: a thick paper card on the bright, unveiled
+ * play field. The hint sits on a coloured foot; a new record turns the foot coral.
  */
 export function drawOverlayCard(ctx, W, H, { title, subtitle, hint }) {
   const u = uiScale(ctx);
-  ctx.save();
-  ctx.fillStyle = 'rgba(8, 9, 12, 0.72)';
-  ctx.fillRect(0, 0, W, H);
-
-  const cardW = Math.min(340 * u, W - 32 * u);
+  const record = title === 'Neuer Rekord';
+  const cardW = Math.min(348 * u, W - 28 * u);
   const textW = cardW - 40 * u;
-  const blocks = [
-    { text: title, size: 20, weight: 600, lh: 26, color: UI.text, gap: 0 },
-    { text: subtitle, size: 14, weight: 400, lh: 20, color: title === 'Neuer Rekord' ? UI.accent : UI.text2, gap: 8 },
-    { text: hint, size: 12, weight: 400, lh: 16, color: UI.text3, gap: 16 },
-  ].filter((b) => b.text);
+  const thick = 7 * u;
+  const radius = 10 * u;
 
-  let height = 48 * u;
-  for (const b of blocks) {
-    ctx.font = `${b.weight} ${b.size * u}px ${UI.sans}`;
-    b.lines = wrapLines(ctx, b.text, textW);
-    height += (b.gap + b.lines.length * b.lh) * u;
-  }
+  ctx.save();
+  const measure = (text, weight, size, lh, family, color) => {
+    if (!text) return null;
+    const font = `${weight} ${size * u}px ${family}`;
+    ctx.font = font;
+    const lines = wrapLines(ctx, text, textW);
+    return { font, lines, lh: lh * u, color, height: lines.length * lh * u };
+  };
+  const head = measure(title, 800, 30, 32, PAPER.display, PAPER.ink);
+  const body = measure(subtitle, 500, 15, 21, UI.sans, PAPER.ink2);
+  const foot = measure(hint, 600, 13.5, 19, UI.sans, record ? '#2f0a02' : UI.accentInk);
+
+  const footH = foot ? foot.height + 22 * u : 0;
+  let height = 22 * u + footH + (foot ? 20 : 24) * u;
+  if (head) height += head.height;
+  if (body) height += body.height + (head ? 8 * u : 0);
+
   const x = (W - cardW) / 2;
-  const y = Math.max(8 * u, (H - height) / 2);
+  const y = Math.max(8 * u, (H - height - thick) / 2);
 
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
-  ctx.shadowBlur = 24;
-  ctx.shadowOffsetY = 10;
-  ctx.fillStyle = UI.surface;
+  // Card thickness with a soft contact shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+  ctx.shadowBlur = 22 * u;
+  ctx.shadowOffsetY = 8 * u;
+  ctx.fillStyle = foot ? (record ? PAPER.coralEdge : '#c98a0a') : PAPER.edge;
   ctx.beginPath();
-  ctx.roundRect(x, y, cardW, height, 16 * u);
+  ctx.roundRect(x, y + thick, cardW, height, radius);
   ctx.fill();
   ctx.shadowColor = 'transparent';
-  ctx.strokeStyle = UI.lineStrong;
-  ctx.lineWidth = u;
-  ctx.stroke();
+
+  ctx.fillStyle = PAPER.face;
+  ctx.beginPath();
+  ctx.roundRect(x, y, cardW, height, radius);
+  ctx.fill();
+  if (foot) {
+    ctx.fillStyle = record ? PAPER.coral : UI.accent;
+    ctx.beginPath();
+    ctx.roundRect(x, y + height - footH, cardW, footH, [0, 0, radius, radius]);
+    ctx.fill();
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  let cursor = y + 24 * u;
-  for (const b of blocks) {
-    cursor += b.gap * u;
-    ctx.font = `${b.weight} ${b.size * u}px ${UI.sans}`;
-    ctx.fillStyle = b.color;
-    for (const line of b.lines) {
-      ctx.fillText(line, W / 2, cursor + (b.lh * u) / 2, textW);
-      cursor += b.lh * u;
-    }
-  }
+  const write = (block, top) => {
+    ctx.font = block.font;
+    ctx.fillStyle = block.color;
+    block.lines.forEach((line, i) => ctx.fillText(line, W / 2, top + block.lh * (i + 0.5), textW));
+    return top + block.height;
+  };
+  let cursor = y + 22 * u;
+  if (head) cursor = write(head, cursor) + 8 * u;
+  if (body) write(body, cursor);
+  if (foot) write(foot, y + height - footH + 11 * u);
   ctx.restore();
 }
 
 /**
- * The one in-canvas touch key. Give a rect {x, y, w, h} or a circle {x, y, r}.
- * `active` = held or selected, `enabled: false` greys the label.
+ * The one in-canvas touch key: a paper-white button with a visible edge that sinks when held.
+ * Give a rect {x, y, w, h} or a circle {x, y, r}. `active` = held or selected, `enabled: false` greys it.
  */
 export function drawKey(ctx, b, label, { active = false, enabled = true, size } = {}) {
   const u = uiScale(ctx);
   const round = b.r !== undefined;
   const cx = round ? b.x : b.x + b.w / 2;
   const cy = round ? b.y : b.y + b.h / 2;
-  const radius = Math.min(12 * u, round ? b.r : b.h / 2);
-  const press = active && !round ? 2 * u : 0;
+  const radius = Math.min(10 * u, round ? b.r : b.h / 2);
+  const lip = 3 * u;
+  const press = active ? lip * 0.7 : 0;
   const path = (dy) => {
     ctx.beginPath();
     if (round) ctx.arc(b.x, b.y + dy, b.r, 0, Math.PI * 2);
     else ctx.roundRect(b.x, b.y + dy, b.w, b.h, radius);
   };
   ctx.save();
-  if (!round) {
-    path(2 * u);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.fill();
-  }
-  path(press);
-  ctx.fillStyle = 'rgba(23, 25, 30, 0.86)';
+  if (!enabled) ctx.globalAlpha *= 0.55;
+  path(lip);
+  ctx.fillStyle = active ? '#c98a0a' : PAPER.edge;
   ctx.fill();
-  if (active) {
-    ctx.fillStyle = 'rgba(86, 194, 240, 0.24)';
-    ctx.fill();
-  }
-  ctx.strokeStyle = active ? UI.accent : UI.lineStrong;
-  ctx.lineWidth = u;
-  ctx.stroke();
-  ctx.fillStyle = !enabled ? UI.text3 : active ? UI.accent : UI.text;
+  path(press);
+  ctx.fillStyle = active ? UI.accent : PAPER.face;
+  ctx.fill();
+  ctx.fillStyle = active ? UI.accentInk : PAPER.ink;
   ctx.font = `700 ${(size || 13) * u}px ${UI.sans}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

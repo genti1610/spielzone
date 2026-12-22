@@ -1,4 +1,5 @@
-/* Online mode: lobby sheet, notices and race score bar. Uses the portal tokens from styles.css. */
+/* Playing together: sheets and notices in the player, race bar, and the group on the home page.
+   Colours come from the portal tokens in styles.css; .net-sheet, .net-toast and .surface-paper are paper there. */
 
 .net-layer {
   position: absolute;
@@ -8,14 +9,20 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 16px;
-  background: rgba(8, 9, 12, 0.72);
+  background: var(--bg);
   touch-action: pan-y;
+}
+
+/* The game keeps running behind the question. */
+.net-layer.is-over {
+  background: none;
 }
 
 .net-layer[hidden],
 .net-toast[hidden],
 .net-sheet [hidden],
-.net-bar [hidden] {
+.net-bar [hidden],
+.grp-card [hidden] {
   display: none !important;
 }
 
@@ -23,15 +30,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(360px, 100%);
+  width: min(400px, 100%);
   margin: auto; /* centres, and stays scrollable when the stage is too low */
   padding: 20px;
-  border-radius: var(--radius-card, 16px);
-  border: 1px solid var(--hairline-strong, rgba(238, 240, 245, 0.15));
-  background: var(--card, #17191e);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 16px 40px -12px rgba(0, 0, 0, 0.85);
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: 0 6px 0 var(--paper-shade), 0 18px 34px rgba(3, 30, 22, 0.35);
 }
 
 .net-sheet > *,
@@ -40,61 +44,89 @@
   margin: 0;
 }
 
-.net-eyebrow {
-  font-size: 11px;
-  line-height: 14px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #858b9a;
+.net-title,
+.grp-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 700;
+  color: var(--text);
+  text-wrap: balance;
 }
 
-.net-title {
-  margin: -8px 0 0 !important;
-  font-size: 20px;
-  line-height: 26px;
-  font-weight: 600;
-  color: var(--text, #eef0f5);
+.net-sub {
+  margin-top: -8px;
 }
 
+.net-sub,
 .net-text,
-.net-hint {
-  font-size: 13px;
-  line-height: 19px;
-  color: var(--text-secondary, #a1a6b3);
+.net-hint,
+.net-count,
+.grp-text {
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--text-secondary);
 }
 
 .net-hint {
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.net-error {
+  margin: 0;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.net-cover {
+  order: -1;
+  height: clamp(84px, 24cqh, 170px);
+  overflow: hidden;
+  border-radius: var(--radius-media);
+  background: var(--raised);
+}
+
+:is(.net-cover, .grp-thumb) > :is(img, svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.net-icon {
+  display: inline-flex;
 }
 
 .net-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .net-label {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-bottom: 4px !important;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-secondary, #a1a6b3);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .net-input {
   width: 100%;
   min-width: 0;
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
-  background: var(--bg-deep, #0b0c0e);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
-  color: var(--text, #eef0f5);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--bg-deep);
+  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+  color: var(--text);
   font: inherit;
   font-size: 16px; /* smaller text makes iOS zoom into the field */
   -webkit-user-select: text;
@@ -102,76 +134,61 @@
 }
 
 .net-input:focus-visible {
-  outline: 2px solid var(--accent, #56c2f0);
-  outline-offset: 2px;
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .net-link .net-input {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: 13px;
+  font-size: 14px;
   text-overflow: ellipsis;
-  color: var(--text-secondary, #a1a6b3);
+  color: var(--text-secondary);
 }
 
 .net-row {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .net-row .btn {
-  flex: 1 1 0;
+  flex: 1 1 auto;
 }
 
-.net-sheet .btn {
-  justify-content: center;
-  min-height: 40px;
+:is(.net-sheet, .grp-card, .grp-dialog) .btn {
+  min-height: 44px;
 }
 
 .net-sheet .net-primary {
-  min-height: 44px;
-  font-weight: 600;
-}
-
-.net-sheet .btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.net-count {
-  margin-top: 4px !important;
+  min-height: 50px;
+  font-size: 17px;
 }
 
 .net-players {
   list-style: none;
   padding: 4px 12px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
-  background: var(--bg-deep, #0b0c0e);
+  border-radius: var(--radius-control);
+  background: var(--raised);
 }
 
 .net-player {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.net-player + .net-player {
-  border-top: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
+  min-height: 36px;
+  font-size: 15px;
 }
 
 .net-dot {
-  width: 6px;
-  height: 6px;
+  width: 9px;
+  height: 9px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--positive, #4cc38a);
+  background: var(--positive);
 }
 
 .net-player.is-away .net-dot {
-  background: #858b9a;
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--text-muted);
 }
 
 .net-name {
@@ -184,30 +201,31 @@
 .net-tag {
   margin-left: auto;
   flex-shrink: 0;
-  font-size: 11px;
-  color: #858b9a;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .net-toast {
   position: absolute;
-  top: 8px;
+  top: 10px;
   left: 50%;
-  z-index: 9;
+  z-index: 12;
   width: max-content;
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
-  padding: 8px 12px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--hairline-strong, rgba(238, 240, 245, 0.15));
-  background: var(--card, #17191e);
-  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.85);
-  font-size: 12px;
-  line-height: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: 0 3px 0 var(--paper-shade), 0 12px 24px rgba(3, 30, 22, 0.35);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
   text-align: center;
   pointer-events: none;
 }
 
-/* Race score bar: its own row above the game, so it never covers the play field. */
+/* ---- Race score bar: its own row above the game, so it never covers the play field ---- */
+
 .player-stage.net-with-bar {
   flex-direction: column;
   gap: 8px;
@@ -230,7 +248,7 @@
 .net-scores {
   display: flex;
   flex: 1 1 auto;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -244,19 +262,16 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
-  background: var(--card, #17191e);
-  font-size: 12px;
-  line-height: 16px;
+  gap: 7px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  font-size: 14px;
 }
 
 .net-score .net-name {
   max-width: 96px;
-  color: var(--text-secondary, #a1a6b3);
 }
 
 /* Your own entry stays visible however far the row scrolls. */
@@ -265,48 +280,477 @@
   left: 0;
   right: 0;
   z-index: 1;
-  border-color: rgba(86, 194, 240, 0.45);
-  background: linear-gradient(rgba(86, 194, 240, 0.12), rgba(86, 194, 240, 0.12)), var(--card, #17191e);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
-.net-score.is-self .net-name {
-  color: var(--accent, #56c2f0);
-}
-
-.net-score.is-away {
-  opacity: 0.5;
-}
-
-.net-rank {
-  color: #858b9a;
+.net-score.is-away .net-name {
+  text-decoration: line-through;
 }
 
 .net-rank,
 .net-points {
-  font-family: var(--mono, ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
 }
 
 .net-points {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text, #eef0f5);
+  font-size: 15px;
+  font-weight: 700;
 }
 
-.net-bar-actions {
+.net-bar .btn {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+/* ---- Group: header button ---- */
+
+.grp-slot-btn {
+  gap: 7px;
+  padding: 0 13px;
+}
+
+.grp-slot-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.player-group-btn {
+  padding: 0 14px;
+}
+
+@media (max-width: 640px) {
+  .player-group-btn {
+    padding: 0 11px;
+    font-size: 14px;
+  }
+}
+
+/* ---- Group: panel on the home page ---- */
+
+.grp-card {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 28px;
+  padding: 20px 24px;
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: 0 6px 0 var(--paper-shade), 0 14px 26px rgba(3, 30, 22, 0.28);
+}
+
+.group-panel:focus {
+  outline: none;
+}
+
+.grp-main {
+  display: flex;
+  flex: 1 1 400px;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.grp-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.grp-heading {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.grp-text {
+  margin: 4px 0 0;
+  text-wrap: pretty;
+}
+
+.grp-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 4px;
+  margin: 0 -8px;
+  padding: 6px 0 2px;
+  list-style: none;
+}
+
+.grp-member {
+  display: flex;
+  flex: 0 0 76px;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.grp-member .net-name {
+  max-width: 100%;
+  margin-top: 6px;
+}
+
+.grp-tag {
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* Game pieces: a coloured disc with a darker rim. Dark letters keep at least 4.5:1 on every colour. */
+.grp-avatar {
+  --piece: #ffc02e;
+  position: relative;
+  display: inline-grid;
   flex-shrink: 0;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--piece);
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--piece) 68%, #000);
+  color: #16281f;
+  font-family: var(--display);
+  font-size: 21px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.grp-avatar[data-seat="1"] { --piece: #ff8a6e; }
+.grp-avatar[data-seat="2"] { --piece: #7cc4e8; }
+.grp-avatar[data-seat="3"] { --piece: #a8d468; }
+.grp-avatar[data-seat="4"] { --piece: #f2a3c4; }
+.grp-avatar[data-seat="5"] { --piece: #6fd0b4; }
+.grp-avatar[data-seat="6"] { --piece: #d3b48a; }
+.grp-avatar[data-seat="7"] { --piece: #bda9ea; }
+
+.is-away .grp-avatar {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+  color: var(--text-secondary);
+}
+
+.grp-crown {
+  position: absolute;
+  top: -9px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--text);
+  color: #ffc02e;
+}
+
+.grp-card .grp-add {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+}
+
+.grp-invite {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
+  padding: 14px 16px 18px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
 }
 
-.net-bar-actions .btn {
-  height: 32px;
-  padding: 0 10px;
-  font-size: 12px;
+.grp-card > .grp-invite {
+  flex: 0 1 330px;
 }
 
-@media (pointer: coarse) {
-  .net-bar-actions .btn {
-    height: 40px;
+.grp-code-label {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.grp-code {
+  font-family: var(--display);
+  font-size: 40px;
+  line-height: 46px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.grp-invite .net-row {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.grp-running {
+  display: flex;
+  flex: 0 1 330px;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.grp-thumb {
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--radius-media);
+  background: var(--raised);
+}
+
+.grp-running .grp-thumb {
+  height: 120px;
+}
+
+.grp-votes {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grp-vote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.grp-vote .grp-thumb {
+  width: 64px;
+  height: 48px;
+}
+
+.grp-vote-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.grp-vote-text span {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.grp-form {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.grp-form .net-label {
+  flex: 1 1 150px;
+}
+
+.grp-code-input {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.grp-code-input::placeholder {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.grp-toast {
+  position: fixed;
+  top: auto;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+.player-stage .grp-toast,
+.grp-dialog .grp-toast {
+  position: absolute;
+}
+
+/* ---- Choosing players ---- */
+
+.grp-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.net-sheet .grp-chip {
+  justify-content: flex-start;
+  height: 52px;
+  padding: 0 12px 0 8px;
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+}
+
+.net-sheet .grp-chip[aria-pressed="true"] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+:is(.grp-chip, .grp-manage-list, .grp-row) .grp-avatar {
+  width: 34px;
+  height: 34px;
+  box-shadow: none;
+  font-size: 16px;
+}
+
+.grp-tick {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+}
+
+[aria-pressed="true"] > .grp-tick {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--accent-ink);
+}
+
+.grp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---- Dialogs ---- */
+
+.grp-dialog {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 22px;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: 0 6px 0 var(--paper-shade), 0 24px 50px rgba(3, 30, 22, 0.45);
+}
+
+.grp-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.grp-dialog::backdrop {
+  background: rgba(4, 40, 29, 0.7);
+}
+
+.grp-dialog > * {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.grp-dialog > .grp-text {
+  margin-top: -8px;
+}
+
+.grp-rename {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.grp-rename .net-label {
+  flex: 1 1 auto;
+}
+
+.grp-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.grp-manage-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.grp-manage-list .grp-vote-text {
+  flex: 1 1 100px;
+}
+
+.grp-manage-list .net-row {
+  flex: 1 1 250px;
+  justify-content: flex-end;
+}
+
+.grp-manage-list .btn {
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.btn.grp-danger {
+  color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .grp-card {
+    gap: 16px;
+    padding: 18px 16px;
+  }
+
+  .grp-member {
+    flex-basis: calc((100% - 16px) / 5);
+  }
+
+  .grp-card > *,
+  .grp-card > .grp-invite,
+  .grp-running {
+    flex: 1 1 100%;
+  }
+
+  .net-title,
+  .grp-title {
+    font-size: 22px;
+    line-height: 26px;
+  }
+
+  .grp-form .btn {
+    flex: 1 1 auto;
+  }
+
+  .grp-toast {
+    width: calc(100% - 24px);
+    justify-content: center;
+  }
+}
+
+/* Phone held sideways: no room for a picture above the choice. */
+@media (max-height: 500px) {
+  .net-cover {
+    display: none;
+  }
+
+  .net-layer {
+    padding: 8px;
   }
 }

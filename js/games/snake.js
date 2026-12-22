@@ -1475,7 +1475,7 @@ const CSS = `
 
 /* ------------------------------------------------------------------ mount */
 
-export function mountSnakeLab(container, { onScore, getBest, sound, net }) {
+export function mountSnake(container, { onScore, getBest, sound, net }) {
   const isHost = !net || net.isHost;
   const root = document.createElement('div');
   root.className = 'sl-root';

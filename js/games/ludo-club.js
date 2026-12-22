@@ -1,1745 +1,1006 @@
-// Ludo Club — 15x15 Classic Board, 52-Cell Track, 4 Home Columns, 1–4 Human Players + Bots, Animated 3D Tokens
-import {
-  createHiDPICanvas,
-  pointerToCanvas,
-  drawBevelBlock,
-  draw3DSphere,
-  isPortrait,
-  isTouch,
-} from './engine.js';
+// Ludo: flow of a game, at one device or online. Rules: ludo/rules.js, bots: ludo/bots.js,
+// 3D table: ludo/board3d.js, controls: ludo/ui.js.
+//
+// The host (or the only device) keeps the true state in `game` and changes it at once; every change yields an event.
+// Everyone plays the events in order with present(); `shown` is the state after the last event played.
+import { applyMove, applyRoll, applySkip, BOARDS, cleanRules, createGame, distinctMoves, isGoal, maxTries, TEMPLATES } from './ludo/rules.js';
+import { chooseMove } from './ludo/bots.js';
+import { createBoard } from './ludo/board3d.js';
+import { createUi } from './ludo/ui.js';
+import { COLORS } from './ludo/look.js';
 
-// Board coordinates (desktop logical units); on phones the board is drawn scaled.
-const CELL = 34;
-const BX = 28;
-const BY = 25;
+const STORE = 'spielzone_ludo';
+const PACE = { langsam: 1.35, normal: 1, schnell: 0.6 };
+const AUTO = { aus: 0, kurz: 1, lang: 3 };
+const LEVEL_POINTS = { leicht: 50, mittel: 100, schwer: 200 };
+const GRACE = 12; // seconds a missing player gets at first
 
-// 52-cell loop as [col, row] — play order runs clockwise around the cross.
-const PATH = [
-  [1, 6], [2, 6], [3, 6], [4, 6], [5, 6],
-  [6, 5], [6, 4], [6, 3], [6, 2], [6, 1], [6, 0],
-  [7, 0],
-  [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5],
-  [9, 6], [10, 6], [11, 6], [12, 6], [13, 6], [14, 6],
-  [14, 7],
-  [14, 8], [13, 8], [12, 8], [11, 8], [10, 8], [9, 8],
-  [8, 9], [8, 10], [8, 11], [8, 12], [8, 13], [8, 14],
-  [7, 14],
-  [6, 14], [6, 13], [6, 12], [6, 11], [6, 10], [6, 9],
-  [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
-  [0, 7],
-  [0, 6],
-];
+const pickOne = (value, list, fallback) => (list.includes(value) ? value : fallback);
 
-// Safe squares: all four start squares + the four star squares (8 steps after each start).
-const SAFE = new Set([0, 13, 26, 39, 8, 21, 34, 47]);
-const START_OWNER = new Map([[0, 0], [13, 1], [26, 2], [39, 3]]);
-
-const PLAYERS = [
-  {
-    name: 'Rot',
-    color: '#e5484d',
-    light: '#ffb3b6',
-    start: 0,
-    yard: [0, 0],
-    side: 'left',
-    home: [[1, 7], [2, 7], [3, 7], [4, 7], [5, 7]],
-  },
-  {
-    name: 'Grün',
-    color: '#30a46c',
-    light: '#8ee5bd',
-    start: 13,
-    yard: [9, 0],
-    side: 'top',
-    home: [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5]],
-  },
-  {
-    name: 'Gelb',
-    color: '#f5c451',
-    light: '#ffe6a3',
-    start: 26,
-    yard: [9, 9],
-    side: 'right',
-    home: [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7]],
-  },
-  {
-    name: 'Blau',
-    color: '#3e8ef7',
-    light: '#a8d1ff',
-    start: 39,
-    yard: [0, 9],
-    side: 'bottom',
-    home: [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9]],
-  },
-];
-
-const YARD_SLOTS = [[1.5, 1.5], [4.5, 1.5], [1.5, 4.5], [4.5, 4.5]];
-
-const FINISH_OFFSETS = {
-  left: [[-38, -11], [-19, -9], [-38, 11], [-19, 9]],
-  top: [[-11, -38], [-9, -19], [11, -38], [9, -19]],
-  right: [[38, -11], [19, -9], [38, 11], [19, 9]],
-  bottom: [[-11, 38], [-9, 19], [11, 38], [9, 19]],
-};
-
-const PIP_LAYOUT = {
-  1: [[0, 0]],
-  2: [[-1, -1], [1, 1]],
-  3: [[-1, -1], [0, 0], [1, 1]],
-  4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
-  5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
-  6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
-};
-
-function hexToRgba(hex, alpha) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+function rollValue() {
+  const box = new Uint8Array(1);
+  do crypto.getRandomValues(box); while (box[0] >= 252);
+  return 1 + (box[0] % 6);
 }
 
-function clamp(v, a, b) {
-  return Math.max(a, Math.min(b, v));
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function easeInOut(t) {
-  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-}
-
-// Screen layout: landscape with side panel, or portrait with the controls below the board.
-function buildLayout(container) {
-  if (!isPortrait(container)) {
-    const px = 556;
-    const pw = 284;
+function cleanConfig(c) {
+  const seats = [0, 1, 2, 3].map((i) => {
+    const s = c?.seats?.[i] ?? {};
     return {
-      key: 'land',
-      portrait: false,
-      W: 860,
-      H: 560,
-      k: 1,
-      ox: BX,
-      oy: BY,
-      panel: { x: px, y: BY, w: pw, h: 510 },
-      menu: { x: px + 16, y: 272, w: pw - 32, h: 34 },
-      die: { x: px + pw / 2 - 44, y: 338, w: 88, h: 88 },
-      roll: { x: px + pw / 2 - 52, y: 330, w: 104, h: 104 },
+      kind: pickOne(s.kind, ['human', 'bot', 'none'], i % 2 ? 'none' : 'human'),
+      name: typeof s.name === 'string' ? s.name.slice(0, 16) : '',
+      level: pickOne(s.level, ['leicht', 'mittel', 'schwer'], 'mittel'),
+      color: s.color,
+      id: typeof s.id === 'string' ? s.id : null,
     };
-  }
-  const W = 390;
-  const H = Math.max(500, Math.min(780, Math.round((W * container.clientHeight) / Math.max(1, container.clientWidth))));
-  const compact = H < 600;
-  const bannerH = compact ? 40 : 48;
-  const chipH = compact ? 36 : 48;
-  const dieS = compact ? 70 : 88;
-  const size = Math.min(384, H - bannerH - chipH - dieS - 24);
-  const gap = Math.max(4, Math.min(22, Math.floor((H - bannerH - chipH - dieS - size) / 5)));
-  const banner = { x: 3, y: Math.max(4, Math.floor((H - bannerH - chipH - dieS - size - gap * 3) / 2)), w: W - 6, h: bannerH };
-  const oy = banner.y + bannerH + gap;
-  const chipsY = oy + size + gap;
-  const rowY = chipsY + chipH + gap;
+  });
+  if (new Set(seats.map((s) => s.color)).size !== 4 || seats.some((s) => !COLORS[s.color])) seats.forEach((s, i) => { s.color = i; });
+  const o = c?.options ?? {};
   return {
-    key: `port-${H}`,
-    portrait: true,
-    compact,
-    W,
-    H,
-    k: size / (15 * CELL),
-    ox: (W - size) / 2,
-    oy,
-    banner,
-    chips: [0, 1, 2, 3].map((i) => ({ x: 3 + i * 97, y: chipsY, w: 93, h: chipH })),
-    die: { x: 8, y: rowY, w: dieS, h: dieS },
-    roll: { x: dieS + 20, y: rowY, w: W - dieS - 20 - 85, h: dieS },
-    menu: { x: W - 77, y: rowY, w: 74, h: dieS },
+    seats,
+    rules: cleanRules(c?.rules ?? TEMPLATES.klassisch),
+    options: {
+      pace: pickOne(o.pace, Object.keys(PACE), 'normal'),
+      auto: pickOne(o.auto, Object.keys(AUTO), 'kurz'),
+      think: pickOne(o.think, [0, 30, 60], 60),
+      away: pickOne(o.away, ['skip', 'bot'], 'skip'),
+    },
   };
 }
 
-// Intro (player count) and winner dialogs, centred on the whole canvas.
-function setupRects(L) {
-  const w = Math.min(360, L.W - 24);
-  const h = 318;
-  const card = { x: (L.W - w) / 2, y: (L.H - h) / 2, w, h };
-  const bw = (w - 32 - 24) / 4;
-  return {
-    card,
-    counts: [1, 2, 3, 4].map((n) => ({ n, x: card.x + 16 + (n - 1) * (bw + 8), y: card.y + 108, w: bw, h: 62 })),
-    start: { x: card.x + 16, y: card.y + 250, w: w - 32, h: 52 },
-  };
-}
-
-function winRects(L) {
-  const w = Math.min(360, L.W - 24);
-  const h = 340;
-  const card = { x: (L.W - w) / 2, y: (L.H - h) / 2, w, h };
-  const bw = (w - 40) / 2;
-  return {
-    card,
-    again: { x: card.x + 16, y: card.y + h - 64, w: bw, h: 48 },
-    menu: { x: card.x + 24 + bw, y: card.y + h - 64, w: bw, h: 48 },
-  };
-}
-
-export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0, sound, net } = {}) {
-  let L = null;
-  let canvas = null;
-  let ctx = null;
-
-  const CENTER_X = BX + 7.5 * CELL;
-  const CENTER_Y = BY + 7.5 * CELL;
-
-  // ---------- State ----------
-  let state = 'intro'; // intro | playing | over
-  let paused = false;
-  let current = 0;
-  let phase = 'roll'; // roll | rolling | pick | moving | resolve
-  let dice = 1;
-  let diceShown = 1;
-  let sixStreak = 0;
-  let rollSpinT = 0;
-  let waitT = 0;
-  let extraTurn = false;
-  let legal = [];
-  let anim = null;
-  let returns = []; // captured tokens flying back to their yard
-  let message = '';
-  let humans = 1;
-  let tokens = [];
-  let winner = -1;
-  let overT = 0;
-  let capturesBy = [0, 0, 0, 0]; // opponents sent home, per colour
-  let particles = [];
-  let floaters = [];
-  let flashCells = [];
-  let shake = 0;
-  let timeNow = 0;
-  let rafId = 0;
-  let lastTime = 0;
-
-  // Online: the host owns the game (dice, rules, bots); guests send wishes and replay its snapshots.
+export function mountLudoClub(container, { onScore = () => {}, sound, net } = {}) {
   const online = Boolean(net);
-  const isGuest = () => online && !net.isHost;
-  let seats = [null, null, null, null]; // player id per colour, null = bot
-  let round = 0;
-  let rollNo = 0;
-  let synced = !online;
-  let awaiting = 0; // guest: a wish is on its way to the host
-  let sentSignature = '';
-  let queue = []; // guest: snapshots not yet shown
-  let hostWasHere = true;
-  let confirmUntil = 0; // host: second tap needed to drop a running round
-  let ticker = null;
-  let netTimer = null;
+  const hosting = () => !online || net.isHost;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const touch = matchMedia('(pointer: coarse)').matches;
+
+  let stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem(STORE)) ?? {};
+  } catch {
+    // private mode or damaged entry: defaults
+  }
+  const config = cleanConfig(stored.config);
+  if (online) config.seats.forEach((s) => Object.assign(s, { kind: 'none', id: null, name: '' }));
+  let topView = Boolean(stored.topView);
+  let motion = stored.motion !== false;
+
+  let screen = 'setup'; // setup | game | result
+  let gameNo = 0;
+  let game = null; // truth (host only)
+  let shown = null; // what is on the table
+  let run = 0; // cancels the loop of an earlier game
+  let dead = false;
+  let paused = false;
+  let menuOpen = false;
+  let sureUntil = 0;
+  let rush = false;
+  let handArranged = false; // host has dealt the seats by hand
+  let synced = hosting();
+  let queue = [];
+  let playing = false; // guest: an event is being shown
+  let sent = 0; // guest: seq of the last wish, to block double taps
+  let ask = null; // host: { seat, phase, done, since }
+  let early = null; // a wish that arrived while the host was still showing the last event
+  let line = { title: '', text: '' };
+  let scored = -1;
+  let turnSince = 0;
   const goneSince = new Map();
-  const unsubscribe = [];
+  const missed = [0, 0, 0, 0];
 
-  const playerOf = (id) => net.players().find((p) => p.id === id);
-  const hostId = () => net.players().find((p) => p.isHost)?.id;
-  const mySeat = () => (online ? seats.indexOf(net.selfId) : 0);
+  const ui = createUi(container, onAction);
+  const board = createBoard(ui.stage, { calm, touch });
 
-  // Does a person (not the bot) play this colour right now? A dropped player gets 10 s to come back.
-  function isHuman(p) {
-    if (!online) return p < humans;
-    const player = seats[p] && playerOf(seats[p]);
-    if (!player) return false;
-    if (player.connected) return true;
-    return net.isHost && Date.now() - (goneSince.get(player.id) ?? Date.now()) < 10000;
+  // ---------- Clock: runs without animation frames, so a hidden host keeps the game going ----------
+  let clock = 0;
+  let lastTick = performance.now();
+  let timers = [];
+  function pump() {
+    const now = performance.now();
+    const dt = Math.min(2, (now - lastTick) / 1000);
+    lastTick = now;
+    if (paused || dead) return;
+    clock += dt;
+    const due = timers.filter((t) => t.at <= clock);
+    if (due.length) {
+      timers = timers.filter((t) => t.at > clock);
+      for (const t of due) t.done();
+    }
+    if (ask && online) checkDeadline();
+    if (online && screen === 'game') countdown();
+  }
+  const delay = (seconds) => (seconds <= 0 ? Promise.resolve() : new Promise((done) => timers.push({ at: clock + seconds, done })));
+  const pumpTimer = setInterval(pump, 50);
+  let worker = null;
+  if (online) {
+    try {
+      const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 200)'], { type: 'text/javascript' }));
+      worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      worker.onmessage = () => { if (document.hidden) pump(); };
+    } catch {
+      worker = null; // browser timers alone are slower in the background, but still run
+    }
+  }
+  const pace = () => PACE[config.options.pace] * (onlyBotsLeft() ? 0.55 : 1);
+
+  // ---------- Who is who ----------
+  const people = () => (online ? net.players() : []);
+  const personOf = (seat) => people().find((p) => p.id === config.seats[seat].id);
+  const humans = () => config.seats.filter((s) => s.kind === 'human').length;
+  const isMe = (seat) => (online ? config.seats[seat].kind === 'human' && config.seats[seat].id === net.selfId
+    : config.seats[seat].kind === 'human' && humans() === 1);
+  const playsHere = (seat) => (online ? isMe(seat) : config.seats[seat].kind === 'human');
+  const mySeat = () => [0, 1, 2, 3].findIndex(isMe);
+  const isHere = (seat) => config.seats[seat].kind !== 'human' || !online || Boolean(personOf(seat)?.connected);
+
+  function nameOf(seat) {
+    const s = config.seats[seat];
+    const color = COLORS[s.color].name;
+    if (s.kind === 'bot') return online ? color : s.name.trim() || color;
+    if (online) return personOf(seat)?.name ?? (s.name || color);
+    return s.name.trim() || color;
+  }
+  const say = (seat) => (isMe(seat) ? 'Du' : nameOf(seat));
+
+  function onlyBotsLeft() {
+    if (!shown || shown.phase === 'over') return false;
+    return !shown.active.some((a, s) => a && !shown.places.includes(s) && config.seats[s].kind === 'human');
   }
 
-  // Is this colour played at this screen?
-  const mine = (p) => (online ? seats[p] === net.selfId : p < humans);
-  const ownerName = (p) => (seats[p] && playerOf(seats[p])?.name) || PLAYERS[p].name;
-
-  // ---------- Geometry helpers ----------
-  function cellCenter(c, r) {
-    return { x: BX + (c + 0.5) * CELL, y: BY + (r + 0.5) * CELL };
+  // ---------- Table ----------
+  function syncLook() {
+    const mine = mySeat();
+    const changed = board.setLook({
+      board: config.rules.board,
+      figures: config.rules.figures,
+      safe: config.rules.safe,
+      colors: config.seats.map((s) => s.color),
+      active: config.seats.map((s, i) => (screen === 'setup' ? s.kind !== 'none' : Boolean(shown?.active[i]))),
+      names: [0, 1, 2, 3].map(nameOf),
+      view: Math.max(0, mine),
+    });
+    if (changed) board.place(screen === 'setup' || !shown ? config.seats.map(() => Array(config.rules.figures).fill(-1)) : shown.tokens);
+    return changed;
   }
 
-  function yardPoint(pi, ti) {
-    const p = PLAYERS[pi];
-    const [sx, sy] = YARD_SLOTS[ti];
+  function layout() {
+    const shape = ui.shape();
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const game = screen === 'game';
+    let insets;
+    if (game) {
+      insets = shape === 'tall' ? { left: 5, right: 5, top: 156, bottom: 8 }
+        : shape === 'short' ? { left: 146, right: 12, top: 6, bottom: 4 }
+          : { left: 224, right: 18, top: 12, bottom: 12 };
+    } else if (shape === 'tall') insets = { left: 6, right: 6, top: 6, bottom: (screen === 'result' ? 0.5 : 0.64) * h + 12 };
+    else insets = { left: (shape === 'short' ? w * 0.56 : Math.min(470, w * 0.46)) + 34, right: 20, top: 14, bottom: 14 };
+    board.setFrame({ insets, tray: shape === 'tall' ? 'below' : 'right', withTray: game });
+  }
+
+  // ---------- Controls ----------
+  let lookTimer = 0;
+  function refresh() {
+    if (dead) return;
+    if (screen === 'setup') {
+      ui.showSetup(setupModel());
+      clearTimeout(lookTimer);
+      lookTimer = setTimeout(syncLook, 120);
+    } else if (screen === 'result') ui.showResult(resultModel());
+    else {
+      ui.showHud();
+      if (menuOpen) ui.showMenu(menuModel());
+      else ui.hidePanel();
+      syncLook();
+      hud();
+    }
+  }
+
+  function setupModel() {
+    const seated = new Set(config.seats.filter((s) => s.kind === 'human').map((s) => s.id));
+    const here = people().filter((p) => p.connected);
+    const kinds = config.seats.map((s) => s.kind);
+    const same = (list) => kinds.every((k, i) => k === list[i]);
     return {
-      x: BX + (p.yard[0] + sx) * CELL,
-      y: BY + (p.yard[1] + sy) * CELL,
+      online, canEdit: hosting() && synced, selfId: net?.selfId,
+      seats: config.seats, names: [0, 1, 2, 3].map(nameOf), rules: config.rules, options: config.options, motion,
+      people: here, watchers: here.filter((p) => !seated.has(p.id)).map((p) => p.name),
+      quick: same(['human', 'none', 'human', 'none']) ? '2' : same(['human', 'human', 'human', 'none']) ? '3'
+        : same(['human', 'human', 'human', 'human']) ? '4' : same(['human', 'bot', 'bot', 'bot']) ? 'solo' : '',
     };
   }
 
-  function finishedPoint(pi, ti) {
-    const [dx, dy] = FINISH_OFFSETS[PLAYERS[pi].side][ti];
-    return { x: CENTER_X + dx, y: CENTER_Y + dy };
+  function menuModel() {
+    const r = config.rules;
+    const list = [
+      `${BOARDS[r.board].track.length} Felder, ${r.figures} Figuren je Farbe`,
+      r.threeTries ? 'Bis zu 3 Würfe für die 6, solange keine Figur ziehen kann' : 'Immer nur ein Wurf',
+      r.sixAgain ? `Nach einer 6 nochmal würfeln${r.tripleSix ? ', die dritte 6 in Folge verfällt' : ''}` : 'Kein Extrawurf nach einer 6',
+      r.captureAgain && 'Extrawurf nach Schlagen',
+      r.goalAgain && 'Extrawurf im Ziel',
+      r.forceCapture ? 'Schlagzwang' : 'Kein Schlagzwang',
+      r.mustLeave && 'Bei 6 muss eine Figur raus, danach das Startfeld räumen',
+      r.safe ? `Kein Schlagen auf ${r.board === 'ludo' ? 'Start und Stern' : 'Startfeldern'}` : 'Geschlagen wird überall auf der Strecke',
+      r.exact ? 'Genau ins Ziel' : 'Zu viel gewürfelt zählt trotzdem ins Ziel',
+      { no: 'Nur eine eigene Figur je Feld', yes: 'Zwei eigene Figuren dürfen auf ein Feld', block: 'Zwei eigene Figuren bilden eine Blockade' }[r.stack],
+    ].filter(Boolean);
+    return { canEdit: hosting(), sure: clock < sureUntil, motion, options: config.options, rules: r, list };
   }
 
-  function posPoint(pi, ti, pos) {
-    if (pos === -1) return yardPoint(pi, ti);
-    if (pos >= 0 && pos <= 50) {
-      const [c, r] = PATH[(PLAYERS[pi].start + pos) % 52];
-      return cellCenter(c, r);
-    }
-    if (pos >= 51 && pos <= 55) {
-      const [c, r] = PLAYERS[pi].home[pos - 51];
-      return cellCenter(c, r);
-    }
-    if (pos === 56) return finishedPoint(pi, ti);
-    return { x: CENTER_X, y: CENTER_Y };
+  const doneCount = (seat) => shown.tokens[seat].filter((p) => isGoal(BOARDS[config.rules.board], p)).length;
+
+  function houseText(seat) {
+    const home = shown.tokens[seat].filter((p) => p === -1).length;
+    return home ? `${home} im Haus` : 'alle draußen';
   }
 
-  function trackOccupants(loopIdx) {
-    const list = [];
-    for (let p = 0; p < 4; p++) {
-      for (let k = 0; k < 4; k++) {
-        const pos = tokens[p][k];
-        if (pos >= 0 && pos <= 50 && (PLAYERS[p].start + pos) % 52 === loopIdx) {
-          list.push([p, k]);
-        }
+  function hud() {
+    if (!shown || screen !== 'game') return;
+    const mine = mySeat();
+    const order = [0, 1, 2, 3].map((i) => (Math.max(0, mine) + i) % 4).filter((s) => shown.active[s]);
+    const canClaim = online && mine < 0;
+    ui.players(order.map((s) => {
+      const c = config.seats[s];
+      const place = shown.places.indexOf(s) + 1;
+      return {
+        seat: s, color: c.color, bot: c.kind === 'bot', name: say(s), place, done: doneCount(s), total: config.rules.figures, turn: shown.phase !== 'over' && shown.turn === s && !place,
+        text: !isHere(s) ? (config.options.away === 'bot' ? 'weg, Bot springt ein' : 'getrennt') : c.kind === 'bot' ? `Bot, ${c.level}` : houseText(s),
+        claim: canClaim && c.kind === 'human' && !personOf(s),
+      };
+    }));
+    const seat = shown.turn;
+    const rolling = shown.phase === 'roll' && !busy;
+    const of = shown.phase === 'roll' ? maxTries(shown) : 1;
+    ui.status({
+      ...line, color: config.seats[line.seat ?? seat].color,
+      tries: of > 1 ? { now: Math.min(of, shown.tries + 1), of, used: shown.tries } : null,
+    });
+    const here = playsHere(seat) && !waitingForHost();
+    let label = '…';
+    let enabled = false;
+    if (onlyBotsLeft() && hosting()) {
+      label = 'Ergebnis zeigen';
+      enabled = !rush;
+    } else if (!synced) label = 'Verbinde …';
+    else if (rolling && here) {
+      label = shown.tries || shown.sixes ? 'Nochmal würfeln' : 'Würfeln';
+      enabled = true;
+    } else if (shown.phase === 'pick' && !busy && here) label = choiceCount() > 1 ? 'Figur wählen' : autoSeconds() ? 'Zieht von selbst' : 'Figur antippen';
+    else if (busy && playsHere(line.seat ?? seat)) label = '…';
+    else label = `${say(seat)} ${isMe(seat) ? 'bist' : 'ist'} dran`;
+    ui.button({ label, enabled, run: shown.phase === 'pick' && !busy && here && choiceCount() === 1 ? autoSeconds() : 0 });
+    board.setDieReady(enabled && rolling && here);
+  }
+  const choiceCount = () => distinctMoves(shown.moves).length;
+  const autoSeconds = () => AUTO[config.options.auto];
+  let warned = -1;
+  function countdown() {
+    const { think } = config.options;
+    if (!shown || !think || busy || !playsHere(shown.turn) || shown.phase === 'over') return;
+    const left = Math.ceil(turnSince + think - clock);
+    if (left <= 15 && left >= 0 && left !== warned) {
+      warned = left;
+      line = { ...line, text: `Noch ${left} Sekunden, dann geht es ohne dich weiter.` };
+      hud();
+    }
+  }
+
+  // ---------- Showing events ----------
+  let busy = false;
+  let lastStuck = []; // why the other pieces stay, for taps on them
+  const sfx = {
+    step: (i) => { sound?.tone?.(250 + i * 26, 0.05, 'triangle', 0.09, 170 + i * 18); sound?.noise?.(0.02, 0.05, 1500); },
+    slam: () => { sound?.tone?.(120, 0.2, 'triangle', 0.2, 48); sound?.noise?.(0.13, 0.16, 520); },
+    home: () => sound?.place?.(),
+    goal: () => [523, 659, 784].forEach((f, i) => delay(i * 0.09).then(() => !dead && sound?.tone?.(f, 0.16, 'triangle', 0.1))),
+    bounce: (k) => { sound?.noise?.(0.035, 0.14 * k, 1100); sound?.tone?.(190, 0.05, 'triangle', 0.12 * k, 120); },
+  };
+
+  const WHY = {
+    over: 'zu weit, ins Ziel geht es nur genau', own: 'eigene Figur im Weg', block: 'eine Blockade ist im Weg', six: 'aus dem Haus nur mit einer 6',
+    leave: 'zuerst muss eine Figur raus', clear: 'zuerst das Startfeld räumen', capture: 'es gilt Schlagzwang', done: 'ist schon fertig im Ziel',
+  };
+
+  function rollText(event, after) {
+    const { value, outcome, stuck } = event;
+    const title = `${say(event.seat)}: ${value} gewürfelt`;
+    if (outcome === 'triple') return { title: 'Dritte 6 in Folge', text: `Der Zug verfällt. Weiter mit ${say(after.turn)}.` };
+    if (outcome === 'retry') return { title, text: `Keine 6. Noch ${event.triesLeft === 1 ? 'ein Versuch' : `${event.triesLeft} Versuche`}.` };
+    if (outcome === 'pick') {
+      if (!playsHere(event.seat)) return { title, text: 'überlegt …' };
+      const n = distinctMoves(after.moves).length;
+      const forced = stuck.find((s) => ['leave', 'clear', 'capture'].includes(s.why));
+      const extra = forced ? ` ${WHY[forced.why][0].toUpperCase()}${WHY[forced.why].slice(1)}.` : '';
+      return { title, text: `${n > 1 ? 'Welche Figur soll ziehen?' : 'Nur ein Zug möglich.'}${extra}` };
+    }
+    const reasons = [...new Set(stuck.map((s) => s.why))].filter((w) => w !== 'done');
+    if (outcome === 'pass' && reasons.length === 1 && reasons[0] === 'six') {
+      return { title, text: event.of > 1 ? 'Dreimal keine 6, der Nächste ist dran.' : 'Keine 6, also kommt niemand raus.' };
+    }
+    const why = reasons.map((w) => WHY[w]).join('; ');
+    return { title, text: `Kein Zug möglich: ${why}.${outcome === 'again' ? ' Wegen der 6 nochmal.' : ''}` };
+  }
+
+  function turnLine(state) {
+    const seat = state.turn;
+    if (state.phase === 'pick') return { seat, title: `${say(seat)}: ${state.dice} gewürfelt`, text: playsHere(seat) ? 'Welche Figur soll ziehen?' : 'überlegt …' };
+    return {
+      seat,
+      title: isMe(seat) ? 'Du bist dran' : `${nameOf(seat)} ist dran`,
+      text: playsHere(seat) ? (touch ? 'Tippe auf den Würfel.' : 'Würfel anklicken oder Leertaste.') : !isHere(seat) ? 'Verbindung weg, kurze Wartezeit.' : 'würfelt gleich …',
+    };
+  }
+
+  async function present(event, after) {
+    const token = run;
+    const quiet = () => dead || token !== run;
+    busy = true;
+    board.setChoices(null);
+    board.setDieReady(false);
+    const p = pace() * (config.seats[event.seat].kind === 'bot' ? 0.8 : 1);
+    if (event.type === 'roll') {
+      lastStuck = event.stuck;
+      line = { seat: event.seat, title: `${say(event.seat)} ${isMe(event.seat) ? 'würfelst' : 'würfelt'} …`, text: '' };
+      hud();
+      await board.roll(event.value, p, sfx.bounce);
+      if (quiet()) return;
+      line = { seat: event.seat, ...rollText(event, after) };
+      if (event.outcome === 'retry' || event.outcome === 'pick') shown = { ...after };
+      hud();
+      if (['pass', 'triple'].includes(event.outcome)) sound?.tone?.(230, 0.16, 'triangle', 0.07, 150);
+      await delay({ retry: 0.45, pick: playsHere(event.seat) ? 0 : 0.35, again: 1.3, pass: event.of > 1 ? 1.1 : 1.6, triple: 1.8 }[event.outcome] * p);
+    } else if (event.type === 'move') {
+      line = { seat: event.seat, title: line.title, text: event.captures.length ? 'Achtung …' : '' };
+      hud();
+      const flight = board.move(event, after.tokens, p, sfx);
+      await flight;
+      if (quiet()) return;
+      const hit = event.captures.map((c) => say(c.seat));
+      if (event.place) line = { seat: event.seat, title: `${say(event.seat)} ${isMe(event.seat) ? 'bist' : 'ist'} ${event.place}.`, text: 'Alle Figuren im Ziel!' };
+      else if (hit.length) line = { seat: event.seat, title: `${say(event.seat)} ${isMe(event.seat) ? 'schlägst' : 'schlägt'} ${[...new Set(hit)].map((n) => (n === 'Du' ? 'dich' : n)).join(' und ')}!`, text: event.again ? 'Dafür gibt es noch einen Wurf.' : 'Die Figur muss zurück ins Haus.' };
+      else if (event.goal) line = { seat: event.seat, title: 'Im Ziel!', text: event.again ? 'Nochmal würfeln.' : '' };
+      shown = after;
+      hud();
+      await delay((event.place ? 1.4 : hit.length ? 0.9 : event.goal ? 0.5 : 0.12) * p);
+    } else if (event.type === 'skip') {
+      line = { seat: event.seat, title: `${nameOf(event.seat)} setzt aus`, text: 'Keine Antwort, der Zug wird übersprungen.' };
+      hud();
+      await delay(1.2);
+    }
+    if (quiet()) return;
+    settle(after, event);
+  }
+
+  /** Puts everything into the resting state after an event. */
+  function settle(state, event) {
+    const turnBefore = shown?.turn;
+    const moved = JSON.stringify(shown?.tokens) !== JSON.stringify(state.tokens);
+    shown = state;
+    busy = false;
+    warned = -1;
+    turnSince = clock;
+    if (state.phase === 'over') return finish();
+    if (moved) board.place(state.tokens);
+    if (event?.outcome !== 'pick' && event?.outcome !== 'retry') {
+      const again = event && event.seat === state.turn;
+      line = turnLine(state);
+      if (again && state.phase === 'roll') line.text = event.again === 'capture' ? 'Extrawurf fürs Schlagen!' : event.again === 'goal' ? 'Extrawurf fürs Ziel!' : 'Die 6 bringt noch einen Wurf.';
+    }
+    if (turnBefore !== state.turn || !event) board.setTurn(state.turn);
+    if (state.phase === 'pick' && playsHere(state.turn)) {
+      board.setChoices({ seat: state.turn, moves: distinctMoves(state.moves) });
+    }
+    hud();
+  }
+
+  // ---------- Host: the game itself ----------
+  function broadcast(type, data) {
+    if (online && net.isHost) net.send(type, data);
+  }
+
+  const fullState = () => ({ screen, gameNo, config, game });
+
+  function publish(event) {
+    broadcast('ludo.ev', { n: gameNo, event, state: game });
+    remember();
+  }
+
+  const roomKey = () => `${STORE}_${net.code ?? 'room'}_${net.selfId}`;
+  function remember() {
+    if (!online || !net.isHost) return;
+    try {
+      sessionStorage.setItem(roomKey(), JSON.stringify({ ...fullState(), handArranged }));
+    } catch {
+      // without storage a reload of the host starts over on the settings screen
+    }
+  }
+
+  function startGame() {
+    const active = config.seats.map((s) => s.kind !== 'none');
+    if (active.filter(Boolean).length < 2) return;
+    run++;
+    gameNo++;
+    ask = null;
+    early = null;
+    rush = false;
+    menuOpen = false;
+    missed.fill(0);
+    const list = active.flatMap((a, i) => (a ? [i] : []));
+    game = createGame({ active, rules: config.rules, first: list[Math.floor(Math.random() * list.length)] });
+    openGame(structuredClone(game), true);
+    broadcast('ludo.full', fullState());
+    remember();
+    loop(run);
+  }
+
+  function openGame(state, fresh) {
+    screen = 'game';
+    shown = state;
+    busy = false;
+    scored = fresh ? -1 : scored;
+    turnSince = clock;
+    if (fresh) onScore(0);
+    board.setIdle(false);
+    board.celebrate(-1);
+    layout();
+    ui.view(topView);
+    line = turnLine(state);
+    if (fresh) line.text = `Ausgelost: ${isMe(state.turn) ? 'du fängst' : `${nameOf(state.turn)} fängt`} an.`;
+    syncLook();
+    board.place(state.tokens);
+    board.showDie(state.dice);
+    refresh();
+    settle(state, { outcome: 'retry' });
+    board.setTurn(state.turn);
+  }
+
+  async function loop(token) {
+    const alive = () => !dead && token === run;
+    let opening = 0.9;
+    while (alive() && game.phase !== 'over') {
+      const seat = game.turn;
+      let event;
+      if (rush) {
+        while (game.phase !== 'over') event = game.phase === 'roll' ? applyRoll(game, rollValue()) : applyMove(game, chooseMove(game, config.seats[game.turn].level));
+        publish(event);
+        settle(structuredClone(game));
+        return;
       }
+      if (config.seats[seat].kind === 'bot') {
+        await delay(((game.phase === 'roll' ? (game.tries ? 0.1 : 0.25) : 0.35) + opening) * pace());
+        if (!alive()) return;
+        event = act(game.phase === 'roll' ? {} : { token: chooseMove(game, config.seats[seat].level) });
+      } else {
+        const wish = await waitForPerson(seat, alive);
+        if (!alive()) return;
+        event = wish === 'skip' ? applySkip(game) : act(wish);
+      }
+      opening = 0;
+      publish(event);
+      await present(event, structuredClone(game));
     }
-    return list;
   }
 
-  function tokenDrawPos(pi, ti) {
-    const pos = tokens[pi][ti];
-    if (pos === -1) {
-      const pt = yardPoint(pi, ti);
-      return { x: pt.x, y: pt.y, r: 13 };
-    }
-    if (pos >= 0 && pos <= 50) {
-      const loop = (PLAYERS[pi].start + pos) % 52;
-      const [c, r] = PATH[loop];
-      const base = cellCenter(c, r);
-      const occ = trackOccupants(loop);
-      if (occ.length <= 1) return { x: base.x, y: base.y, r: 11.8 };
-      const idx = Math.max(0, occ.findIndex(([p, k]) => p === pi && k === ti));
-      const ang = (idx / occ.length) * Math.PI * 2 - Math.PI / 2;
-      const rad = 7;
-      return { x: base.x + Math.cos(ang) * rad, y: base.y + Math.sin(ang) * rad, r: 9.4 };
-    }
-    if (pos >= 51 && pos <= 55) {
-      const [c, r] = PLAYERS[pi].home[pos - 51];
-      const pt = cellCenter(c, r);
-      return { x: pt.x, y: pt.y, r: 10.5 };
-    }
-    if (pos === 56) {
-      const pt = finishedPoint(pi, ti);
-      return { x: pt.x, y: pt.y, r: 8.8 };
-    }
-    return { x: 0, y: 0, r: 0 };
-  }
+  const act = (wish) => (game.phase === 'roll' ? applyRoll(game, rollValue()) : applyMove(game, wish.token));
 
-  // ---------- Game rules ----------
-  function getLegalMoves(pi, d) {
-    const out = [];
-    tokens[pi].forEach((pos, ti) => {
-      if (pos === -2) return;
-      if (pos === -1) {
-        if (d === 6) out.push({ tokenIdx: ti, from: -1, to: 0 });
-      } else if (pos >= 0 && pos < 56) {
-        const to = pos + d;
-        if (to <= 56) out.push({ tokenIdx: ti, from: pos, to });
+  function waitForPerson(seat) {
+    return new Promise((done) => {
+      ask = { seat, phase: game.phase, since: clock, done: (wish) => { ask = null; done(wish); } };
+      if (early && early.seq === game.seq && accept(early)) return;
+      early = null;
+      if (game.phase === 'pick' && autoSeconds() && distinctMoves(game.moves).length === 1) {
+        const mine = ask;
+        delay(autoSeconds()).then(() => { if (ask === mine) mine.done({ token: game.moves[0].token }); });
       }
     });
-    return out;
   }
 
-  function captureTargetsAt(pi, loopIdx) {
-    const list = [];
-    for (let opp = 0; opp < 4; opp++) {
-      if (opp === pi) continue;
-      for (let k = 0; k < 4; k++) {
-        const pos = tokens[opp][k];
-        if (pos >= 0 && pos <= 50 && (PLAYERS[opp].start + pos) % 52 === loopIdx) {
-          list.push({ opp, k, pos });
-        }
-      }
+  /** A wish from this screen or from the network, for exactly the current state. */
+  function accept({ token }) {
+    if (!ask) return false;
+    if (ask.phase === 'pick' && !game.moves.some((m) => m.token === token)) return false;
+    missed[ask.seat] = 0;
+    early = null;
+    ask.done({ token });
+    return true;
+  }
+
+  function checkDeadline() {
+    const { seat, since, phase } = ask;
+    const { think, away } = config.options;
+    const here = isHere(seat);
+    const waited = clock - Math.max(since, here ? 0 : goneSince.get(config.seats[seat].id) ?? since);
+    const limit = here ? (think ? (missed[seat] > 1 ? Math.min(think, 12) : think) : Infinity) : missed[seat] ? 1.5 : GRACE;
+    if (waited < limit) return;
+    missed[seat]++;
+    if (away === 'bot') ask.done(phase === 'roll' ? {} : { token: chooseMove(game, 'mittel') });
+    else ask.done('skip');
+  }
+
+  // ---------- End ----------
+  function resultModel() {
+    const { places, captures } = shown;
+    const mine = mySeat();
+    const place = places.indexOf(mine) + 1;
+    const points = scoreFor(mine);
+    return {
+      canEdit: hosting(),
+      title: mine >= 0 && place ? (place === 1 ? 'Du gewinnst!' : `Du wirst ${place}.`) : `${nameOf(places[0])} gewinnt!`,
+      rows: places.map((s, i) => ({
+        place: i + 1, color: config.seats[s].color, name: isMe(s) && !online ? 'Du' : nameOf(s),
+        text: `${config.seats[s].kind === 'bot' ? `Bot, ${config.seats[s].level} · ` : ''}${doneCount(s)}/${config.rules.figures} im Ziel · ${captures[s]} geschlagen`,
+      })),
+      note: points ? `${points} Punkte für besiegte Gegner` : '',
+    };
+  }
+
+  // Points only for beaten opponents, and only if this screen belongs to one player.
+  function scoreFor(seat) {
+    if (seat < 0) return 0;
+    const behind = shown.places.slice(shown.places.indexOf(seat) + 1);
+    return behind.reduce((sum, s) => sum + (config.seats[s].kind === 'bot' ? LEVEL_POINTS[config.seats[s].level] : 100), 0);
+  }
+
+  function finish() {
+    screen = 'result';
+    menuOpen = false;
+    board.setChoices(null);
+    board.setTurn(-1);
+    layout();
+    syncLook();
+    board.place(shown.tokens);
+    board.celebrate(shown.places[0]);
+    if (scored !== gameNo) {
+      scored = gameNo;
+      const mine = mySeat();
+      if (mine >= 0) onScore(scoreFor(mine));
+      if (mine < 0 || shown.places[0] === mine) [523, 659, 784, 1047].forEach((f, i) => delay(i * 0.13).then(() => !dead && sound?.tone?.(f, 0.24, 'triangle', 0.11)));
+      else sound?.tone?.(330, 0.3, 'triangle', 0.09, 220);
     }
-    return list;
-  }
-
-  function threatLevel(pi, loopIdx) {
-    if (SAFE.has(loopIdx)) return 0;
-    let threat = 0;
-    for (let opp = 0; opp < 4; opp++) {
-      if (opp === pi) continue;
-      for (let k = 0; k < 4; k++) {
-        const pos = tokens[opp][k];
-        if (pos < 0 || pos > 50) continue;
-        const oppLoop = (PLAYERS[opp].start + pos) % 52;
-        const diff = (loopIdx - oppLoop + 52) % 52;
-        if (diff >= 1 && diff <= 6 && pos + diff <= 50) threat += 1;
-      }
-    }
-    return threat;
-  }
-
-  function pickBotMove() {
-    const pi = current;
-    let best = legal[0];
-    let bestScore = -Infinity;
-    for (const mv of legal) {
-      let sc = 0;
-      if (mv.from === -1) {
-        const yardCount = tokens[pi].filter((pos) => pos === -1).length;
-        sc += 58 + (yardCount >= 3 ? 12 : 0);
-      }
-      if (mv.to === 56) {
-        sc += 130;
-      } else if (mv.to >= 51) {
-        sc += 48 + mv.to * 0.25;
-      } else {
-        sc += mv.to * 0.28;
-        const loop = (PLAYERS[pi].start + mv.to) % 52;
-        if (SAFE.has(loop)) sc += 26;
-        const caps = captureTargetsAt(pi, loop);
-        for (const cap of caps) sc += 95 + cap.pos * 0.7;
-        if (!SAFE.has(loop)) sc -= threatLevel(pi, loop) * 24;
-        if (mv.from >= 0 && mv.from <= 50) {
-          const fromLoop = (PLAYERS[pi].start + mv.from) % 52;
-          if (!SAFE.has(fromLoop)) sc += threatLevel(pi, fromLoop) * 16;
-        }
-      }
-      if (mv.from >= 51 && mv.from < 56) sc += 8;
-      sc += Math.random() * 2;
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = mv;
-      }
-    }
-    return best;
-  }
-
-  function computeScore() {
-    let score = 0;
-    const me = mySeat();
-    if (me < 0) return 0;
-    for (const pos of tokens[me]) {
-      if (pos > 0) score += Math.min(pos, 56) * 2;
-    }
-    score += capturesBy[me] * 40;
-    if (winner === me) score += 500;
-    return score;
-  }
-
-  function updateScore() {
-    onScore(computeScore());
-  }
-
-  function resetBoard() {
-    tokens = PLAYERS.map(() => [-1, -1, -1, -1]);
-    current = 0;
-    phase = 'roll';
-    dice = 1;
-    diceShown = 1;
-    sixStreak = 0;
-    rollSpinT = 0;
-    waitT = 0;
-    extraTurn = false;
-    legal = [];
-    anim = null;
-    returns = [];
-    message = '';
-    winner = -1;
-    overT = 0;
-    capturesBy = [0, 0, 0, 0];
-    particles = [];
-    floaters = [];
-    flashCells = [];
-    shake = 0;
-  }
-
-  const turnName = () => {
-    if (online) return mine(current) ? 'Du' : isHuman(current) ? ownerName(current) : PLAYERS[current].name;
-    return humans === 1 && current === 0 ? 'Du' : PLAYERS[current].name;
-  };
-
-  function rollPrompt() {
-    if (!isHuman(current)) return 'Bot würfelt …';
-    return isTouch() ? 'Tippe auf den Würfel' : 'Würfel anklicken oder Leertaste';
-  }
-
-  function beginTurn(p) {
-    current = p;
-    phase = 'roll';
-    legal = [];
-    extraTurn = false;
-    sixStreak = 0;
-    waitT = isHuman(p) ? 0 : 0.55;
-    message = rollPrompt();
+    remember();
+    refresh();
   }
 
   function openSetup() {
-    resetBoard();
-    state = 'intro';
-    onScore(0);
+    run++;
+    ask = null;
+    game = null;
+    shown = null;
+    screen = 'setup';
+    menuOpen = false;
+    busy = false;
+    board.celebrate(-1);
+    board.setChoices(null);
+    board.setDieReady(false);
+    board.setTurn(-1);
+    board.setIdle(true);
+    if (online && hosting()) seatPeople();
+    layout();
+    refresh();
+    broadcast('ludo.full', fullState());
+    remember();
   }
 
-  function restart() {
-    if (online) {
-      if (net.isHost) newOnlineRound();
+  // ---------- Settings ----------
+  function save() {
+    try {
+      const seats = online ? cleanConfig(stored.config).seats : config.seats;
+      stored = { config: { seats, rules: config.rules, options: config.options }, topView, motion };
+      localStorage.setItem(STORE, JSON.stringify(stored));
+    } catch {
+      // not remembered, nothing else lost
+    }
+  }
+
+  function changed() {
+    save();
+    refresh();
+    if (online && net.isHost) {
+      broadcast('ludo.full', fullState());
+      remember();
+    }
+  }
+
+  function swapColor(seat, onlyFree) {
+    const { seats } = config;
+    for (let i = 1; i < 4; i++) {
+      const color = (seats[seat].color + i) % 4;
+      const other = seats.find((s) => s.color === color);
+      if (onlyFree && other.kind !== 'none') continue;
+      other.color = seats[seat].color;
+      seats[seat].color = color;
+      return true;
+    }
+    return false;
+  }
+
+  /** Host, settings screen: seats everyone who is here. Two people sit opposite each other. */
+  function seatPeople() {
+    const here = people().filter((p) => p.connected);
+    const { seats } = config;
+    if (!handArranged) {
+      const list = here.slice(0, 4);
+      const at = list.length === 2 ? [0, 2] : [0, 1, 2, 3];
+      seats.forEach((s) => Object.assign(s, { kind: 'none', id: null, name: '' }));
+      list.forEach((p, i) => Object.assign(seats[at[i]], { kind: 'human', id: p.id, name: p.name }));
       return;
     }
-    newRound();
-  }
-
-  function newRound() {
-    resetBoard();
-    state = 'playing';
-    onScore(0);
-    beginTurn(0);
-  }
-
-  function doRoll() {
-    if (state !== 'playing' || phase !== 'roll') return;
-    sound?.dice?.();
-    rollNo++;
-    phase = 'rolling';
-    rollSpinT = 0;
-    diceShown = 1 + Math.floor(Math.random() * 6);
-    message = 'Würfel rollt …';
-  }
-
-  function finishRoll() {
-    dice = 1 + Math.floor(Math.random() * 6);
-    diceShown = dice;
-    if (dice === 6) sixStreak++;
-    else sixStreak = 0;
-
-    if (sixStreak >= 3) {
-      message = 'Dreimal die 6: Zug verfällt';
-      extraTurn = false;
-      phase = 'resolve';
-      waitT = 0.85;
-      legal = [];
-      sound?.hit?.();
-      return;
-    }
-
-    legal = getLegalMoves(current, dice);
-    if (legal.length === 0) {
-      const waiting = tokens[current].every((pos) => pos === -1 || pos === 56);
-      message = waiting ? `${dice} gewürfelt – raus nur mit einer 6` : `${dice} gewürfelt – kein Zug möglich`;
-      extraTurn = dice === 6;
-      phase = 'resolve';
-      waitT = 1.1;
-      return;
-    }
-
-    phase = 'pick';
-    waitT = 0.45;
-    if (!isHuman(current)) message = `${dice} gewürfelt`;
-    else message = isSingleChoice() ? `${dice} gewürfelt` : `${dice} gewürfelt – Figur wählen`;
-  }
-
-  // Several tokens on the same field (or all in the yard) are one and the same choice.
-  function isSingleChoice() {
-    return legal.every((mv) => mv.from === legal[0].from);
-  }
-
-  function executeMove(mv) {
-    if (!mv || state !== 'playing') return;
-    phase = 'moving';
-    sound?.click?.();
-    const pi = current;
-    const ti = mv.tokenIdx;
-    const from = tokens[pi][ti];
-    const steps = [];
-    if (from === -1) steps.push(0);
-    else {
-      for (let p = from + 1; p <= mv.to; p++) steps.push(p);
-    }
-    tokens[pi][ti] = -2;
-    anim = { pi, ti, from, steps, idx: 0, t: 0, dur: 0.14, to: mv.to };
-    message = isHuman(pi) ? 'Figur zieht …' : 'Bot zieht …';
-  }
-
-  function nextTurn() {
-    const next = (current + 1) % 4;
-    beginTurn(next);
-  }
-
-  function finishAnim(landed) {
-    const { pi, ti, to } = anim;
-    anim = null;
-    tokens[pi][ti] = landed;
-    extraTurn = dice === 6;
-    let captured = 0;
-
-    message = '';
-    if (to <= 50) {
-      const loopIdx = (PLAYERS[pi].start + to) % 52;
-      if (!SAFE.has(loopIdx)) {
-        for (let opp = 0; opp < 4; opp++) {
-          if (opp === pi) continue;
-          for (let k = 0; k < 4; k++) {
-            const pos = tokens[opp][k];
-            if (pos >= 0 && pos <= 50 && (PLAYERS[opp].start + pos) % 52 === loopIdx) {
-              const at = tokenDrawPos(opp, k);
-              tokens[opp][k] = -1;
-              returns.push({ pi: opp, ti: k, x: at.x, y: at.y, t: 0, dur: 0.55 });
-              captured++;
-              spawnCapture(opp, loopIdx);
-            }
-          }
-        }
-      }
-      if (captured > 0) {
-        extraTurn = true;
-        shake = 1;
-        sound?.hit?.();
-        message = 'Geschlagen!';
-        capturesBy[pi] += captured;
-      }
-    }
-
-    if (to === 56) {
-      extraTurn = true;
-      sound?.powerup?.();
-      spawnHomeBurst(pi, ti);
-      message = 'Im Ziel!';
-      if (tokens[pi].every((pos) => pos === 56)) {
-        winner = pi;
-        state = 'over';
-        overT = 0;
-        updateScore();
-        if (online ? mine(pi) : isHuman(pi)) sound?.score?.();
-        else sound?.gameover?.();
-        return;
-      }
-    }
-
-    updateScore();
-    if (extraTurn && !message.includes('!')) message = 'Eine 6 – nochmal würfeln';
-    else if (extraTurn) message += ' Nochmal würfeln.';
-    phase = 'resolve';
-    waitT = captured > 0 ? 0.75 : 0.4;
-  }
-
-  // ---------- Effects ----------
-  function spawnParticles(x, y, color, count = 16, speed = 160) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = speed * (0.35 + Math.random() * 0.85);
-      const life = 0.45 + Math.random() * 0.35;
-      particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp - 40,
-        life,
-        max: life,
-        size: 2 + Math.random() * 3,
-        color,
-      });
+    for (const s of seats) if (s.kind === 'human' && !here.some((p) => p.id === s.id)) Object.assign(s, { kind: 'none', id: null });
+    for (const p of here) {
+      if (seats.some((s) => s.id === p.id && s.kind === 'human')) continue;
+      const free = seats[2].kind === 'none' && seats[0].kind !== 'none' ? seats[2] : seats.find((s) => s.kind === 'none');
+      if (free) Object.assign(free, { kind: 'human', id: p.id, name: p.name });
     }
   }
 
-  function spawnFloater(x, y, text, color) {
-    floaters.push({ x, y, text, color, life: 1, max: 1 });
-  }
-
-  function spawnCapture(opp, loopIdx) {
-    const [c, r] = PATH[loopIdx];
-    const pt = cellCenter(c, r);
-    const p = PLAYERS[opp];
-    spawnParticles(pt.x, pt.y, p.color, 18, 180);
-    flashCells.push({ x: pt.x, y: pt.y, color: p.color, life: 0.5, max: 0.5 });
-    spawnFloater(pt.x, pt.y - 14, 'Geschlagen!', '#ffd9d9');
-  }
-
-  function spawnConfetti() {
-    const x = BX + Math.random() * 15 * CELL;
-    spawnParticles(x, BY + Math.random() * 5 * CELL, PLAYERS[Math.floor(Math.random() * 4)].color, 10, 130);
-  }
-
-  function spawnHomeBurst(pi, ti) {
-    const pt = finishedPoint(pi, ti);
-    spawnParticles(pt.x, pt.y, PLAYERS[pi].color, 22, 170);
-    spawnFloater(CENTER_X, BY + 6 * CELL + 14, 'ZU HAUSE!', '#ffffff');
-  }
-
-  function updateEffects(dt) {
-    timeNow += dt;
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.life -= dt;
-      if (p.life <= 0) {
-        particles.splice(i, 1);
-        continue;
-      }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 420 * dt;
-    }
-    for (let i = floaters.length - 1; i >= 0; i--) {
-      const f = floaters[i];
-      f.life -= dt;
-      if (f.life <= 0) {
-        floaters.splice(i, 1);
-        continue;
-      }
-      f.y -= 34 * dt;
-    }
-    for (let i = flashCells.length - 1; i >= 0; i--) {
-      flashCells[i].life -= dt;
-      if (flashCells[i].life <= 0) flashCells.splice(i, 1);
-    }
-    if (shake > 0) shake = Math.max(0, shake - dt * 3.5);
-    for (let i = returns.length - 1; i >= 0; i--) {
-      returns[i].t += dt;
-      if (returns[i].t >= returns[i].dur) returns.splice(i, 1);
-    }
-  }
-
-  // ---------- Update ----------
-  function update(dt) {
-    updateEffects(dt);
-    if (state === 'over') {
-      const before = Math.floor(overT / 0.25);
-      overT += dt;
-      if (overT < 4 && Math.floor(overT / 0.25) !== before) spawnConfetti();
-    }
-    if (isGuest()) drainQueue();
-    if (state !== 'playing') return;
-
-    if (phase === 'roll') {
-      if (!isGuest() && !isHuman(current)) {
-        waitT -= dt;
-        if (waitT <= 0) doRoll();
-      }
-    } else if (phase === 'rolling') {
-      rollSpinT += dt;
-      diceShown = 1 + (Math.floor(rollSpinT * 16) % 6);
-      if (rollSpinT >= 0.52 && !isGuest()) finishRoll();
-    } else if (phase === 'pick' && !isGuest()) {
-      if (!isHuman(current)) {
-        waitT -= dt;
-        if (waitT <= 0) executeMove(pickBotMove());
-      } else if (isSingleChoice()) {
-        waitT -= dt;
-        if (waitT <= 0) executeMove(legal[0]);
-      }
-    } else if (phase === 'moving') {
-      if (anim) {
-        anim.t += dt;
-        if (anim.t >= anim.dur) {
-          anim.t -= anim.dur;
-          const landed = anim.steps[anim.idx];
-          anim.idx++;
-          sound?.tone?.(430 + anim.idx * 22, 0.03, 'triangle', 0.05);
-          if (anim.idx >= anim.steps.length) finishAnim(landed);
-        }
-      }
-    } else if (phase === 'resolve' && !isGuest()) {
-      waitT -= dt;
-      if (waitT <= 0) {
-        if (state !== 'playing') return;
-        if (extraTurn) {
-          phase = 'roll';
-          legal = [];
-          if (!message.includes('!')) message = isHuman(current) ? 'Nochmal würfeln' : 'Bot würfelt nochmal …';
-          waitT = isHuman(current) ? 0 : 0.55;
-        } else {
-          nextTurn();
-        }
-      }
-    }
-  }
-
-  // ---------- Drawing ----------
-  function drawStar(cx, cy, outer, inner, points, color) {
-    ctx.beginPath();
-    for (let i = 0; i < points * 2; i++) {
-      const rr = i % 2 === 0 ? outer : inner;
-      const a = (i * Math.PI) / points - Math.PI / 2;
-      const px = cx + Math.cos(a) * rr;
-      const py = cy + Math.sin(a) * rr;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
-  }
-
-  function drawYard(pi) {
-    const p = PLAYERS[pi];
-    const x = BX + p.yard[0] * CELL;
-    const y = BY + p.yard[1] * CELL;
-    const size = 6 * CELL;
-
-    ctx.fillStyle = hexToRgba(p.color, 0.13);
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, 12);
-    ctx.fill();
-    ctx.strokeStyle = hexToRgba(p.color, 0.45);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const ix = x + CELL;
-    const iy = y + CELL;
-    const is = 4 * CELL;
-    ctx.fillStyle = hexToRgba(p.color, 0.16);
-    ctx.beginPath();
-    ctx.roundRect(ix, iy, is, is, 10);
-    ctx.fill();
-    ctx.strokeStyle = hexToRgba(p.color, 0.35);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    for (const [sx, sy] of YARD_SLOTS) {
-      const cx = x + sx * CELL;
-      const cy = y + sy * CELL;
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, CELL * 0.52, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = hexToRgba(p.color, 0.55);
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(cx, cy, CELL * 0.52 - 4, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-
-  function drawTrackCell(i) {
-    const [c, r] = PATH[i];
-    const x = BX + c * CELL + 2;
-    const y = BY + r * CELL + 2;
-    const s = CELL - 4;
-    const owner = START_OWNER.get(i);
-    const cx = BX + (c + 0.5) * CELL;
-    const cy = BY + (r + 0.5) * CELL;
-
-    if (owner !== undefined) {
-      const p = PLAYERS[owner];
-      const g = ctx.createLinearGradient(x, y, x, y + s);
-      g.addColorStop(0, hexToRgba(p.color, 0.92));
-      g.addColorStop(1, hexToRgba(p.color, 0.55));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 7);
-      ctx.fill();
-      ctx.strokeStyle = hexToRgba(p.light, 0.7);
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const [nc, nr] = PATH[(i + 1) % 52];
-      const dx = nc - c;
-      const dy = nr - r;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(Math.atan2(dy, dx));
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.beginPath();
-      ctx.moveTo(7, 0);
-      ctx.lineTo(-5, -5.5);
-      ctx.lineTo(-5, 5.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    } else if (SAFE.has(i)) {
-      ctx.fillStyle = '#232a37';
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 7);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      drawStar(cx, cy, 8.5, 3.8, 5, '#d8b45a');
+  function setKind(i, value) {
+    const seat = config.seats[i];
+    const [kind, arg] = value.split(':');
+    if (kind === 'id') {
+      const other = config.seats.find((s) => s !== seat && s.kind === 'human' && s.id === arg);
+      if (other) Object.assign(other, { kind: seat.kind, id: seat.id, level: seat.level, name: seat.name });
+      Object.assign(seat, { kind: 'human', id: arg, name: people().find((p) => p.id === arg)?.name ?? '' });
     } else {
-      ctx.fillStyle = '#1a1f28';
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 7);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      if (kind !== seat.kind && kind === 'bot') seat.name = '';
+      Object.assign(seat, { kind, id: null, level: arg ?? seat.level });
     }
+    handArranged = true;
   }
 
-  function drawHomeColumn(pi) {
-    const p = PLAYERS[pi];
-    for (let j = 0; j < 5; j++) {
-      const [c, r] = p.home[j];
-      const x = BX + c * CELL + 2;
-      const y = BY + r * CELL + 2;
-      const s = CELL - 4;
-      const a = 0.34 + j * 0.09;
-      const g = ctx.createLinearGradient(x, y, x + s, y + s);
-      g.addColorStop(0, hexToRgba(p.color, a));
-      g.addColorStop(1, hexToRgba(p.color, Math.min(1, a + 0.16)));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 7);
-      ctx.fill();
-      ctx.strokeStyle = hexToRgba(p.light, 0.45);
-      ctx.lineWidth = 1;
-      ctx.stroke();
+  function onAction(act, v, k) {
+    if (dead) return;
+    const click = () => sound?.click?.();
+    const edit = hosting() && screen === 'setup';
+    if (act === 'click') return click();
+    if (act === 'name') {
+      if (!edit || online) return;
+      config.seats[v].name = k;
+      save();
+      clearTimeout(lookTimer);
+      lookTimer = setTimeout(syncLook, 350);
+      return;
     }
-  }
-
-  function drawCenter() {
-    const x0 = BX + 6 * CELL;
-    const y0 = BY + 6 * CELL;
-    const x1 = BX + 9 * CELL;
-    const y1 = BY + 9 * CELL;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(x0, y0, 3 * CELL, 3 * CELL, 10);
-    ctx.clip();
-
-    const tris = [
-      { pts: [[x0, y0], [x0, y1], [CENTER_X, CENTER_Y]], color: PLAYERS[0].color },
-      { pts: [[x0, y0], [x1, y0], [CENTER_X, CENTER_Y]], color: PLAYERS[1].color },
-      { pts: [[x1, y0], [x1, y1], [CENTER_X, CENTER_Y]], color: PLAYERS[2].color },
-      { pts: [[x0, y1], [x1, y1], [CENTER_X, CENTER_Y]], color: PLAYERS[3].color },
-    ];
-    for (const tri of tris) {
-      const g = ctx.createLinearGradient(CENTER_X, CENTER_Y, tri.pts[0][0], tri.pts[0][1]);
-      g.addColorStop(0, hexToRgba(tri.color, 0.72));
-      g.addColorStop(1, hexToRgba(tri.color, 0.28));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(tri.pts[0][0], tri.pts[0][1]);
-      ctx.lineTo(tri.pts[1][0], tri.pts[1][1]);
-      ctx.lineTo(tri.pts[2][0], tri.pts[2][1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+    if (act === 'view') {
+      topView = !topView;
+      board.setTopView(topView);
+      ui.view(topView);
+      save();
+      return click();
     }
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(x0, y0, 3 * CELL, 3 * CELL, 10);
-    ctx.stroke();
-  }
-
-  function drawBoard() {
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.beginPath();
-    ctx.roundRect(BX - 3, BY + 3, 516, 516, 16);
-    ctx.fill();
-    ctx.fillStyle = '#11141b';
-    ctx.beginPath();
-    ctx.roundRect(BX - 3, BY - 3, 516, 516, 16);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    for (let pi = 0; pi < 4; pi++) drawYard(pi);
-    for (let i = 0; i < 52; i++) drawTrackCell(i);
-    for (let pi = 0; pi < 4; pi++) drawHomeColumn(pi);
-    drawCenter();
-
-    // The yard of the player on turn pulses
-    if (state === 'playing') {
-      const p = PLAYERS[current];
-      ctx.strokeStyle = hexToRgba(p.light, 0.65 + 0.35 * Math.sin(timeNow * 5));
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(BX + p.yard[0] * CELL + 2, BY + p.yard[1] * CELL + 2, 6 * CELL - 4, 6 * CELL - 4, 11);
-      ctx.stroke();
+    if (act === 'menu' || act === 'close') {
+      menuOpen = act === 'menu' && !menuOpen;
+      sureUntil = 0;
+      refresh();
+      return click();
     }
-  }
-
-  function drawToken(x, y, radius, p) {
-    const r = L.portrait ? radius * 1.14 : radius;
-    draw3DSphere(ctx, x, y, r, p.color, 2.5);
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = Math.max(1, r * 0.1);
-    ctx.beginPath();
-    ctx.arc(x, y, r - 1, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  function drawTokens() {
-    const movable = new Map();
-    if (state === 'playing' && phase === 'pick' && mine(current)) {
-      for (const mv of legal) movable.set(`${current}:${mv.tokenIdx}`, mv);
+    if (act === 'opt' && k === 'motion') {
+      motion = v === 'true';
+      board.setMotion(motion);
+      save();
+      refresh();
+      return click();
     }
-
-    // Destination ghosts for the legal moves of the active player.
-    if (state === 'playing' && phase === 'pick' && mine(current)) {
-      const p = PLAYERS[current];
-      const pulse = 0.5 + 0.35 * Math.sin(timeNow * 6);
-      for (const mv of legal) {
-        const pt = posPoint(current, mv.tokenIdx, mv.to);
-        ctx.strokeStyle = hexToRgba(p.light, pulse);
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.roundRect(pt.x - CELL / 2 + 3, pt.y - CELL / 2 + 3, CELL - 6, CELL - 6, 6);
-        ctx.stroke();
-        ctx.setLineDash([]);
+    if (act === 'opt' && k === 'pace' && hosting()) config.options.pace = v;
+    else if (act === 'opt' && edit) {
+      if (k in config.options) config.options[k] = k === 'think' ? Number(v) : v;
+      else config.rules = cleanRules({ ...config.rules, [k]: v === 'true' ? true : v === 'false' ? false : k === 'figures' ? Number(v) : v });
+    } else if (act === 'template' && edit) config.rules = { ...TEMPLATES[v], figures: config.rules.figures };
+    else if (act === 'quick' && edit) {
+      const kinds = { 2: ['human', 'none', 'human', 'none'], 3: ['human', 'human', 'human', 'none'], 4: ['human', 'human', 'human', 'human'], solo: ['human', 'bot', 'bot', 'bot'] }[v];
+      config.seats.forEach((s, i) => { s.kind = kinds[i]; });
+    } else if (act === 'kind' && edit) setKind(Number(v), k);
+    else if (act === 'color') {
+      if (edit) swapColor(Number(v), false);
+      else if (online) net.send('ludo.color', null, hostId());
+    } else if (act === 'start' && edit) {
+      click();
+      return startGame();
+    } else if (act === 'again' && hosting()) {
+      click();
+      return again();
+    } else if (act === 'settings' && hosting()) {
+      click();
+      if (screen === 'game' && clock >= sureUntil) {
+        sureUntil = clock + 4;
+        delay(4.1).then(() => menuOpen && refresh());
+        return refresh();
       }
-    }
-
-    for (let pi = 0; pi < 4; pi++) {
-      for (let ti = 0; ti < 4; ti++) {
-        const pos = tokens[pi][ti];
-        if (pos === -2) continue;
-        if (returns.some((f) => f.pi === pi && f.ti === ti)) continue;
-        const d = tokenDrawPos(pi, ti);
-        const p = PLAYERS[pi];
-        if (movable.has(`${pi}:${ti}`)) {
-          const pulse = 6 + Math.sin(timeNow * 7) * 2;
-          ctx.strokeStyle = `rgba(255,255,255,${0.55 + 0.3 * Math.sin(timeNow * 7)})`;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(d.x, d.y, d.r + pulse, 0, Math.PI * 2);
-          ctx.stroke();
-          const bob = Math.sin(timeNow * 7) * 2;
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.moveTo(d.x, d.y - d.r - pulse - 9 + bob);
-          ctx.lineTo(d.x - 5, d.y - d.r - pulse - 16 + bob);
-          ctx.lineTo(d.x + 5, d.y - d.r - pulse - 16 + bob);
-          ctx.closePath();
-          ctx.fill();
-        }
-        drawToken(d.x, d.y, d.r, p);
-      }
-    }
-
-    for (const f of returns) {
-      const t = easeInOut(clamp(f.t / f.dur, 0, 1));
-      const home = yardPoint(f.pi, f.ti);
-      drawToken(lerp(f.x, home.x, t), lerp(f.y, home.y, t) - Math.sin(t * Math.PI) * 46, 11.8, PLAYERS[f.pi]);
-    }
-
-    if (anim) {
-      const prevPos = anim.idx === 0 ? anim.from : anim.steps[anim.idx - 1];
-      const nextPos = anim.steps[anim.idx];
-      const a = posPoint(anim.pi, anim.ti, prevPos);
-      const b = posPoint(anim.pi, anim.ti, nextPos);
-      const tt = easeInOut(clamp(anim.t / anim.dur, 0, 1));
-      const x = lerp(a.x, b.x, tt);
-      const y = lerp(a.y, b.y, tt) - Math.sin(tt * Math.PI) * 13;
-      const p = PLAYERS[anim.pi];
-      ctx.fillStyle = hexToRgba(p.light, 0.16);
-      ctx.beginPath();
-      ctx.arc(x, y, 19, 0, Math.PI * 2);
-      ctx.fill();
-      drawToken(x, y, 12.2, p);
-    }
+      return openSetup();
+    } else if (act === 'roll') return userRoll();
+    else if (act === 'claim') return net.send('ludo.claim', { seat: Number(v) }, hostId());
+    else return;
+    click();
+    changed();
   }
 
-  function drawEffects() {
-    for (const fc of flashCells) {
-      const k = fc.life / fc.max;
-      ctx.strokeStyle = hexToRgba(fc.color, k * 0.9);
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(fc.x, fc.y, CELL * 0.32 + (1 - k) * 22, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (const p of particles) {
-      const a = clamp(p.life / p.max, 0, 1);
-      ctx.fillStyle = hexToRgba(p.color, a);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * (0.5 + a * 0.5), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.textAlign = 'center';
-    ctx.font = `700 ${Math.round(14 / L.k)}px system-ui, -apple-system, sans-serif`;
-    for (const f of floaters) {
-      const a = clamp(f.life / f.max, 0, 1);
-      ctx.fillStyle = `rgba(0,0,0,${0.55 * a})`;
-      ctx.fillText(f.text, f.x + 1, f.y + 1);
-      ctx.fillStyle = hexToRgbaForText(f.color, a);
-      ctx.fillText(f.text, f.x, f.y);
-    }
-    ctx.textAlign = 'left';
+  function again() {
+    // Whoever has left for good makes room; then the host looks at the seats first.
+    if (online && config.seats.some((s) => s.kind === 'human' && !people().some((p) => p.id === s.id))) return openSetup();
+    startGame();
   }
 
-  function hexToRgbaForText(color, alpha) {
-    if (color.startsWith('#')) return hexToRgba(color, alpha);
-    return color;
+  // ---------- Playing input ----------
+  const waitingForHost = () => !hosting() && (!synced || sent === shown?.seq + 1 || queue.length > 0);
+
+  function wish(data) {
+    if (hosting()) return accept(data);
+    sent = shown.seq + 1;
+    delay(2.5).then(() => { if (sent) { sent = 0; hud(); } }); // lost on the way: allow another try
+    net.send('ludo.act', { n: gameNo, seq: shown.seq, ...data }, hostId());
+    hud();
+    return true;
   }
 
-  function drawPips(cx, cy, value) {
-    const gap = 20;
-    const r = 7;
-    const layout = PIP_LAYOUT[value] || PIP_LAYOUT[1];
-    ctx.fillStyle = '#1c1e24';
-    for (const [ox, oy] of layout) {
-      ctx.beginPath();
-      ctx.arc(cx + ox * gap, cy + oy * gap, value === 1 ? r + 1.5 : r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  function text(str, x, y, { size = 13, weight = 600, color = '#e8eaef', align = 'left', mono = false } = {}) {
-    ctx.font = `${weight} ${size}px ${mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'system-ui, -apple-system, sans-serif'}`;
-    ctx.fillStyle = color;
-    ctx.textAlign = align;
-    ctx.textBaseline = 'middle';
-    ctx.fillText(str, x, y);
-  }
-
-  function box(r, fill, stroke = 'rgba(255,255,255,0.07)', radius = 10) {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.roundRect(r.x, r.y, r.w, r.h, radius);
-    ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-
-  const homeCount = (pi) => tokens[pi].filter((pos) => pos === 56).length;
-
-  const canRoll = () => state === 'playing' && phase === 'roll' && mine(current) && synced && !awaiting;
-
-  function headline() {
-    if (online && !synced) return 'Verbinde …';
-    if (state === 'over') return `${online && seats[winner] ? ownerName(winner) : PLAYERS[winner].name} hat gewonnen`;
-    if (state !== 'playing') return 'Bereit?';
-    return turnName() === 'Du' ? `Du bist dran (${PLAYERS[current].name})` : `${PLAYERS[current].name} ist dran`;
-  }
-
-  // The host's message is written from its own chair: word turn prompts for this screen.
-  function viewMessage() {
-    if (!online) return message;
-    if (!synced) return 'Warte auf den Host';
-    if (phase === 'roll' && !message.includes('!')) {
-      if (mine(current)) return rollPrompt();
-      return isHuman(current) ? 'würfelt …' : 'Bot würfelt …';
-    }
-    if (phase === 'pick') {
-      return mine(current) && !isSingleChoice() ? `${dice} gewürfelt – Figur wählen` : `${dice} gewürfelt`;
-    }
-    if (phase === 'moving') return 'Figur zieht …';
-    return message;
-  }
-
-  // What stands next to a colour.
-  function seatLabel(i) {
-    if (mine(i) && (online || humans === 1)) return 'Du';
-    if (!isHuman(i)) return 'Bot';
-    return online ? ownerName(i) : 'Mensch';
-  }
-
-  function fit(str, maxWidth, size) {
-    ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
-    if (ctx.measureText(str).width <= maxWidth) return str;
-    let out = str;
-    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1);
-    return `${out}…`;
-  }
-
-  function menuLabel() {
-    if (!online) return ['Neue', 'Runde'];
-    if (!net.isHost) return ['Du:', mySeat() < 0 ? 'schaust zu' : PLAYERS[mySeat()].name];
-    return timeNow < confirmUntil ? ['Wirklich?', 'Tippen'] : ['Neue', 'Runde'];
-  }
-
-  function drawDie() {
-    let { x, y } = L.die;
-    const { w } = L.die;
-    if (state === 'playing' && phase === 'rolling' && !paused) {
-      x += Math.sin(timeNow * 60) * 3;
-      y += Math.cos(timeNow * 47) * 2;
-    }
-    if (state === 'playing') {
-      ctx.strokeStyle = hexToRgba(PLAYERS[current].light, canRoll() ? 0.6 + 0.4 * Math.sin(timeNow * 5) : 0.45);
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(x - 5, y - 5, w + 10, w + 10, 19);
-      ctx.stroke();
-    }
-    drawBevelBlock(ctx, x, y, w, w, '#f2efe6', 16, 4);
-    ctx.fillStyle = '#1c1e24';
-    for (const [ox, oy] of PIP_LAYOUT[diceShown] || PIP_LAYOUT[1]) {
-      ctx.beginPath();
-      ctx.arc(x + w / 2 + ox * w * 0.25, y + w / 2 + oy * w * 0.25, w * (diceShown === 1 ? 0.105 : 0.085), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  function drawPanel() {
-    const { panel, menu } = L;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.beginPath();
-    ctx.roundRect(panel.x, panel.y + 4, panel.w, panel.h, 16);
-    ctx.fill();
-    box(panel, '#11141b', 'rgba(255,255,255,0.07)', 16);
-
-    const px = panel.x + 16;
-    text('SPIELER', px, panel.y + 34, { size: 11, weight: 700, color: '#858b9a' });
-    text('Würfeln, schlagen, ins Ziel', px, panel.y + 56, { size: 12, weight: 500, color: '#a1a6b3' });
-
-    for (let i = 0; i < 4; i++) {
-      const p = PLAYERS[i];
-      const ry = 96 + i * 42;
-      const active = state === 'playing' && i === current;
-      box({ x: px, y: ry, w: panel.w - 32, h: 34 }, active ? hexToRgba(p.color, 0.22) : 'rgba(255,255,255,0.03)', active ? p.color : 'rgba(255,255,255,0.05)', 9);
-      draw3DSphere(ctx, px + 18, ry + 17, 8, p.color, 1.5);
-      text(p.name, px + 34, ry + 17.5, { color: active ? '#ffffff' : '#b9bdc7' });
-      text(online ? fit(seatLabel(i), 84, 11) : isHuman(i) ? 'Spieler' : 'Bot', px + 78, ry + 17.5, { size: 11, weight: 500, color: isHuman(i) ? '#8fd0ff' : '#70747e' });
-      text(`${homeCount(i)}/4 im Ziel`, px + panel.w - 44, ry + 17.5, { size: 11, color: hexToRgba(p.light, 0.9), align: 'right', mono: true });
-    }
-
-    box(menu, 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0.1)', 9);
-    const menuText = !online ? 'Neue Runde · Spielerzahl' : net.isHost ? menuLabel().join(' ').replace('Wirklich? Tippen', 'Wirklich? Nochmal klicken') : menuLabel().join(' ');
-    text(menuText, menu.x + menu.w / 2, menu.y + menu.h / 2 + 0.5, { size: 12, color: '#c7cbd4', align: 'center' });
-
-    drawDie();
-
-    const color = state === 'playing' ? hexToRgba(PLAYERS[current].light, 0.96) : '#c7cbd4';
-    const cx = panel.x + panel.w / 2;
-    text(fit(headline(), panel.w - 24, 15), cx, 464, { size: 15, color, align: 'center' });
-    text(state === 'playing' ? fit(viewMessage(), panel.w - 24, 12) : '', cx, 492, { size: 12, weight: 500, color: '#aab0bc', align: 'center' });
-    text('6 zum Start · genau ins Ziel', cx, 518, { size: 11, weight: 500, color: '#6f7480', align: 'center' });
-  }
-
-  function drawPortraitControls() {
-    const { banner, chips, roll, menu, compact } = L;
-    const p = PLAYERS[current];
-    const playing = state === 'playing';
-
-    box(banner, playing ? hexToRgba(p.color, 0.2) : '#11141b', playing ? p.color : 'rgba(255,255,255,0.08)');
-    draw3DSphere(ctx, banner.x + 22, banner.y + banner.h / 2, 10, playing ? p.color : '#525866', 1.5);
-    text(fit(headline(), banner.w - 52, compact ? 15 : 17), banner.x + 42, banner.y + (compact ? 12 : 16), { size: compact ? 15 : 17, weight: 700, color: '#ffffff' });
-    text(playing ? fit(viewMessage(), banner.w - 52, compact ? 12 : 13) : '', banner.x + 42, banner.y + banner.h - (compact ? 10 : 13), { size: compact ? 12 : 13, weight: 500, color: '#d3d7df' });
-
-    chips.forEach((r, i) => {
-      const q = PLAYERS[i];
-      const active = playing && i === current;
-      box(r, active ? hexToRgba(q.color, 0.26) : '#11141b', active ? q.color : 'rgba(255,255,255,0.07)', 9);
-      const chipText = online ? fit(seatLabel(i), r.w - 10, 12) : `${q.name} · ${isHuman(i) ? (humans === 1 ? 'Du' : 'Mensch') : 'Bot'}`;
-      text(chipText, r.x + r.w / 2, r.y + r.h * 0.33, { size: 12, color: active ? '#ffffff' : '#b9bdc7', align: 'center' });
-      const done = homeCount(i);
-      for (let k = 0; k < 4; k++) {
-        ctx.beginPath();
-        ctx.arc(r.x + r.w / 2 - 21 + k * 14, r.y + r.h * 0.72, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = k < done ? q.color : 'rgba(255,255,255,0.1)';
-        ctx.fill();
-      }
-    });
-
-    drawDie();
-
-    const ready = canRoll();
-    const choosing = playing && phase === 'pick' && mine(current) && !isSingleChoice();
-    drawBevelBlock(ctx, roll.x, roll.y, roll.w, roll.h, ready ? '#56c2f0' : '#1a1f29', 12, ready ? 4 : 1);
-    const label = ready ? 'Würfeln' : choosing ? 'Figur antippen' : playing && !mine(current) ? (isHuman(current) ? 'Bitte warten' : 'Bot ist dran') : '…';
-    text(label, roll.x + roll.w / 2, roll.y + roll.h / 2, { size: ready ? 22 : 15, weight: 700, color: ready ? '#07131a' : '#8b909c', align: 'center' });
-
-    drawBevelBlock(ctx, menu.x, menu.y, menu.w, menu.h, '#1c2331', 12, 2);
-    menuLabel().forEach((line, i) => {
-      text(fit(line, menu.w - 6, 13), menu.x + menu.w / 2, menu.y + menu.h / 2 - 9 + i * 18, { size: 13, align: 'center', color: '#c7cbd4' });
-    });
-  }
-
-  function drawSetup() {
-    const { card, counts, start } = setupRects(L);
-    ctx.fillStyle = 'rgba(10, 11, 14, 0.78)';
-    ctx.fillRect(0, 0, L.W, L.H);
-    box(card, '#17191e', 'rgba(255,255,255,0.12)', 14);
-    const cx = card.x + card.w / 2;
-    text('Ludo', cx, card.y + 36, { size: 28, weight: 700, align: 'center' });
-    text('Wie viele spielen mit?', cx, card.y + 76, { size: 14, weight: 500, color: '#aab0bc', align: 'center' });
-    for (const r of counts) {
-      const on = humans === r.n;
-      drawBevelBlock(ctx, r.x, r.y, r.w, r.h, on ? '#17303d' : '#262d3b', 10, 3);
-      if (on) {
-        ctx.strokeStyle = '#56c2f0';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, 9);
-        ctx.stroke();
-      }
-      text(String(r.n), r.x + r.w / 2, r.y + 23, { size: 24, weight: 700, color: on ? '#56c2f0' : '#eef0f5', align: 'center' });
-      const bots = 4 - r.n;
-      text(bots ? `+ ${bots} Bot${bots > 1 ? 's' : ''}` : 'ohne Bot', r.x + r.w / 2, r.y + 47, { size: 12, weight: 500, color: on ? '#eef0f5' : '#9aa1ae', align: 'center' });
-    }
-    text(humans === 1 ? 'Du spielst Rot.' : `Reihum an einem Gerät: ${PLAYERS.slice(0, humans).map((p) => p.name).join(', ')}`, cx, card.y + 192, { size: 12.5, weight: 500, color: '#c7cbd4', align: 'center' });
-    text('Raus mit einer 6 · Schlagen bringt einen Extrawurf', cx, card.y + 218, { size: 12, weight: 500, color: '#8e929c', align: 'center' });
-    drawBevelBlock(ctx, start.x, start.y, start.w, start.h, '#56c2f0', 12, 3);
-    text('Spiel starten', cx, start.y + start.h / 2, { size: 17, weight: 700, color: '#07131a', align: 'center' });
-  }
-
-  function drawWinner() {
-    const { card, again, menu } = winRects(L);
-    const p = PLAYERS[winner];
-    ctx.save();
-    ctx.globalAlpha = clamp((overT - 0.35) * 3, 0, 1);
-    ctx.fillStyle = 'rgba(10, 11, 14, 0.72)';
-    ctx.fillRect(0, 0, L.W, L.H);
-    box(card, '#17191e', p.color, 14);
-    const cx = card.x + card.w / 2;
-    draw3DSphere(ctx, cx, card.y + 36, 17, p.color, 2.5);
-    const won = online ? mine(winner) : humans === 1 && winner === 0;
-    const title = won ? 'Du gewinnst!' : `${online && seats[winner] ? ownerName(winner) : p.name} gewinnt!`;
-    text(fit(title, card.w - 24, 26), cx, card.y + 76, { size: 26, weight: 700, color: '#ffffff', align: 'center' });
-    text(winner === mySeat() ? `${computeScore()} Punkte` : isHuman(winner) ? 'Alle vier Figuren im Ziel' : 'Der Bot war schneller', cx, card.y + 103, { size: 13, weight: 500, color: p.light, align: 'center' });
-
-    // Standings by distance travelled
-    const distance = (i) => tokens[i].reduce((sum, pos) => sum + Math.max(0, pos), 0);
-    const order = [0, 1, 2, 3].sort((a, b) => (b === winner) - (a === winner) || homeCount(b) - homeCount(a) || distance(b) - distance(a));
-    order.forEach((pi, rank) => {
-      const y = card.y + 138 + rank * 30;
-      text(`${rank + 1}.`, card.x + 28, y, { size: 13, color: '#8e929c', mono: true });
-      draw3DSphere(ctx, card.x + 64, y, 7, PLAYERS[pi].color, 1);
-      text(online && seats[pi] ? fit(`${PLAYERS[pi].name} · ${ownerName(pi)}`, card.w - 180, 14) : PLAYERS[pi].name, card.x + 80, y, { size: 14 });
-      text(`${homeCount(pi)}/4 im Ziel`, card.x + card.w - 28, y, { size: 13, weight: 500, color: '#aab0bc', align: 'right' });
-    });
-
-    if (!online) {
-      drawBevelBlock(ctx, again.x, again.y, again.w, again.h, '#56c2f0', 10, 3);
-      text('Nochmal', again.x + again.w / 2, again.y + again.h / 2, { size: 15, color: '#07131a', align: 'center' });
-      drawBevelBlock(ctx, menu.x, menu.y, menu.w, menu.h, '#283244', 10, 3);
-      text('Spielerzahl', menu.x + menu.w / 2, menu.y + menu.h / 2, { size: 15, align: 'center' });
-    } else if (net.isHost) {
-      drawBevelBlock(ctx, again.x, again.y, menu.x + menu.w - again.x, again.h, '#56c2f0', 10, 3);
-      text('Neue Runde', cx, again.y + again.h / 2, { size: 15, color: '#07131a', align: 'center' });
-    } else {
-      text('Der Host startet die nächste Runde', cx, again.y + again.h / 2, { size: 13, weight: 500, color: '#aab0bc', align: 'center' });
-    }
-    ctx.restore();
-  }
-
-  function render() {
-    ctx.fillStyle = '#0a0c11';
-    ctx.fillRect(0, 0, L.W, L.H);
-    ctx.save();
-    ctx.translate(L.ox - BX * L.k, L.oy - BY * L.k);
-    ctx.scale(L.k, L.k);
-    if (shake > 0 && !paused) {
-      const mag = shake * 4;
-      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
-    }
-    drawBoard();
-    drawTokens();
-    drawEffects();
-    ctx.restore();
-    if (L.portrait) drawPortraitControls();
-    else drawPanel();
-    if (state === 'intro') drawSetup();
-    else if (state === 'over') drawWinner();
-    else if (!synced) {
-      ctx.fillStyle = 'rgba(10, 11, 14, 0.7)';
-      ctx.fillRect(0, 0, L.W, L.H);
-      text('Verbinde mit dem Host …', L.W / 2, L.H / 2, { size: 16, align: 'center' });
-    }
-  }
-
-  // ---------- Input ----------
-  function inRect(pt, r) {
-    return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h;
-  }
-
-  // Nearest movable token (or its destination field) under the pointer; fingers get a wide radius.
-  function pickAt(pt) {
-    const x = (pt.x - L.ox) / L.k + BX;
-    const y = (pt.y - L.oy) / L.k + BY;
-    let best = null;
-    let bestDist = Math.max(26, 28 / L.k);
-    for (const mv of legal) {
-      for (const d of [tokenDrawPos(current, mv.tokenIdx), posPoint(current, mv.tokenIdx, mv.to)]) {
-        const dist = Math.hypot(x - d.x, y - d.y);
-        if (dist < bestDist) {
-          best = mv;
-          bestDist = dist;
-        }
-      }
-    }
-    return best;
-  }
-
-  function startRound() {
-    sound?.click?.();
-    restart();
-  }
+  const myMove = (phase) => screen === 'game' && shown && !busy && !paused && shown.phase === phase && playsHere(shown.turn) && !waitingForHost();
 
   function userRoll() {
-    if (!canRoll()) return;
-    if (isGuest()) {
-      net.send('ludo.roll', { round, rollNo }, hostId());
-      awaiting = performance.now();
+    if (screen !== 'game') return;
+    if (onlyBotsLeft() && hosting()) {
+      rush = true;
+      hud();
       return;
     }
-    doRoll();
-    syncOut();
+    if (myMove('roll')) wish({});
   }
 
-  function userMove(mv) {
-    if (isGuest()) {
-      if (awaiting) return;
-      net.send('ludo.pick', { round, rollNo, tokenIdx: mv.tokenIdx }, hostId());
-      awaiting = performance.now();
-      return;
-    }
-    executeMove(mv);
-    syncOut();
+  function userPick(token) {
+    if (!myMove('pick')) return;
+    if (!shown.moves.some((m) => m.token === token)) return;
+    board.setChoices(null);
+    wish({ token });
   }
 
-  function onPointerDown(e) {
-    if (paused) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const pt = pointerToCanvas(e, canvas, L.W, L.H);
+  board.onTap((hit) => {
+    if (paused || screen !== 'game' || menuOpen) return;
+    if (hit.kind === 'die') {
+      if (myMove('pick')) ui.toast('Erst eine Figur ziehen.');
+      else userRoll();
+    } else if (hit.kind === 'move') userPick(distinctMoves(shown.moves)[hit.index].token);
+    else if (hit.kind === 'pawn' && hit.seat === shown.turn && playsHere(hit.seat)) {
+      if (myMove('roll')) ui.toast('Erst würfeln.');
+      else if (myMove('pick')) {
+        const why = lastStuck.find((s) => s.token === hit.token)?.why;
+        if (shown.moves.some((m) => m.token === hit.token)) userPick(hit.token);
+        else if (why) ui.toast(`Diese Figur bleibt stehen: ${WHY[why]}.`);
+      }
+    }
+  });
 
-    if (state === 'intro') {
-      const { counts, start } = setupRects(L);
-      const count = counts.find((r) => inRect(pt, r));
-      if (count) {
-        humans = count.n;
-        sound?.click?.();
-      } else if (inRect(pt, start)) {
-        startRound();
-      }
-      return;
+  function onKey(e) {
+    if (paused || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || screen !== 'game' || menuOpen) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName)) {
+      if (!/^[1-4]$/.test(e.key) || e.target.tagName !== 'BUTTON') return;
     }
-    if (state === 'over') {
-      if (overT < 0.7) return;
-      const { again, menu } = winRects(L);
-      if (online) {
-        if (net.isHost && (inRect(pt, again) || inRect(pt, menu))) startRound();
-        return;
-      }
-      if (inRect(pt, again)) startRound();
-      else if (inRect(pt, menu)) {
-        sound?.click?.();
-        openSetup();
-      }
-      return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      if (myMove('pick')) {
+        const moves = distinctMoves(shown.moves);
+        if (moves.length === 1) userPick(moves[0].token);
+      } else userRoll();
+    } else if (/^[1-4]$/.test(e.key)) {
+      if (!myMove('pick')) return;
+      const token = Number(e.key) - 1;
+      const from = shown.tokens[shown.turn][token];
+      userPick(shown.moves.some((m) => m.token === token) ? token : shown.moves.find((m) => m.from === from)?.token);
     }
-    if (inRect(pt, L.menu)) {
-      if (!online) {
-        sound?.click?.();
-        openSetup();
-      } else if (net.isHost) {
-        sound?.click?.();
-        if (timeNow < confirmUntil) {
-          confirmUntil = 0;
-          restart();
-        } else confirmUntil = timeNow + 2.5;
-      }
-      return;
-    }
-    if (!synced || !mine(current)) return;
-
-    if (phase === 'roll') {
-      if (inRect(pt, L.roll) || inRect(pt, L.die)) userRoll();
-    } else if (phase === 'pick') {
-      const mv = pickAt(pt);
-      if (mv) userMove(mv);
-    }
-  }
-
-  function onKeyDown(e) {
-    if (paused || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    const target = e.target;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
-      return;
-    }
-    const digit = ['1', '2', '3', '4'].indexOf(e.key);
-    if (digit >= 0) {
-      if (state === 'intro') {
-        humans = digit + 1;
-        sound?.click?.();
-      } else if (state === 'playing' && phase === 'pick' && mine(current) && synced) {
-        const mv = legal.find((m) => m.tokenIdx === digit);
-        if (mv) userMove(mv);
-      }
-      return;
-    }
-    if (e.code !== 'Space' && e.key !== 'Enter') return;
-    // Enter on a focused portal button must still press that button
-    if (e.key === 'Enter' && target?.tagName === 'BUTTON') return;
-    if (online && target?.tagName === 'BUTTON') return;
-    e.preventDefault();
-    if (state === 'intro') startRound();
-    else if (state === 'over') {
-      if (overT >= 0.7) startRound();
-    } else userRoll();
   }
 
   // ---------- Online ----------
-  const storeKey = () => `spielzone_ludo_${net.code}`;
+  const hostId = () => people().find((p) => p.isHost)?.id;
+  const offs = [];
 
-  function snapshot() {
-    const moving = phase === 'moving' && anim;
-    const board = tokens.map((t) => [...t]);
-    if (moving) board[anim.pi][anim.ti] = anim.from;
-    return {
-      round,
-      rollNo,
-      state,
-      phase,
-      current,
-      dice,
-      diceShown,
-      sixStreak,
-      extraTurn,
-      message,
-      winner,
-      seats,
-      capturesBy,
-      legal,
-      tokens: board,
-      move: moving ? { tokenIdx: anim.ti, to: anim.to } : null,
-    };
-  }
-
-  // Host: send the state whenever something visible has changed.
-  function syncOut(force = false) {
-    if (!online || !net.isHost) return;
-    const signature = [round, rollNo, state, phase, current, seats.join(), message].join('|');
-    if (!force && signature === sentSignature) return;
-    sentSignature = signature;
-    const data = snapshot();
-    net.send('ludo.state', data);
-    if (phase === 'roll' || state === 'over') {
-      try {
-        sessionStorage.setItem(storeKey(), JSON.stringify(data));
-      } catch {
-        // blocked storage: a reload of the host then starts a new round
-      }
-    }
-  }
-
-  function adopt(data) {
-    round = data.round;
-    rollNo = data.rollNo;
-    current = data.current;
-    dice = data.dice;
-    diceShown = data.diceShown;
-    sixStreak = data.sixStreak;
-    extraTurn = data.extraTurn;
-    message = data.message;
-    winner = data.winner;
-    seats = data.seats;
-    capturesBy = data.capturesBy;
-    legal = data.legal;
-    tokens = data.tokens.map((t) => [...t]);
-  }
-
-  // Guest: show one snapshot; a move is replayed with the same animation the host plays.
-  function applySnapshot(data, animate) {
-    const before = { state, phase, round, rollNo, synced };
-    if (data.round !== round) resetBoard();
-    anim = null;
-    adopt(data);
-    synced = true;
-    awaiting = 0;
-    if (data.state === 'over' && before.state !== 'over') overT = 0;
-    state = data.state;
-    if (data.phase === 'rolling') {
-      if (before.phase !== 'rolling' || before.rollNo !== data.rollNo) {
-        rollSpinT = 0;
-        sound?.dice?.();
-      }
-      phase = 'rolling';
-    } else if (data.phase === 'moving' && data.move && animate) {
-      phase = 'pick';
-      executeMove(data.move);
-    } else {
-      phase = data.phase;
-    }
-    updateScore();
-  }
-
-  function drainQueue() {
-    // Far behind (hidden tab, slow phone): jump to the newest state.
-    if (queue.length > 4) {
-      const latest = queue[queue.length - 1];
-      queue = [];
-      applySnapshot(latest, false);
-      return;
-    }
-    while (queue.length && !anim) applySnapshot(queue.shift(), true);
-  }
-
-  // Seats are dealt in join order when a round starts; who leaves is replaced by the bot.
-  function updateSeats() {
-    const list = net.players();
-    for (const p of list) {
+  function trackPeople() {
+    for (const p of people()) {
       if (p.connected) goneSince.delete(p.id);
-      else if (!goneSince.has(p.id)) goneSince.set(p.id, Date.now());
-    }
-    seats = seats.map((id) => (id && list.some((p) => p.id === id) ? id : null));
-    // Until the first roll, people who turn up late still get a colour.
-    if (rollNo === 0) {
-      for (const p of list) {
-        const free = seats.indexOf(null);
-        if (p.connected && free >= 0 && !seats.includes(p.id)) seats[free] = p.id;
-      }
+      else if (!goneSince.has(p.id)) goneSince.set(p.id, clock);
     }
   }
 
-  function newOnlineRound() {
-    round++;
-    rollNo = 0;
-    const list = net.players();
-    const order = [...list.filter((p) => p.connected), ...list.filter((p) => !p.connected)];
-    seats = [0, 1, 2, 3].map((i) => order[i]?.id ?? null);
-    updateSeats();
-    newRound();
-    syncOut(true);
-  }
-
-  function hostListeners() {
-    // A wish is only honoured from the player whose turn it is, for the current throw.
-    const allowed = (data, from) =>
-      data && data.round === round && data.rollNo === rollNo && state === 'playing' && seats[current] === from;
-    unsubscribe.push(
-      net.on('ludo.sync', (_, from) => net.send('ludo.state', snapshot(), from)),
-      net.on('ludo.roll', (data, from) => {
-        if (!allowed(data, from) || phase !== 'roll') return;
-        doRoll();
-        syncOut();
+  function startHost() {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(roomKey()));
+    } catch {
+      saved = null;
+    }
+    offs.push(
+      net.on('ludo.sync', (_, from) => net.send('ludo.full', fullState(), from)),
+      net.on('ludo.act', (data, from) => {
+        if (!game || screen !== 'game' || data?.n !== gameNo || data.seq !== game.seq || config.seats[game.turn].id !== from) return;
+        if (!accept(data)) early = { seq: data.seq, token: data.token };
       }),
-      net.on('ludo.pick', (data, from) => {
-        if (!allowed(data, from) || phase !== 'pick') return;
-        const mv = legal.find((m) => m.tokenIdx === data.tokenIdx);
-        if (!mv) return;
-        executeMove(mv);
-        syncOut();
+      net.on('ludo.color', (_, from) => {
+        const seat = config.seats.findIndex((s) => s.kind === 'human' && s.id === from);
+        if (screen === 'setup' && seat >= 0 && swapColor(seat, true)) changed();
+      }),
+      net.on('ludo.claim', (data, from) => {
+        const seat = config.seats[data?.seat];
+        const person = people().find((p) => p.id === from);
+        if (screen !== 'game' || seat?.kind !== 'human' || !person || config.seats.some((s) => s.id === from)) return;
+        if (people().some((p) => p.id === seat.id)) return;
+        Object.assign(seat, { id: from, name: person.name });
+        missed[data.seat] = 0;
+        changed();
       }),
       net.onPlayers(() => {
-        updateSeats();
-        syncOut(true);
+        trackPeople();
+        if (screen === 'setup') {
+          seatPeople();
+          changed();
+        } else refresh();
       }),
     );
+    trackPeople();
+    if (saved?.screen && saved.config) {
+      Object.assign(config, cleanConfig(saved.config));
+      gameNo = saved.gameNo;
+      handArranged = Boolean(saved.handArranged);
+      if (saved.game && saved.screen !== 'setup') {
+        game = saved.game;
+        scored = game.phase === 'over' ? gameNo : -1;
+        openGame(structuredClone(game), false);
+        broadcast('ludo.full', fullState());
+        if (game.phase !== 'over') loop(++run);
+        return;
+      }
+    }
+    openSetup();
   }
 
-  function startOnline() {
-    state = 'playing';
-    onScore(0);
-    if (net.isHost) {
-      synced = true;
-      let saved = null;
-      try {
-        saved = JSON.parse(sessionStorage.getItem(storeKey()));
-      } catch {
-        saved = null;
-      }
-      hostListeners();
-      if (saved) {
-        adopt(saved);
-        state = saved.state;
-        phase = 'roll';
-        legal = [];
-        waitT = 0.8;
-        updateSeats();
-        updateScore();
-        syncOut(true);
-      } else {
-        newOnlineRound();
-      }
-      // Phones hide the tab to share the link: rAF stops there, a worker's clock does not.
-      try {
-        const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100);'], { type: 'text/javascript' }));
-        ticker = new Worker(url);
-        URL.revokeObjectURL(url);
-        ticker.onmessage = () => {
-          if (document.hidden) advance(performance.now());
-        };
-      } catch {
-        ticker = null;
-      }
+  function takeFull(data) {
+    if (!data?.config || (data.screen !== 'setup' && !Array.isArray(data.game?.tokens))) return;
+    const newGame = data.gameNo !== gameNo || screen === 'setup';
+    const next = cleanConfig(data.config);
+    Object.assign(config, next);
+    synced = true;
+    if (data.screen === 'setup' || !data.game) {
+      gameNo = data.gameNo;
+      queue = [];
+      if (screen !== 'setup' || shown) {
+        run++;
+        playing = false;
+        openSetup();
+      } else refresh();
       return;
     }
-    const ask = () => net.send('ludo.sync', null, hostId());
-    unsubscribe.push(
-      net.on('ludo.state', (data, from) => {
-        if (from !== hostId() || !Array.isArray(data?.tokens)) return; // only the host speaks for the game
+    gameNo = data.gameNo;
+    // Same game and nothing missed: only seats or options have changed.
+    const known = queue.length ? queue[queue.length - 1].state.seq : shown?.seq ?? -1;
+    if (!newGame && (playing || queue.length || known === data.game.seq)) return refresh();
+    run++;
+    queue = [];
+    playing = false;
+    sent = 0;
+    openGame(data.game, newGame && data.game.seq === 0);
+  }
+
+  async function drain() {
+    if (playing) return;
+    playing = true;
+    const token = run;
+    while (queue.length && !dead && token === run) {
+      // Far behind (slow phone, hidden tab): jump to the newest state.
+      if (queue.length > 3 || document.hidden) {
+        const newest = queue[queue.length - 1];
+        queue = [];
+        sent = 0;
+        if (newest.event.type === 'roll') lastStuck = newest.event.stuck;
+        board.setChoices(null);
+        board.showDie(newest.state.dice);
+        settle(newest.state);
+      } else {
+        const { event, state } = queue.shift();
+        sent = 0;
+        await present(event, state);
+      }
+    }
+    if (token === run) {
+      playing = false;
+      if (screen === 'game') hud();
+    }
+  }
+
+  function startGuest() {
+    const sync = () => net.send('ludo.sync', null, hostId());
+    let hostHere = true;
+    offs.push(
+      net.on('ludo.full', (data, from) => { if (from === hostId()) takeFull(data); }),
+      net.on('ludo.ev', (data, from) => {
+        if (from !== hostId() || !data?.state) return;
+        if (!synced || data.n !== gameNo || screen === 'setup') return sync();
         queue.push(data);
-        if (document.hidden || !synced) {
-          const latest = queue[queue.length - 1];
-          queue = [];
-          applySnapshot(latest, false);
-        }
+        drain();
       }),
-      net.onPlayers((list) => {
-        const here = Boolean(list.find((p) => p.isHost)?.connected);
-        if (here && !hostWasHere) ask();
-        hostWasHere = here;
+      net.onPlayers(() => {
+        trackPeople();
+        const here = Boolean(people().find((p) => p.isHost)?.connected);
+        const me = Boolean(people().find((p) => p.id === net.selfId)?.connected);
+        if (here && (!hostHere || !me)) sync();
+        if (here && !hostHere) ui.toast('Der Host ist wieder da.');
+        if (!here && hostHere) ui.toast('Verbindung zum Host unterbrochen. Bitte warten.');
+        hostHere = here;
+        refresh();
       }),
     );
-    netTimer = setInterval(() => {
-      if (!synced) ask();
-    }, 1000);
-    ask();
+    // Ask until answered, then check now and then that nothing was lost on a bad line.
+    const again = () => {
+      if (dead) return;
+      sync();
+      delay(synced ? 8 : 1).then(again);
+    };
+    again();
   }
 
-  // ---------- Canvas / layout ----------
-  function removeCanvas() {
-    if (!canvas) return;
-    canvas.removeEventListener('pointerdown', onPointerDown);
-    canvas.remove();
-    canvas = null;
+  function onVisibility() {
+    if (!online) return;
+    board.setInstant(document.hidden);
+    if (!document.hidden && !hosting()) net.send('ludo.sync', null, hostId());
   }
 
-  // (Re)build the canvas when the stage shape changes, e.g. after rotating the phone.
-  function ensureCanvas() {
-    if (canvas && (!container.clientWidth || !container.clientHeight)) return;
-    const next = buildLayout(container);
-    if (canvas && next.key === L.key) return;
-    removeCanvas();
-    L = next;
-    ({ canvas, ctx } = createHiDPICanvas(container, L.W, L.H));
-    canvas.style.touchAction = 'none';
-    canvas.style.userSelect = 'none';
-    canvas.style.webkitUserSelect = 'none';
-    canvas.addEventListener('pointerdown', onPointerDown);
+  // ---------- Start ----------
+  board.setMotion(motion);
+  if (topView) board.setTopView(true);
+  const observer = new ResizeObserver(() => layout());
+  observer.observe(container);
+  window.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVisibility);
+  syncLook();
+  board.setIdle(true);
+  layout();
+  if (!online) refresh();
+  else if (net.isHost) startHost();
+  else {
+    refresh();
+    startGuest();
   }
-
-  // ---------- Loop ----------
-  // Offline a frame is capped at 50 ms. Online the host must catch up after a background tab.
-  function advance(ts) {
-    if (!lastTime) lastTime = ts;
-    let rest = Math.min(online ? 1 : 0.05, Math.max(0, (ts - lastTime) / 1000));
-    lastTime = ts;
-    if (awaiting && ts - awaiting > 1500) awaiting = 0;
-    if (paused) return;
-    do {
-      const dt = Math.min(0.05, rest);
-      update(dt);
-      rest -= dt;
-      if (online) syncOut();
-    } while (rest > 0.001);
-  }
-
-  function loop(ts) {
-    rafId = requestAnimationFrame(loop);
-    advance(ts);
-    render();
-  }
-
-  resetBoard();
-  state = 'intro';
-  ensureCanvas();
-  if (online) startOnline();
-  window.addEventListener('keydown', onKeyDown);
-  const resizeObserver = new ResizeObserver(() => ensureCanvas());
-  resizeObserver.observe(container);
-  rafId = requestAnimationFrame(loop);
+  document.fonts?.ready.then(() => {
+    if (dead) return;
+    board.refreshLook();
+    board.place(shown && screen !== 'setup' ? shown.tokens : config.seats.map(() => Array(config.rules.figures).fill(-1)));
+    if (screen === 'game' && shown.phase === 'pick' && !busy && playsHere(shown.turn)) board.setChoices({ seat: shown.turn, moves: distinctMoves(shown.moves) });
+  });
 
   return {
-    restart,
-    setPaused(v) {
-      paused = Boolean(v);
-      if (!paused) lastTime = 0;
+    restart() {
+      if (hosting() && screen !== 'setup') again();
+    },
+    setPaused(value) {
+      if (online) return;
+      paused = Boolean(value);
+      board.setPaused(paused);
     },
     destroy() {
-      cancelAnimationFrame(rafId);
-      ticker?.terminate();
-      clearInterval(netTimer);
-      for (const off of unsubscribe) off();
-      resizeObserver.disconnect();
-      window.removeEventListener('keydown', onKeyDown);
-      removeCanvas();
+      if (dead) return;
+      dead = true;
+      run++;
+      clearInterval(pumpTimer);
+      clearTimeout(lookTimer);
+      worker?.terminate();
+      timers = [];
+      offs.forEach((off) => off());
+      observer.disconnect();
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (online && net.isHost) {
+        try {
+          sessionStorage.removeItem(roomKey()); // a reload keeps it, leaving does not
+        } catch {
+          // nothing stored
+        }
+      }
+      board.destroy();
+      ui.destroy();
+    },
+    /** For automated tests only. */
+    debug(patch) {
+      if (patch && hosting() && game) {
+        Object.assign(game, patch);
+        openGame(structuredClone(game), false);
+        broadcast('ludo.full', { ...fullState(), gameNo: ++gameNo });
+        loop(++run);
+      }
+      return { screen, gameNo, config, game, shown, busy, line, board, waiting: Boolean(ask) };
     },
   };
 }
