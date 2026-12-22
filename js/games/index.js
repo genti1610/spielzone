@@ -1,8 +1,12 @@
 import covers from './covers.js';
+import { mountKrunkerFps } from './krunker-fps.js';
 import { mountChessRoyal } from './chess-royal.js';
 import { mountBlockBlast } from './block-blast.js';
 import { mountTetrisPro } from './tetris-pro.js';
 import { mountSlitherArena } from './slither-arena.js';
+import { mountAgarArena } from './agar-arena.js';
+import { mountUnoClash } from './uno-clash.js';
+import { mountLudoClub } from './ludo-club.js';
 import { mountDinoDash } from './dino-dash.js';
 import { mountGravityFlip } from './gravity-flip.js';
 import { mountNeonDrift } from './neon-drift.js';
@@ -22,11 +26,22 @@ export const categories = {
 
 export const games = [
   {
+    id: 'krunker-fps',
+    title: 'Krunker 3D',
+    subtitle: '3D Arena Shooter',
+    category: 'action',
+    featured: 'lead',
+    players: 'vs Bots',
+    controls: 'WASD bewegen · Maus zielen · Klick schießen · Rechtsklick zielen · Leertaste springen · Shift rutschen · R nachladen · 1 2 3 Waffe',
+    mount: mountKrunkerFps,
+    coverSvg: covers.krunkerFps,
+  },
+  {
     id: 'chess-royal',
     title: 'Schach',
     subtitle: 'Volle Regeln mit Computergegner',
     category: 'board',
-    featured: 'lead',
+    featured: 'wide',
     players: '1–2P',
     controls: 'Klicken oder ziehen · Modus und Rückgängig im Seitenpanel',
     mount: mountChessRoyal,
@@ -64,6 +79,39 @@ export const games = [
     controls: 'Maus steuern · Klick oder Leertaste Boost',
     mount: mountSlitherArena,
     coverSvg: covers.slitherArena,
+  },
+  {
+    id: 'agar-arena',
+    title: 'Agar',
+    subtitle: 'Zellen fressen und teilen',
+    category: 'arena',
+    featured: false,
+    players: 'vs Bots',
+    controls: 'Maus steuern · Leertaste teilen · W Masse auswerfen',
+    mount: mountAgarArena,
+    coverSvg: covers.agarArena,
+  },
+  {
+    id: 'uno-clash',
+    title: 'Uno',
+    subtitle: 'Kartenspiel gegen 3 Bots',
+    category: 'board',
+    featured: false,
+    players: 'vs Bots',
+    controls: 'Karte anklicken · Ziehstapel zum Ziehen · Uno-Knopf bei der vorletzten Karte',
+    mount: mountUnoClash,
+    coverSvg: covers.unoClash,
+  },
+  {
+    id: 'ludo-club',
+    title: 'Ludo',
+    subtitle: 'Mensch ärgere dich nicht',
+    category: 'board',
+    featured: false,
+    players: '1–4P',
+    controls: 'Würfel anklicken · Leuchtende Figur anklicken zum Ziehen',
+    mount: mountLudoClub,
+    coverSvg: covers.ludoClub,
   },
   {
     id: 'dino-dash',
