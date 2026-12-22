@@ -1,19 +1,116 @@
 // Neon Drift — True 3D camera projection highway racer with 3D volumetric prisms, lateral camera follow & boost pads
-import { createHiDPICanvas, pointerToCanvas, draw3DSphere, drawOverlayCard } from './engine.js';
+import { createHiDPICanvas, pointerToCanvas, draw3DSphere, drawOverlayCard, isPortrait, isTouch, drawKey } from './engine.js';
+
+// Pure rules (also used by the headless beatability check). Units are virtual road metres.
+export const NDRIFT = {
+  FIXED_DT: 1 / 120,
+  LANE_W: 134,
+  PLAYER_Z: 185,
+  SPAWN_Z: 2450,
+  LANE_RATE: 16,
+  START_SPEED: 980,
+  MAX_SPEED: 2150,
+  SPEED_TAU: 75, // seconds: exponential approach to MAX_SPEED
+  ZONE_SECONDS: 15,
+  BOOST_MULT: 1.38,
+  DASH_MULT: 1.48,
+  DASH_TIME: 0.38,
+  DASH_COOLDOWN: 1.85,
+  RESTART_LOCK: 0.65,
+};
+
+export function ndriftSpeedAt(t) {
+  return NDRIFT.MAX_SPEED - (NDRIFT.MAX_SPEED - NDRIFT.START_SPEED) * Math.exp(-t / NDRIFT.SPEED_TAU);
+}
+
+/** Seconds of driving (at base speed) between two obstacle rows. */
+export function ndriftRowInterval(zone) {
+  return Math.max(0.46, 0.96 * Math.pow(0.92, zone - 1));
+}
+
+/** Gap before `next`: extra room when the only open lanes are on opposite sides. */
+export function ndriftRowGap(zone, prev, next) {
+  const open = (row) => [-1, 0, 1].filter((l) => !row.some((it) => it.kind !== 'boost' && it.lane === l));
+  const from = prev ? open(prev) : [0];
+  const to = open(next);
+  const farSwitch = from.length === 1 && to.length === 1 && Math.abs(from[0] - to[0]) === 2;
+  return ndriftRowInterval(zone) + (farSwitch ? 0.18 : 0);
+}
+
+/** One obstacle row: blocks one or two lanes, sometimes with a boost pad in an open lane. */
+export function ndriftMakeRow(zone, rand = Math.random) {
+  const items = [];
+  const z = NDRIFT.SPAWN_Z;
+  const twoBlocked = zone >= 2 && rand() < Math.min(0.54, 0.24 + zone * 0.055);
+  const pool = [-1, 0, 1];
+  const count = twoBlocked ? 2 : 1;
+  for (let i = 0; i < count; i++) {
+    const l = pool.splice(Math.floor(rand() * pool.length), 1)[0];
+    const isMover = zone >= 2 && count === 1 && rand() < 0.36;
+    const tall = !isMover && rand() < 0.35;
+    items.push({
+      kind: isMover ? 'mover' : 'wall',
+      lane: l,
+      prevLane: l,
+      z,
+      prevZ: z,
+      dir: l === 1 ? -1 : l === -1 ? 1 : rand() < 0.5 ? 1 : -1,
+      h: isMover ? 50 : tall ? 86 : 62,
+      depth: isMover ? 74 : 92,
+    });
+  }
+  if (pool.length > 0 && rand() < 0.32) {
+    const open = pool[Math.floor(rand() * pool.length)];
+    items.push({ kind: 'boost', lane: open, prevLane: open, z: z + 60, prevZ: z + 60, dir: 0, h: 2, depth: 155 });
+  }
+  return items;
+}
+
+export function ndriftMoveItem(it, dz, dt) {
+  it.z -= dz;
+  if (it.kind === 'mover' && it.z < 1950 && it.z > 420) {
+    it.lane += it.dir * dt * 1.12;
+    if (it.lane > 1) {
+      it.lane = 1;
+      it.dir = -1;
+    }
+    if (it.lane < -1) {
+      it.lane = -1;
+      it.dir = 1;
+    }
+  }
+}
+
+export function ndriftStepX(x, lane, dt) {
+  const target = (lane - 1) * NDRIFT.LANE_W;
+  return x + (target - x) * Math.min(1, dt * NDRIFT.LANE_RATE);
+}
+
+/** Swept overlap of an item with the craft hull. */
+export function ndriftOverlaps(it, playerX) {
+  return (
+    it.z <= NDRIFT.PLAYER_Z + 38 &&
+    it.prevZ + it.depth >= NDRIFT.PLAYER_Z - 28 &&
+    Math.abs(it.lane * NDRIFT.LANE_W - playerX) < NDRIFT.LANE_W * 0.41
+  );
+}
 
 export function mountNeonDrift(container, { onScore, getBest, sound }) {
-  const W = 740;
-  const H = 460;
-  const HORIZON_Y = 136;
-
-  // True 3D camera & world constants (units in virtual meters)
-  const FOCAL = 305;
-  const CAM_HEIGHT = 138;
-  const PLAYER_Z = 185;
-  const SPAWN_Z = 2450;
-  const LANE_W = 134;
+  const { FIXED_DT, LANE_W, PLAYER_Z, SPAWN_Z, START_SPEED, DASH_TIME, DASH_COOLDOWN } = NDRIFT;
   const ROAD_HALF_W = 216;
-  const FIXED_DT = 1 / 120;
+  const touch = isTouch();
+
+  // Layout & camera (decided on mount and on every restart)
+  let canvas = null;
+  let ctx = null;
+  let W = 0;
+  let H = 0;
+  let portrait = false;
+  let HORIZON_Y = 136;
+  let FOCAL = 305;
+  let CAM_HEIGHT = 138;
+  let CAM_FOLLOW = 0.35;
+  let buttons = [];
 
   const ZONES = [
     {
@@ -82,8 +179,6 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     },
   ];
 
-  const { canvas, ctx } = createHiDPICanvas(container, W, H);
-
   // True 3D projection: world (wx, wy, wz) -> screen (sx, sy, scale)
   // wy = 0 is road surface, wy > 0 is height above road; wz > 0 is forward depth from camera
   function project3D(wx, wy, wz, camX, focalBoost = 0) {
@@ -100,7 +195,15 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
   let bankAngle = 0;
   let prevBankAngle = 0;
 
-  let baseSpeed = 980; // world Z units / sec
+  let baseSpeed = START_SPEED; // world Z units / sec
+  let runTime = 0;
+  let spawnDist = 0;
+  let nextRow = null;
+  let banner = 0;
+  let bestAtStart = 0;
+  let deadTime = 0;
+  const pointers = new Map();
+  let pressed = { left: 0, right: 0 };
   let scrollZ = 0;
   let prevScrollZ = 0;
   let score = 0;
@@ -115,7 +218,6 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
 
   let items = [];
   let pylons = [];
-  let spawnTimer = 0.45;
   let pickupTimer = 0.75;
   let particles = [];
   let stars = [];
@@ -127,12 +229,45 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
   let rafId = 0;
   let lastTime = 0;
 
-  stars = Array.from({ length: 46 }, () => ({
-    x: Math.random() * W,
-    y: Math.random() * (HORIZON_Y + 8),
-    r: 0.7 + Math.random() * 1.5,
-    a: 0.25 + Math.random() * 0.65,
-  }));
+  function setupLayout() {
+    const tall = isPortrait(container);
+    const w = tall ? 400 : 740;
+    const h = tall
+      ? Math.round(Math.min(780, Math.max(580, (400 * container.clientHeight) / Math.max(1, container.clientWidth))))
+      : 460;
+    if (canvas && w === W && h === H) return;
+    if (canvas) {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.remove();
+    }
+    portrait = tall;
+    W = w;
+    H = h;
+    HORIZON_Y = tall ? Math.round(H * 0.3) : 136;
+    FOCAL = tall ? 200 : 305;
+    CAM_HEIGHT = tall ? 250 : 138; // higher camera on the narrow view so all lanes stay readable
+    CAM_FOLLOW = tall ? 0.06 : 0.35;
+    if (tall) {
+      const playerBottom = HORIZON_Y + (CAM_HEIGHT - 8) * (FOCAL / (PLAYER_Z - 20));
+      const top = Math.min(H - 70, Math.max(playerBottom + 16, H - 134));
+      const bh = H - top - 14;
+      buttons = [
+        { id: 'left', x: 12, y: top, w: 112, h: bh },
+        { id: 'dash', x: 132, y: top, w: 136, h: bh },
+        { id: 'right', x: 276, y: top, w: 112, h: bh },
+      ];
+    } else {
+      buttons = touch ? [{ id: 'dash', x: W - 132, y: H - 82, w: 118, h: 68 }] : [];
+    }
+    stars = Array.from({ length: 46 }, () => ({
+      x: Math.random() * W,
+      y: Math.random() * (HORIZON_Y + 8),
+      r: 0.7 + Math.random() * 1.5,
+      a: 0.25 + Math.random() * 0.65,
+    }));
+    ({ canvas, ctx } = createHiDPICanvas(container, W, H));
+    canvas.addEventListener('pointerdown', onPointerDown);
+  }
 
   function initPylons() {
     pylons = [];
@@ -158,12 +293,14 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
   }
 
   function restart() {
+    setupLayout();
     laneIdx = 1;
     playerX = 0;
     prevPlayerX = 0;
     bankAngle = 0;
     prevBankAngle = 0;
-    baseSpeed = 980;
+    baseSpeed = START_SPEED;
+    runTime = 0;
     scrollZ = 0;
     prevScrollZ = 0;
     score = 0;
@@ -175,27 +312,43 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     boostPadTimer = 0;
     items = [];
     particles = [];
-    spawnTimer = 0.35;
+    spawnDist = START_SPEED * 1.1;
+    nextRow = ndriftMakeRow(1);
     pickupTimer = 0.75;
+    banner = 0;
     shake = 0;
     started = false;
     gameOver = false;
+    deadTime = 0;
     accumulator = 0;
+    pointers.clear();
+    bestAtStart = typeof getBest === 'function' ? getBest() : 0;
     initPylons();
-    // Seed a couple distant blocks so the 3D highway immediately shows depth
-    items.push({ kind: 'wall', lane: -1, prevLane: -1, z: 1450, prevZ: 1450, dir: 0, h: 64, depth: 84 });
+    // Seed a few distant objects so the 3D highway immediately shows depth
+    items.push({ kind: 'wall', lane: -1, prevLane: -1, z: 2300, prevZ: 2300, dir: 0, h: 64, depth: 84 });
     items.push({ kind: 'boost', lane: 0, prevLane: 0, z: 1050, prevZ: 1050, dir: 0, h: 2, depth: 150 });
     items.push({ kind: 'orb', lane: 1, prevLane: 1, z: 1750, prevZ: 1750, dir: 0, h: 32, depth: 32 });
     onScore(0);
   }
 
   function ensureStarted() {
-    if (!started && !gameOver) started = true;
+    if (!started && !gameOver) {
+      started = true;
+      sound.click();
+    }
+  }
+
+  function tryRestart() {
+    if (gameOver && deadTime >= NDRIFT.RESTART_LOCK) {
+      sound.click();
+      restart();
+    }
   }
 
   function shiftLane(dir) {
     if (gameOver || paused) return;
     ensureStarted();
+    pressed[dir < 0 ? 'left' : 'right'] = 0.12;
     const next = Math.max(0, Math.min(2, laneIdx + dir));
     if (next !== laneIdx) {
       laneIdx = next;
@@ -203,24 +356,40 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     }
   }
 
+  function screenCamX() {
+    return playerX * CAM_FOLLOW;
+  }
+
   function triggerDash() {
-    if (gameOver) {
-      restart();
-      return;
-    }
-    if (paused) return;
+    if (gameOver || paused) return;
     if (!started) {
-      started = true;
-      sound.click();
+      ensureStarted();
       return;
     }
     if (dashCooldown > 0) return;
-    dashTimer = 0.38;
-    dashCooldown = 1.85;
-    const camX = playerX * 0.35;
-    const p = project3D(playerX, 18, PLAYER_Z, camX);
+    dashTimer = DASH_TIME;
+    dashCooldown = DASH_COOLDOWN;
+    const p = project3D(playerX, 18, PLAYER_Z, screenCamX());
     burst(p.sx, p.sy, '#5eead4', 18);
     sound.powerup();
+  }
+
+  function laneBlocked(lane) {
+    return items.some((it) => (it.kind === 'wall' || it.kind === 'mover') && Math.round(it.lane) === lane && it.z > SPAWN_Z - 320);
+  }
+
+  function spawnRow() {
+    const row = nextRow;
+    nextRow = ndriftMakeRow(zone);
+    const blocked = new Set(row.filter((it) => it.kind !== 'boost').map((it) => it.lane));
+    // never hide a pickup inside a new wall
+    items = items.filter((it) => !((it.kind === 'orb' || it.kind === 'shield' || it.kind === 'boost') && blocked.has(it.lane) && it.z > SPAWN_Z - 260));
+    items.push(...row);
+  }
+
+  function addScore(points) {
+    score += points;
+    onScore(Math.floor(score));
   }
 
   function physicsStep(dt) {
@@ -235,6 +404,8 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
 
     time += dt;
     shake = Math.max(0, shake - dt * 28);
+    pressed.left = Math.max(0, pressed.left - dt);
+    pressed.right = Math.max(0, pressed.right - dt);
 
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
@@ -244,28 +415,32 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
       if (p.life <= 0) particles.splice(i, 1);
     }
 
+    if (gameOver) deadTime += dt;
     if (!started || gameOver) return;
 
-    const prevZone = zone;
-    zone = 1 + Math.floor(score / 900);
-    if (zone > prevZone) sound.powerup();
+    runTime += dt;
+    banner = Math.max(0, banner - dt);
+    const nextZone = 1 + Math.floor(runTime / NDRIFT.ZONE_SECONDS);
+    if (nextZone !== zone) {
+      zone = nextZone;
+      banner = 1.7;
+      sound.powerup();
+    }
 
     dashTimer = Math.max(0, dashTimer - dt);
     dashCooldown = Math.max(0, dashCooldown - dt);
     boostPadTimer = Math.max(0, boostPadTimer - dt);
 
-    const speedMult = (dashTimer > 0 ? 1.48 : 1) * (boostPadTimer > 0 ? 1.38 : 1);
-    baseSpeed = Math.min(2150, 980 * Math.pow(1.075, zone - 1) + score * 0.05);
+    const speedMult = (dashTimer > 0 ? NDRIFT.DASH_MULT : 1) * (boostPadTimer > 0 ? NDRIFT.BOOST_MULT : 1);
+    baseSpeed = ndriftSpeedAt(runTime);
     const curSpeed = baseSpeed * speedMult;
 
     scrollZ = (scrollZ + curSpeed * dt) % 180;
 
-    score += dt * 44 * combo * speedMult;
-    onScore(Math.floor(score));
+    addScore(dt * 44 * combo * speedMult);
 
-    const targetX = (laneIdx - 1) * LANE_W;
-    const dxTarget = targetX - playerX;
-    playerX += dxTarget * Math.min(1, dt * 16);
+    const dxTarget = (laneIdx - 1) * LANE_W - playerX;
+    playerX = ndriftStepX(playerX, laneIdx, dt);
 
     const targetBank = Math.max(-0.44, Math.min(0.44, (dxTarget / LANE_W) * 0.52));
     bankAngle += (targetBank - bankAngle) * Math.min(1, dt * 15);
@@ -278,41 +453,12 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
       }
     }
 
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      const twoBlocked = zone >= 2 && Math.random() < Math.min(0.54, 0.24 + zone * 0.055);
-      const pool = [-1, 0, 1];
-      const count = twoBlocked ? 2 : 1;
-      for (let i = 0; i < count; i++) {
-        const l = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-        const isMover = zone >= 2 && count === 1 && Math.random() < 0.36;
-        const tall = !isMover && Math.random() < 0.35;
-        items.push({
-          kind: isMover ? 'mover' : 'wall',
-          lane: l,
-          prevLane: l,
-          z: SPAWN_Z,
-          prevZ: SPAWN_Z,
-          dir: l === 1 ? -1 : l === -1 ? 1 : Math.random() < 0.5 ? 1 : -1,
-          h: isMover ? 50 : tall ? 86 : 62,
-          depth: isMover ? 74 : 92,
-        });
-      }
-      // Occasionally place a speed boost pad in the open lane!
-      if (pool.length > 0 && Math.random() < 0.32) {
-        const openLane = pool[Math.floor(Math.random() * pool.length)];
-        items.push({
-          kind: 'boost',
-          lane: openLane,
-          prevLane: openLane,
-          z: SPAWN_Z + 60,
-          prevZ: SPAWN_Z + 60,
-          dir: 0,
-          h: 2,
-          depth: 155,
-        });
-      }
-      spawnTimer = Math.max(0.36, 0.96 * Math.pow(0.92, zone - 1));
+    // Rows are spaced by distance, so a boost or dash never squeezes them together
+    spawnDist -= curSpeed * dt;
+    if (spawnDist <= 0) {
+      const row = nextRow;
+      spawnRow();
+      spawnDist += baseSpeed * ndriftRowGap(zone, row, nextRow);
     }
 
     pickupTimer -= dt;
@@ -320,50 +466,33 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
       const roll = Math.random();
       const kind = !hasShield && roll < 0.16 ? 'shield' : roll < 0.34 ? 'boost' : 'orb';
       const l = Math.floor(Math.random() * 3) - 1;
-      items.push({
-        kind,
-        lane: l,
-        prevLane: l,
-        z: SPAWN_Z,
-        prevZ: SPAWN_Z,
-        dir: 0,
-        h: kind === 'boost' ? 2 : 34,
-        depth: kind === 'boost' ? 155 : 36,
-      });
-      pickupTimer = 1.05 + Math.random() * 0.7;
+      if (!laneBlocked(l)) {
+        items.push({
+          kind,
+          lane: l,
+          prevLane: l,
+          z: SPAWN_Z,
+          prevZ: SPAWN_Z,
+          dir: 0,
+          h: kind === 'boost' ? 2 : 34,
+          depth: kind === 'boost' ? 155 : 36,
+        });
+        pickupTimer = 1.05 + Math.random() * 0.7;
+      } else {
+        pickupTimer = 0.2;
+      }
     }
 
-    const camX = playerX * 0.35;
-    const pProj = project3D(playerX, 20, PLAYER_Z, camX);
+    const pProj = project3D(playerX, 20, PLAYER_Z, screenCamX());
 
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
-      it.z -= curSpeed * dt;
+      ndriftMoveItem(it, curSpeed * dt, dt);
 
-      if (it.kind === 'mover' && it.z < 1950 && it.z > 420) {
-        it.lane += it.dir * dt * 1.12;
-        if (it.lane > 1) {
-          it.lane = 1;
-          it.dir = -1;
-        }
-        if (it.lane < -1) {
-          it.lane = -1;
-          it.dir = 1;
-        }
-      }
-
-      // Swept Z-interval overlap against player interceptor hull [PLAYER_Z - 32 .. PLAYER_Z + 42]
-      const itemNearZ = it.z;
-      const itemFarZ = it.prevZ + it.depth;
-      const zOverlap = itemNearZ <= PLAYER_Z + 38 && itemFarZ >= PLAYER_Z - 28;
-      const itemWorldX = it.lane * LANE_W;
-      const xOverlap = Math.abs(itemWorldX - playerX) < LANE_W * 0.41;
-
-      if (zOverlap && xOverlap) {
+      if (ndriftOverlaps(it, playerX)) {
         if (it.kind === 'orb') {
           combo = Math.min(8, combo + 1);
-          score += 85 * combo;
-          onScore(Math.floor(score));
+          addScore(85 * combo);
           burst(pProj.sx, pProj.sy - 8, '#fbbf24', 14);
           sound.score();
           items.splice(i, 1);
@@ -371,8 +500,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
         }
         if (it.kind === 'shield') {
           hasShield = true;
-          score += 100;
-          onScore(Math.floor(score));
+          addScore(100);
           burst(pProj.sx, pProj.sy - 8, '#38bdf8', 18);
           sound.powerup();
           items.splice(i, 1);
@@ -382,8 +510,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
           if (!it.triggered) {
             it.triggered = true;
             boostPadTimer = 1.45;
-            score += 110 * combo;
-            onScore(Math.floor(score));
+            addScore(110 * combo);
             shake = Math.max(shake, 4);
             burst(pProj.sx, pProj.sy + 4, '#5eead4', 16);
             sound.powerup();
@@ -392,8 +519,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
         }
         // Solid 3D obstacle ('wall' or 'mover')
         if (dashTimer > 0 || boostPadTimer > 0.95) {
-          score += 140 * combo;
-          onScore(Math.floor(score));
+          addScore(140 * combo);
           shake = 7;
           burst(pProj.sx, pProj.sy - 10, '#f43f5e', 20);
           sound.hit();
@@ -410,11 +536,13 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
           continue;
         }
         gameOver = true;
+        deadTime = 0;
         shake = 14;
+        pointers.clear();
         burst(pProj.sx, pProj.sy - 10, '#f43f5e', 32);
         sound.gameover();
         items.splice(i, 1);
-        continue;
+        return;
       }
 
       if (it.z + it.depth < 35) items.splice(i, 1);
@@ -621,6 +749,18 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
       ctx.fill();
     }
 
+    // White ring while obstacles can be rammed
+    if (dashTimer > 0 || boostPadTimer > 0.95) {
+      const c = V(0, 4, 6);
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([9, 7]);
+      ctx.beginPath();
+      ctx.ellipse(c.sx, c.sy, portrait ? 52 : 66, portrait ? 30 : 34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Energy Shield Bubble
     if (hasShield) {
       const center = V(0, 4, 6);
@@ -636,12 +776,12 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     const zPal = ZONES[(zone - 1) % ZONES.length];
     const interpX = prevPlayerX + (playerX - prevPlayerX) * alpha;
     const interpBank = prevBankAngle + (bankAngle - prevBankAngle) * alpha;
-    const camX = interpX * 0.35; // Lateral 3D camera follow!
+    const camX = interpX * CAM_FOLLOW; // Lateral 3D camera follow
     const boostActive = dashTimer > 0 || boostPadTimer > 0;
     const focalBoost = boostActive ? -26 : 0; // Subtle wide-FOV speed kick during boost
 
     ctx.save();
-    if (shake > 0) {
+    if (shake > 0 && !paused) {
       ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     }
 
@@ -685,7 +825,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
       [-30, 0], [65, -24], [145, -9], [235, -34], [310, -10],
       [430, -12], [515, -36], [600, -14], [690, -28], [785, 0],
     ];
-    for (const [px, py] of peaks) ctx.lineTo(px + mShift, HORIZON_Y + 2 + py);
+    for (const [px, py] of peaks) ctx.lineTo(px * (W / 740) + mShift, HORIZON_Y + 2 + py);
     ctx.lineTo(W + 40, HORIZON_Y + 2);
     ctx.closePath();
     ctx.fill();
@@ -829,47 +969,72 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     ctx.globalAlpha = 1;
 
     // HUD
+    const size = portrait ? 15 : touch ? 17 : 13;
+    const row = portrait ? 28 : 26;
     ctx.fillStyle = '#f1f5f9';
-    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`ZONE ${zone} · ${zPal.name.toUpperCase()} · ×${combo}`, 18, 26);
+    ctx.font = `600 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`ZONE ${zone} · ${zPal.name.toUpperCase()} · ×${combo}`, 16, row);
 
-    const ready = 1 - Math.min(1, dashCooldown / 1.85);
+    const ready = 1 - Math.min(1, dashCooldown / DASH_COOLDOWN);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.beginPath();
-    ctx.roundRect(18, 36, 118, 6, 3);
+    ctx.roundRect(16, row + 10, 118, 6, 3);
     ctx.fill();
     ctx.fillStyle = boostPadTimer > 0 ? '#38bdf8' : ready >= 1 ? zPal.accent : '#a78bfa';
     ctx.beginPath();
-    ctx.roundRect(18, 36, Math.max(4, 118 * ready), 6, 3);
+    ctx.roundRect(16, row + 10, Math.max(4, 118 * ready), 6, 3);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
     ctx.textAlign = 'right';
-    const kmh = Math.round((baseSpeed * (boostActive ? 1.42 : 1)) * 0.28);
-    ctx.fillText(`${kmh} km/h`, W - 18, 26);
+    const kmh = Math.round(baseSpeed * (boostActive ? 1.42 : 1) * 0.28);
+    ctx.fillText(`${kmh} km/h`, W - 16, row);
     if (hasShield) {
       ctx.fillStyle = '#38bdf8';
-      ctx.fillText('SCHILD AKTIV', W - 18, 44);
+      ctx.fillText('SCHILD AKTIV', W - 16, row + 20);
     }
     ctx.textAlign = 'left';
+
+    if (banner > 0 && !gameOver) {
+      ctx.globalAlpha = Math.min(1, banner * 2);
+      ctx.fillStyle = zPal.accent;
+      ctx.font = '600 20px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Zone ${zone} · ${zPal.name}`, W / 2, portrait ? 86 : 70);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
+    }
 
     if (!started && !gameOver) {
       const best = typeof getBest === 'function' ? getBest() : 0;
       drawOverlayCard(ctx, W, H, {
-        title: 'Neon Drift 3D',
-        subtitle: best > 0 ? `Rekord: ${best}` : 'Interceptor Bereit',
-        hint: '← / → (A/D) Spur · Leertaste / ↑ = Overdrive Dash · Boost-Pads nutzen',
+        title: 'Neon Drift',
+        subtitle: best > 0 ? `Rekord: ${best}` : 'Weiche den Blöcken aus',
+        hint: portrait || touch ? 'Tippen zum Start · Wischen = Spur' : '← → Spur · Leertaste Dash (rammt Blöcke)',
         accent: zPal.accent,
       });
     } else if (gameOver) {
       const finalScore = Math.floor(score);
-      const best = Math.max(finalScore, typeof getBest === 'function' ? getBest() : 0);
       drawOverlayCard(ctx, W, H, {
-        title: 'Crash',
-        subtitle: `Score ${finalScore} · Zone ${zone} · Best ${best}`,
-        hint: 'Leertaste oder Klick für Neustart',
+        title: finalScore > bestAtStart && bestAtStart > 0 ? 'Neuer Rekord' : 'Crash',
+        subtitle: `${finalScore} Punkte · Zone ${zone} · Rekord ${Math.max(finalScore, bestAtStart)}`,
+        hint: deadTime >= NDRIFT.RESTART_LOCK ? (touch ? 'Tippen für Neustart' : 'Leertaste oder Klick für Neustart') : ' ',
         accent: zPal.accent,
       });
+    }
+
+    for (const b of buttons) drawButton(b);
+  }
+
+  function drawButton(b) {
+    const dash = b.id === 'dash';
+    const active = dash ? dashTimer > 0 : pressed[b.id] > 0;
+    drawKey(ctx, b, dash ? 'DASH' : b.id === 'left' ? '◀' : '▶', { active, size: dash ? 15 : 20 });
+    if (dash) {
+      // recharge bar along the bottom edge of the key
+      const ready = 1 - Math.min(1, dashCooldown / DASH_COOLDOWN);
+      ctx.fillStyle = ready >= 1 ? '#56c2f0' : '#4b5266';
+      ctx.fillRect(b.x + 14, b.y + b.h - 8, (b.w - 28) * ready, 3);
     }
   }
 
@@ -891,42 +1056,79 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
   }
 
   const onKeyDown = (e) => {
+    if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'arrowleft' || k === 'a') {
       e.preventDefault();
-      shiftLane(-1);
+      if (!e.repeat) shiftLane(-1);
     } else if (k === 'arrowright' || k === 'd') {
       e.preventDefault();
-      shiftLane(1);
+      if (!e.repeat) shiftLane(1);
     } else if (k === ' ' || k === 'arrowup' || k === 'w') {
       e.preventDefault();
-      if (!e.repeat) triggerDash();
-    } else if (gameOver && k === 'enter') {
+      if (e.repeat) return;
+      if (gameOver) tryRestart();
+      else triggerDash();
+    } else if (gameOver && k === 'enter' && !e.repeat && !e.target.closest?.('button')) {
       e.preventDefault();
-      restart();
+      tryRestart();
     }
   };
 
-  const onPointerDown = (e) => {
+  // Buttons react at once; the road reacts to a swipe (lane / dash) or, on release, to a tap
+  function onPointerDown(e) {
     e.preventDefault();
+    if (paused) return;
     if (gameOver) {
-      restart();
-      return;
-    }
-    if (!started) {
-      started = true;
-      sound.click();
+      tryRestart();
       return;
     }
     const pt = pointerToCanvas(e, canvas, W, H);
-    const rx = pt.x / W;
-    if (rx < 0.36) shiftLane(-1);
-    else if (rx > 0.64) shiftLane(1);
+    const b = buttons.find((o) => pt.x >= o.x - 4 && pt.x <= o.x + o.w + 4 && pt.y >= o.y - 6 && pt.y <= o.y + o.h + 14);
+    if (b) {
+      if (b.id === 'dash') triggerDash();
+      else shiftLane(b.id === 'left' ? -1 : 1);
+      return;
+    }
+    if (!started) {
+      ensureStarted();
+      return;
+    }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, rx: pt.x / W, swiped: false });
+  }
+
+  const onPointerMove = (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p || paused) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (Math.abs(dx) > (p.swiped ? 70 : 28) && Math.abs(dx) > Math.abs(dy)) {
+      shiftLane(dx < 0 ? -1 : 1);
+      p.swiped = true;
+      p.x = e.clientX;
+      p.y = e.clientY;
+    } else if (!p.swiped && dy < -40 && -dy > Math.abs(dx)) {
+      triggerDash();
+      p.swiped = true;
+      p.x = e.clientX;
+      p.y = e.clientY;
+    }
+  };
+
+  const onPointerUp = (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    pointers.delete(e.pointerId);
+    if (p.swiped || paused || e.type === 'pointercancel') return;
+    if (p.rx < 0.36) shiftLane(-1);
+    else if (p.rx > 0.64) shiftLane(1);
     else triggerDash();
   };
 
   window.addEventListener('keydown', onKeyDown);
-  canvas.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
 
   restart();
   rafId = requestAnimationFrame(loop);
@@ -935,11 +1137,15 @@ export function mountNeonDrift(container, { onScore, getBest, sound }) {
     restart,
     setPaused: (v) => {
       paused = Boolean(v);
-      if (!paused) lastTime = 0;
+      if (paused) pointers.clear();
+      else lastTime = 0;
     },
     destroy: () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       canvas.removeEventListener('pointerdown', onPointerDown);
     },
   };

@@ -11,3 +11,9 @@ node_modules
 .git
 .DS_Store
 .npmrc
+# repo-only files, not part of the site
+docs/
+*.md
+wrangler.jsonc
+.gitignore
+server/

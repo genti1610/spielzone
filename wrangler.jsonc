@@ -1,11 +1,25 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "spielzone",
+  "main": "server/worker.js",
   "compatibility_date": "2026-12-17",
   "observability": {
     "enabled": true
   },
   "assets": {
-    "directory": "."
-  }
+    "directory": ".",
+    "binding": "ASSETS",
+    // Everything else is served straight from the assets, without running the Worker.
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  // SQLite-backed class: the only kind available on the free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Per client IP, against room spam. namespace_id only has to be unique within the account.
+  "ratelimits": [
+    { "name": "CREATE_LIMITER", "namespace_id": "731001", "simple": { "limit": 12, "period": 60 } },
+    { "name": "JOIN_LIMITER", "namespace_id": "731002", "simple": { "limit": 120, "period": 60 } }
+  ]
 }

@@ -4,17 +4,23 @@ import {
   drawBevelBlock,
   draw3DSphere,
   drawOverlayCard,
+  pointerToCanvas,
+  isPortrait,
+  isTouch,
 } from './engine.js';
 
 export function mountHexSnake(container, { onScore, getBest, sound }) {
-  const COLS = 30;
-  const ROWS = 18;
-  const CELL = 28;
-  const HUD_H = 36;
-  const W = COLS * CELL; // 840
-  const H = HUD_H + ROWS * CELL; // 540
-
-  const { canvas, ctx } = createHiDPICanvas(container, W, H);
+  // Grid and logical size are (re)computed by setupCanvas()
+  let COLS = 30;
+  let ROWS = 18;
+  let CELL = 28;
+  let HUD_H = 36;
+  let BAR_H = 0; // control strip with the turbo button (phones / touch only)
+  let W = 840;
+  let H = 540;
+  let portrait = false;
+  let canvas = null;
+  let ctx = null;
 
   const STAGE_COLORS = [
     '#334155',
@@ -26,6 +32,46 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   ];
 
   // 5 progressive obstacle stages — center spawn (11..17, 9) and wrap lanes kept clear
+  // Portrait grid (18 x ~22): the row through the spawn point stays free here as well
+  function portraitWalls(st, add) {
+    const cy = Math.floor(ROWS / 2);
+    const bar = Math.round(ROWS * 0.25);
+    if (st >= 2) {
+      for (let x = 5; x <= 12; x++) {
+        if (x === 8 || x === 9) continue;
+        add(x, bar);
+        add(x, ROWS - 1 - bar);
+      }
+    }
+    if (st >= 3) {
+      for (let i = 0; i < 3; i++) {
+        for (const [ox, sx] of [[2, 1], [COLS - 3, -1]]) {
+          add(ox + i * sx, 2);
+          add(ox, 2 + i);
+          add(ox + i * sx, ROWS - 3);
+          add(ox, ROWS - 3 - i);
+        }
+      }
+    }
+    if (st >= 4) {
+      for (let y = cy - 4; y <= cy + 3; y++) {
+        if (y === cy || y === cy - 1) continue;
+        add(3, y);
+        add(COLS - 4, y);
+      }
+    }
+    if (st >= 5) {
+      for (const x of [6, COLS - 7]) {
+        add(x, cy - 3);
+        add(x, cy + 3);
+      }
+      for (let x = 7; x <= 10; x++) {
+        add(x, 1);
+        add(x, ROWS - 2);
+      }
+    }
+  }
+
   function wallsForStage(st) {
     const out = [];
     const add = (x, y) => {
@@ -33,6 +79,11 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
         if (!out.some((w) => w.x === x && w.y === y)) out.push({ x, y });
       }
     };
+
+    if (portrait) {
+      portraitWalls(st, add);
+      return out;
+    }
 
     if (st >= 2) {
       for (let x = 9; x <= 20; x++) {
@@ -93,7 +144,12 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   let maxCombo = 1;
   let comboTimer = 0;
   const COMBO_DURATION = 4.4;
-  let boost = false;
+  let keyBoost = false;
+  let boostPointer = null; // finger holding the turbo button
+  let started = false; // the snake waits for the first direction
+  let pendingWalls = []; // announced walls of the next stage
+  let pendingTimer = 0;
+  let overTime = 0;
   let score = 0;
   let tickAcc = 0;
   let currentInterval = 0.12;
@@ -107,6 +163,9 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   let rafId = 0;
   let lastTime = 0;
   let touchStart = null;
+
+  const boosting = () => keyBoost || boostPointer !== null;
+  const turboBtn = () => ({ x: W * 0.5 - (portrait ? 130 : 110), y: H - BAR_H + 10, w: portrait ? 260 : 220, h: BAR_H - 20 });
 
   function isBlocked(x, y, ignoreTail = false) {
     const limit = ignoreTail ? snake.length - 1 : snake.length;
@@ -127,6 +186,7 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
       };
       if (
         !isBlocked(p.x, p.y) &&
+        !pendingWalls.some((w) => w.x === p.x && w.y === p.y) &&
         (!apple || apple.x !== p.x || apple.y !== p.y) &&
         (!crystal || crystal.x !== p.x || crystal.y !== p.y)
       ) {
@@ -160,7 +220,7 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
     }
   }
 
-  function addPopup(gx, gy, text, color = '#5eead4') {
+  function addPopup(gx, gy, text, color = '#56c2f0') {
     popups.push({
       x: gx * CELL + CELL * 0.5,
       y: HUD_H + gy * CELL + 6,
@@ -172,20 +232,69 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   }
 
   function computeInterval() {
-    const baseRate = Math.min(18.5, 7.8 * Math.pow(1.11, stage - 1) + score / 520);
-    const rate = slowTimer > 0 ? baseRate * 0.68 : boost ? baseRate * 1.58 : baseRate;
+    // The narrow portrait grid starts a touch slower
+    const baseRate = Math.min(18.5, (portrait ? 6.8 : 7.8) * Math.pow(1.11, stage - 1) + score / 520);
+    const rate = slowTimer > 0 ? baseRate * 0.68 : boosting() ? baseRate * 1.58 : baseRate;
     return 1 / rate;
   }
 
+  function setupCanvas() {
+    portrait = isPortrait(container);
+    const touch = isTouch();
+    let w;
+    let h;
+    let cols = 30;
+    let rows = 18;
+    const cell = portrait ? 24 : 28;
+    const hud = portrait ? 54 : 36;
+    const bar = portrait ? 92 : touch ? 80 : 0;
+    if (portrait) {
+      cols = 18;
+      const target = (cols * cell * container.clientHeight) / Math.max(1, container.clientWidth);
+      rows = Math.max(18, Math.min(28, Math.floor((target - hud - bar) / cell)));
+    }
+    w = cols * cell;
+    h = hud + rows * cell + bar;
+    if (canvas && w === W && h === H) return;
+    unbindCanvas();
+    COLS = cols;
+    ROWS = rows;
+    CELL = cell;
+    HUD_H = hud;
+    BAR_H = bar;
+    W = w;
+    H = h;
+    ({ canvas, ctx } = createHiDPICanvas(container, W, H));
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerEnd);
+    canvas.addEventListener('pointercancel', onPointerEnd);
+  }
+
+  function unbindCanvas() {
+    if (!canvas) return;
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerup', onPointerEnd);
+    canvas.removeEventListener('pointercancel', onPointerEnd);
+    canvas.remove();
+    canvas = null;
+  }
+
   function restart() {
+    setupCanvas();
+    started = false;
+    keyBoost = false;
+    boostPointer = null;
+    touchStart = null;
+    pendingWalls = [];
+    pendingTimer = 0;
+    overTime = 0;
     stage = 1;
     walls = wallsForStage(stage);
-    snake = [
-      { x: 15, y: 9 },
-      { x: 14, y: 9 },
-      { x: 13, y: 9 },
-      { x: 12, y: 9 },
-    ];
+    const hx = Math.floor(COLS / 2) + (portrait ? 1 : 0);
+    const hy = Math.floor(ROWS / 2);
+    snake = [0, 1, 2, 3].map((i) => ({ x: hx - i, y: hy }));
     prevSnake = snake.map((s) => ({ ...s }));
     dir = { x: 1, y: 0 };
     prevDir = { x: 1, y: 0 };
@@ -212,17 +321,27 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
 
   // 2-step input queue: prevents rapid double-turn self-collision
   function queueDir(nx, ny) {
-    const ref = dirQueue.length > 0 ? dirQueue[dirQueue.length - 1] : dir;
+    if (paused || gameOver) return;
+    if (!started) {
+      // First direction starts the run. Steering "backwards" simply turns the resting snake around.
+      if (nx === -dir.x && ny === -dir.y) {
+        snake.reverse();
+        prevSnake = snake.map((s) => ({ ...s }));
+      }
+      dir = { x: nx, y: ny };
+      prevDir = { x: nx, y: ny };
+      started = true;
+      tickAcc = 0;
+      sound.click();
+      return;
+    }
+    // A full queue lets the newest input replace the second turn, so it is checked against the first
+    const full = dirQueue.length >= 2;
+    const ref = full ? dirQueue[0] : dirQueue[dirQueue.length - 1] || dir;
     if (nx === ref.x && ny === ref.y) return;
     if (nx === -ref.x && ny === -ref.y) return;
-    if (dirQueue.length < 2) {
-      dirQueue.push({ x: nx, y: ny });
-    } else {
-      const first = dirQueue[0];
-      if (!(nx === -first.x && ny === -first.y) && !(nx === first.x && ny === first.y)) {
-        dirQueue[1] = { x: nx, y: ny };
-      }
-    }
+    if (full) dirQueue[1] = { x: nx, y: ny };
+    else dirQueue.push({ x: nx, y: ny });
   }
 
   function step() {
@@ -275,16 +394,14 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
       if (newStage > stage) {
         stage = newStage;
         stageFlash = 1.1;
-        // Filter out walls that overlap snake, items, or 2 cells ahead of head
-        walls = wallsForStage(stage).filter((w) => {
-          if (snake.some((s) => s.x === w.x && s.y === w.y)) return false;
-          if (crystal && crystal.x === w.x && crystal.y === w.y) return false;
-          const dx = Math.min(Math.abs(w.x - head.x), COLS - Math.abs(w.x - head.x));
-          const dy = Math.min(Math.abs(w.y - head.y), ROWS - Math.abs(w.y - head.y));
-          if (dx + dy <= 2) return false;
-          return true;
-        });
-        addPopup(head.x, Math.max(1, head.y - 1), `STAGE ${stage}!`, '#5eead4');
+        // New walls are announced first and only turn solid after a short warning
+        pendingWalls = wallsForStage(stage).filter(
+          (w) =>
+            !walls.some((o) => o.x === w.x && o.y === w.y) &&
+            !(crystal && crystal.x === w.x && crystal.y === w.y),
+        );
+        pendingTimer = 2;
+        addPopup(head.x, Math.max(1, head.y - 1), `STUFE ${stage}!`, '#56c2f0');
         sound.powerup?.();
       } else if (combo >= 3 && sound.clearLine) {
         sound.clearLine(combo);
@@ -327,7 +444,9 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   }
 
   function update(dt) {
+    if (paused) return;
     time += dt;
+    if (gameOver) overTime += dt;
     if (shake > 0) shake = Math.max(0, shake - dt * 28);
     if (stageFlash > 0) stageFlash = Math.max(0, stageFlash - dt);
 
@@ -348,7 +467,12 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
       if (p.life <= 0) popups.splice(i, 1);
     }
 
-    if (paused || gameOver) return;
+    if (!started || gameOver) return;
+
+    if (pendingWalls.length) {
+      pendingTimer -= dt;
+      if (pendingTimer <= 0) solidifyWalls();
+    }
 
     if (crystal) {
       crystalTimer -= dt;
@@ -373,6 +497,22 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
     }
   }
 
+  // Cells occupied by the snake, an item or right in front of the head stay open
+  function solidifyWalls() {
+    const head = snake[0];
+    for (const w of pendingWalls) {
+      if (snake.some((s) => s.x === w.x && s.y === w.y)) continue;
+      if (apple && apple.x === w.x && apple.y === w.y) continue;
+      if (crystal && crystal.x === w.x && crystal.y === w.y) continue;
+      const dx = Math.min(Math.abs(w.x - head.x), COLS - Math.abs(w.x - head.x));
+      const dy = Math.min(Math.abs(w.y - head.y), ROWS - Math.abs(w.y - head.y));
+      if (dx + dy <= 3) continue;
+      walls.push(w);
+    }
+    pendingWalls = [];
+    sound.click();
+  }
+
   function interpCoord(prev, curr, max, t) {
     let d = curr - prev;
     if (d > 1) d -= max;
@@ -386,14 +526,16 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   }
 
   function draw() {
+    const boost = boosting();
     ctx.save();
-    if (shake > 0.1) {
+    if (shake > 0.1 && !paused) {
       ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     }
 
     // Playfield background
     ctx.fillStyle = '#081015';
     ctx.fillRect(0, 0, W, H);
+    const fieldB = HUD_H + ROWS * CELL;
 
     // Subtle checker & calibrated grid
     for (let y = 0; y < ROWS; y++) {
@@ -410,10 +552,10 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
     for (let x = 0; x <= W; x += CELL) {
       ctx.beginPath();
       ctx.moveTo(x, HUD_H);
-      ctx.lineTo(x, H);
+      ctx.lineTo(x, fieldB);
       ctx.stroke();
     }
-    for (let y = HUD_H; y <= H; y += CELL) {
+    for (let y = HUD_H; y <= fieldB; y += CELL) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(W, y);
@@ -422,7 +564,20 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
 
     if (stageFlash > 0) {
       ctx.fillStyle = `rgba(94, 234, 212, ${stageFlash * 0.09})`;
-      ctx.fillRect(0, HUD_H, W, H - HUD_H);
+      ctx.fillRect(0, HUD_H, W, fieldB - HUD_H);
+    }
+
+    // Announced walls of the next stage (not solid yet)
+    if (pendingWalls.length) {
+      ctx.strokeStyle = STAGE_COLORS[Math.min(STAGE_COLORS.length - 1, stage - 1)];
+      ctx.globalAlpha = 0.4 + 0.4 * Math.abs(Math.sin(time * 7));
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      for (const w of pendingWalls) {
+        ctx.strokeRect(w.x * CELL + 3.5, HUD_H + w.y * CELL + 3.5, CELL - 7, CELL - 7);
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     }
 
     // 3D Beveled Stage Walls
@@ -552,7 +707,7 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
 
       const hueColor =
         i === 0
-          ? '#f1f5f9'
+          ? '#7be4d4'
           : slowTimer > 0
           ? i % 2 === 0
             ? '#38bdf8'
@@ -622,12 +777,12 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
 
     // Floating score / stage popups
     ctx.textAlign = 'center';
-    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
     for (let i = 0; i < popups.length; i++) {
       const p = popups[i];
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
-      ctx.fillText(p.text, p.x, p.y);
+      ctx.fillText(p.text, Math.max(46, Math.min(W - 46, p.x)), Math.max(HUD_H + 16, p.y));
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'left';
@@ -645,65 +800,92 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
     // Stage badge
     ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
     ctx.beginPath();
-    ctx.roundRect(10, 6, 86, 24, 6);
+    ctx.roundRect(10, 6, portrait ? 96 : 86, 24, 6);
     ctx.fill();
-    ctx.fillStyle = wallTint === '#334155' ? '#5eead4' : wallTint;
-    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`STAGE ${stage}/5`, 20, 22);
+    ctx.fillStyle = wallTint === '#334155' ? '#56c2f0' : wallTint;
+    ctx.font = `700 ${portrait ? 13 : 12}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`STUFE ${stage}/5`, portrait ? 19 : 20, 22.5);
 
-    // Length & status pill
+    // Length, goal & status
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+    ctx.font = `600 ${portrait ? 13 : 12}px system-ui, -apple-system, sans-serif`;
     const statusTag = slowTimer > 0 ? ' · CHRONO' : boost ? ' · TURBO' : '';
-    ctx.fillText(`Länge ${snake.length}${statusTag}`, 108, 22);
+    const goal = stage < 5 ? ` · Stufe ${stage + 1} ab ${stage * 180}` : '';
+    if (portrait) ctx.fillText(`Länge ${snake.length}${goal}${statusTag}`, 10, 46);
+    else ctx.fillText(`Länge ${snake.length}${goal}${statusTag}`, 108, 22);
 
     // Combo Multiplier Bar (center)
-    const barW = 196;
-    const barH = 10;
-    const barX = (W - barW) * 0.5;
-    const barY = 17;
+    const barW = 160;
+    const barH = portrait ? 8 : 10;
+    const barX = portrait ? 128 : (W - barW) * 0.5 + 40;
+    const barY = portrait ? 22 : 17;
     const comboRatio = comboTimer > 0 ? comboTimer / COMBO_DURATION : 0;
 
     ctx.textAlign = 'center';
-    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = `700 ${portrait ? 13 : 11}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = combo > 1 ? '#fbbf24' : '#64748b';
-    ctx.fillText(`COMBO ×${combo}`, W * 0.5, 13);
+    ctx.fillText(`COMBO ×${combo}`, barX + barW / 2, portrait ? 17 : 13);
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.beginPath();
-    ctx.roundRect(barX, barY, barW, barH, 5);
+    ctx.roundRect(barX, barY, barW, barH, 4);
     ctx.fill();
 
     if (comboRatio > 0) {
-      const cGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-      cGrad.addColorStop(0, '#2dd4bf');
-      cGrad.addColorStop(0.6, '#fbbf24');
-      cGrad.addColorStop(1, '#f43f5e');
-      ctx.fillStyle = cGrad;
+      ctx.fillStyle = comboRatio > 0.3 ? '#fbbf24' : '#f43f5e';
       ctx.beginPath();
-      ctx.roundRect(barX, barY, Math.max(8, barW * comboRatio), barH, 5);
+      ctx.roundRect(barX, barY, Math.max(8, barW * comboRatio), barH, 4);
       ctx.fill();
     }
 
     // Score & Best (right)
     ctx.textAlign = 'right';
-    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const best = Math.max(score, Number(getBest?.() || 0));
+    ctx.font = `700 ${portrait ? 16 : 13}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#f1f5f9';
-    ctx.fillText(`${score.toLocaleString('de-DE')} PTS`, W - 14, 22);
-    if (best > 0) {
-      ctx.fillStyle = '#64748b';
-      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`BEST ${best.toLocaleString('de-DE')}`, W - 118, 22);
-    }
+    ctx.fillText(`${score.toLocaleString('de-DE')} Punkte`, W - 12, portrait ? 23 : 22);
     ctx.textAlign = 'left';
+
+    // Turbo button strip
+    if (BAR_H > 0) {
+      ctx.fillStyle = '#0d141c';
+      ctx.fillRect(0, fieldB, W, BAR_H);
+      const b = turboBtn();
+      drawBevelBlock(ctx, b.x, b.y + (boost ? 2 : 0), b.w, b.h, boost ? '#0f766e' : '#1c2938', 12, boost ? 1 : 3);
+      ctx.fillStyle = boost ? '#ccfbf1' : '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.font = '700 17px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText('TURBO (HALTEN)', W / 2, b.y + b.h / 2 + 6 + (boost ? 2 : 0));
+      ctx.textAlign = 'left';
+    }
+
+    if (!started && !gameOver) {
+      // Ready card sits above the snake so the start position stays visible
+      const cw = 340;
+      const cy = HUD_H + ROWS * CELL * 0.14;
+      const cx = (W - cw) / 2;
+      ctx.fillStyle = 'rgba(24, 25, 28, 0.94)';
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, cw, 86, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#eef0f5';
+      ctx.font = '600 22px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Turbo Snake', W / 2, cy + 36);
+      ctx.fillStyle = '#8e929c';
+      ctx.font = '400 13.5px system-ui, -apple-system, sans-serif';
+      ctx.fillText(isTouch() ? 'Wischen, um loszufahren' : 'Pfeiltasten oder WASD starten · Shift = Turbo', W / 2, cy + 64);
+      ctx.textAlign = 'left';
+    }
 
     if (gameOver) {
       drawOverlayCard(ctx, W, H, {
-        title: 'GAME OVER',
-        subtitle: `Score ${score.toLocaleString('de-DE')} · Stage ${stage} · Max ×${maxCombo}`,
-        hint: 'Leertaste, Enter oder Klick für Neustart',
-        accent: '#5eead4',
+        title: 'Runde vorbei',
+        subtitle: `${score.toLocaleString('de-DE')} Punkte · Stufe ${stage} · ×${maxCombo}`,
+        hint: isTouch() ? 'Tippen für Neustart' : 'Leertaste, Enter oder Klick für Neustart',
+        accent: '#56c2f0',
       });
     }
 
@@ -720,8 +902,9 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
   }
 
   const onKeyDown = (e) => {
+    if (paused) return;
     const k = e.key.toLowerCase();
-    if (k === 'shift') boost = true;
+    if (k === 'shift') keyBoost = true;
     if (k === 'arrowleft' || k === 'a') {
       e.preventDefault();
       queueDir(-1, 0);
@@ -736,36 +919,60 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
       queueDir(0, 1);
     } else if (gameOver && (k === ' ' || k === 'enter')) {
       e.preventDefault();
-      restart();
+      if (overTime > 0.6) restart();
     }
   };
 
   const onKeyUp = (e) => {
-    if (e.key.toLowerCase() === 'shift') boost = false;
+    if (e.key.toLowerCase() === 'shift') keyBoost = false;
   };
 
   const onPointerDown = (e) => {
+    e.preventDefault();
+    if (paused) return;
     if (gameOver) {
-      restart();
+      if (overTime > 0.6) restart();
       return;
     }
-    touchStart = { x: e.clientX, y: e.clientY };
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already gone */
+    }
+    const pt = pointerToCanvas(e, canvas, W, H);
+    if (BAR_H > 0 && pt.y >= H - BAR_H) {
+      const b = turboBtn();
+      if (pt.x >= b.x - 10 && pt.x <= b.x + b.w + 10) boostPointer = e.pointerId;
+      return;
+    }
+    touchStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
 
-  const onPointerUp = (e) => {
-    if (!touchStart) return;
+  // Turn as soon as the finger has travelled far enough, then re-anchor so swipes can be chained
+  const onPointerMove = (e) => {
+    if (!touchStart || e.pointerId !== touchStart.id || paused) return;
     const dx = e.clientX - touchStart.x;
     const dy = e.clientY - touchStart.y;
-    touchStart = null;
-    if (Math.hypot(dx, dy) < 16) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+    touchStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
     if (Math.abs(dx) > Math.abs(dy)) queueDir(dx > 0 ? 1 : -1, 0);
     else queueDir(0, dy > 0 ? 1 : -1);
   };
 
+  const onPointerEnd = (e) => {
+    if (e.pointerId === boostPointer) boostPointer = null;
+    if (touchStart && e.pointerId === touchStart.id) touchStart = null;
+  };
+
+  const onBlur = () => {
+    keyBoost = false;
+    boostPointer = null;
+    touchStart = null;
+  };
+
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('blur', onBlur);
 
   restart();
   rafId = requestAnimationFrame(loop);
@@ -774,15 +981,15 @@ export function mountHexSnake(container, { onScore, getBest, sound }) {
     restart,
     setPaused: (v) => {
       paused = Boolean(v);
-      if (!paused) lastTime = 0;
+      if (paused) onBlur();
+      else lastTime = 0;
     },
     destroy: () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.remove();
+      window.removeEventListener('blur', onBlur);
+      unbindCanvas();
     },
   };
 }

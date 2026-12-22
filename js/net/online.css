@@ -1,0 +1,312 @@
+/* Online mode: lobby sheet, notices and race score bar. Uses the portal tokens from styles.css. */
+
+.net-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  background: rgba(8, 9, 12, 0.72);
+  touch-action: pan-y;
+}
+
+.net-layer[hidden],
+.net-toast[hidden],
+.net-sheet [hidden],
+.net-bar [hidden] {
+  display: none !important;
+}
+
+.net-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 100%);
+  margin: auto; /* centres, and stays scrollable when the stage is too low */
+  padding: 20px;
+  border-radius: var(--radius-card, 16px);
+  border: 1px solid var(--hairline-strong, rgba(238, 240, 245, 0.15));
+  background: var(--card, #17191e);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 40px -12px rgba(0, 0, 0, 0.85);
+}
+
+.net-sheet > *,
+.net-form > * {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.net-eyebrow {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #858b9a;
+}
+
+.net-title {
+  margin: -8px 0 0 !important;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--text, #eef0f5);
+}
+
+.net-text,
+.net-hint {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary, #a1a6b3);
+}
+
+.net-hint {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.net-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.net-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px !important;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary, #a1a6b3);
+}
+
+.net-input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
+  background: var(--bg-deep, #0b0c0e);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+  color: var(--text, #eef0f5);
+  font: inherit;
+  font-size: 16px; /* smaller text makes iOS zoom into the field */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.net-input:focus-visible {
+  outline: 2px solid var(--accent, #56c2f0);
+  outline-offset: 2px;
+}
+
+.net-link .net-input {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  color: var(--text-secondary, #a1a6b3);
+}
+
+.net-row {
+  display: flex;
+  gap: 8px;
+}
+
+.net-row .btn {
+  flex: 1 1 0;
+}
+
+.net-sheet .btn {
+  justify-content: center;
+  min-height: 40px;
+}
+
+.net-sheet .net-primary {
+  min-height: 44px;
+  font-weight: 600;
+}
+
+.net-sheet .btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.net-count {
+  margin-top: 4px !important;
+}
+
+.net-players {
+  list-style: none;
+  padding: 4px 12px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
+  background: var(--bg-deep, #0b0c0e);
+}
+
+.net-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.net-player + .net-player {
+  border-top: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
+}
+
+.net-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--positive, #4cc38a);
+}
+
+.net-player.is-away .net-dot {
+  background: #858b9a;
+}
+
+.net-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.net-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #858b9a;
+}
+
+.net-toast {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 9;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--hairline-strong, rgba(238, 240, 245, 0.15));
+  background: var(--card, #17191e);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.85);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Race score bar: its own row above the game, so it never covers the play field. */
+.player-stage.net-with-bar {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.player-stage.net-with-bar > .game-mount {
+  flex: 1 1 0;
+  height: auto;
+}
+
+.net-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.net-scores {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.net-score {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-control, 8px);
+  border: 1px solid var(--hairline, rgba(238, 240, 245, 0.08));
+  background: var(--card, #17191e);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.net-score .net-name {
+  max-width: 96px;
+  color: var(--text-secondary, #a1a6b3);
+}
+
+/* Your own entry stays visible however far the row scrolls. */
+.net-score.is-self {
+  position: sticky;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  border-color: rgba(86, 194, 240, 0.45);
+  background: linear-gradient(rgba(86, 194, 240, 0.12), rgba(86, 194, 240, 0.12)), var(--card, #17191e);
+}
+
+.net-score.is-self .net-name {
+  color: var(--accent, #56c2f0);
+}
+
+.net-score.is-away {
+  opacity: 0.5;
+}
+
+.net-rank {
+  color: #858b9a;
+}
+
+.net-rank,
+.net-points {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.net-points {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text, #eef0f5);
+}
+
+.net-bar-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.net-bar-actions .btn {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .net-bar-actions .btn {
+    height: 40px;
+  }
+}

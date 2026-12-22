@@ -4,11 +4,11 @@ import {
   pointerToCanvas,
   drawBevelBlock,
   draw3DSphere,
-  drawOverlayCard,
+  isPortrait,
+  isTouch,
 } from './engine.js';
 
-const W = 860;
-const H = 560;
+// Board coordinates (desktop logical units); on phones the board is drawn scaled.
 const CELL = 34;
 const BX = 28;
 const BY = 25;
@@ -108,15 +108,86 @@ function easeInOut(t) {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
-export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0, sound } = {}) {
-  const { canvas, ctx } = createHiDPICanvas(container, W, H);
+// Screen layout: landscape with side panel, or portrait with the controls below the board.
+function buildLayout(container) {
+  if (!isPortrait(container)) {
+    const px = 556;
+    const pw = 284;
+    return {
+      key: 'land',
+      portrait: false,
+      W: 860,
+      H: 560,
+      k: 1,
+      ox: BX,
+      oy: BY,
+      panel: { x: px, y: BY, w: pw, h: 510 },
+      menu: { x: px + 16, y: 272, w: pw - 32, h: 34 },
+      die: { x: px + pw / 2 - 44, y: 338, w: 88, h: 88 },
+      roll: { x: px + pw / 2 - 52, y: 330, w: 104, h: 104 },
+    };
+  }
+  const W = 390;
+  const H = Math.max(500, Math.min(780, Math.round((W * container.clientHeight) / Math.max(1, container.clientWidth))));
+  const compact = H < 600;
+  const bannerH = compact ? 40 : 48;
+  const chipH = compact ? 36 : 48;
+  const dieS = compact ? 70 : 88;
+  const size = Math.min(384, H - bannerH - chipH - dieS - 24);
+  const gap = Math.max(4, Math.min(22, Math.floor((H - bannerH - chipH - dieS - size) / 5)));
+  const banner = { x: 3, y: Math.max(4, Math.floor((H - bannerH - chipH - dieS - size - gap * 3) / 2)), w: W - 6, h: bannerH };
+  const oy = banner.y + bannerH + gap;
+  const chipsY = oy + size + gap;
+  const rowY = chipsY + chipH + gap;
+  return {
+    key: `port-${H}`,
+    portrait: true,
+    compact,
+    W,
+    H,
+    k: size / (15 * CELL),
+    ox: (W - size) / 2,
+    oy,
+    banner,
+    chips: [0, 1, 2, 3].map((i) => ({ x: 3 + i * 97, y: chipsY, w: 93, h: chipH })),
+    die: { x: 8, y: rowY, w: dieS, h: dieS },
+    roll: { x: dieS + 20, y: rowY, w: W - dieS - 20 - 85, h: dieS },
+    menu: { x: W - 77, y: rowY, w: 74, h: dieS },
+  };
+}
+
+// Intro (player count) and winner dialogs, centred on the whole canvas.
+function setupRects(L) {
+  const w = Math.min(360, L.W - 24);
+  const h = 318;
+  const card = { x: (L.W - w) / 2, y: (L.H - h) / 2, w, h };
+  const bw = (w - 32 - 24) / 4;
+  return {
+    card,
+    counts: [1, 2, 3, 4].map((n) => ({ n, x: card.x + 16 + (n - 1) * (bw + 8), y: card.y + 108, w: bw, h: 62 })),
+    start: { x: card.x + 16, y: card.y + 250, w: w - 32, h: 52 },
+  };
+}
+
+function winRects(L) {
+  const w = Math.min(360, L.W - 24);
+  const h = 340;
+  const card = { x: (L.W - w) / 2, y: (L.H - h) / 2, w, h };
+  const bw = (w - 40) / 2;
+  return {
+    card,
+    again: { x: card.x + 16, y: card.y + h - 64, w: bw, h: 48 },
+    menu: { x: card.x + 24 + bw, y: card.y + h - 64, w: bw, h: 48 },
+  };
+}
+
+export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0, sound, net } = {}) {
+  let L = null;
+  let canvas = null;
+  let ctx = null;
 
   const CENTER_X = BX + 7.5 * CELL;
   const CENTER_Y = BY + 7.5 * CELL;
-  const PANEL = { x: 556, y: BY, w: 284, h: 510 };
-  const PANEL_CX = PANEL.x + PANEL.w / 2;
-  const DIE = { x: PANEL_CX - 44, y: 338, w: 88, h: 88 };
-  const TOGGLE_RECT = { x: PANEL.x + 16, y: 272, w: PANEL.w - 32, h: 34 };
 
   // ---------- State ----------
   let state = 'intro'; // intro | playing | over
@@ -131,11 +202,13 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
   let extraTurn = false;
   let legal = [];
   let anim = null;
+  let returns = []; // captured tokens flying back to their yard
   let message = '';
   let humans = 1;
   let tokens = [];
   let winner = -1;
-  let capturedCount = 0;
+  let overT = 0;
+  let capturesBy = [0, 0, 0, 0]; // opponents sent home, per colour
   let particles = [];
   let floaters = [];
   let flashCells = [];
@@ -144,7 +217,39 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
   let rafId = 0;
   let lastTime = 0;
 
-  const isHuman = (p) => p < humans;
+  // Online: the host owns the game (dice, rules, bots); guests send wishes and replay its snapshots.
+  const online = Boolean(net);
+  const isGuest = () => online && !net.isHost;
+  let seats = [null, null, null, null]; // player id per colour, null = bot
+  let round = 0;
+  let rollNo = 0;
+  let synced = !online;
+  let awaiting = 0; // guest: a wish is on its way to the host
+  let sentSignature = '';
+  let queue = []; // guest: snapshots not yet shown
+  let hostWasHere = true;
+  let confirmUntil = 0; // host: second tap needed to drop a running round
+  let ticker = null;
+  let netTimer = null;
+  const goneSince = new Map();
+  const unsubscribe = [];
+
+  const playerOf = (id) => net.players().find((p) => p.id === id);
+  const hostId = () => net.players().find((p) => p.isHost)?.id;
+  const mySeat = () => (online ? seats.indexOf(net.selfId) : 0);
+
+  // Does a person (not the bot) play this colour right now? A dropped player gets 10 s to come back.
+  function isHuman(p) {
+    if (!online) return p < humans;
+    const player = seats[p] && playerOf(seats[p]);
+    if (!player) return false;
+    if (player.connected) return true;
+    return net.isHost && Date.now() - (goneSince.get(player.id) ?? Date.now()) < 10000;
+  }
+
+  // Is this colour played at this screen?
+  const mine = (p) => (online ? seats[p] === net.selfId : p < humans);
+  const ownerName = (p) => (seats[p] && playerOf(seats[p])?.name) || PLAYERS[p].name;
 
   // ---------- Geometry helpers ----------
   function cellCenter(c, r) {
@@ -260,7 +365,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
         if (pos < 0 || pos > 50) continue;
         const oppLoop = (PLAYERS[opp].start + pos) % 52;
         const diff = (loopIdx - oppLoop + 52) % 52;
-        if (diff >= 1 && diff <= 6) threat += 1;
+        if (diff >= 1 && diff <= 6 && pos + diff <= 50) threat += 1;
       }
     }
     return threat;
@@ -304,11 +409,13 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
 
   function computeScore() {
     let score = 0;
-    for (const pos of tokens[0]) {
+    const me = mySeat();
+    if (me < 0) return 0;
+    for (const pos of tokens[me]) {
       if (pos > 0) score += Math.min(pos, 56) * 2;
     }
-    score += capturedCount * 40;
-    if (winner === 0) score += 500;
+    score += capturesBy[me] * 40;
+    if (winner === me) score += 500;
     return score;
   }
 
@@ -328,13 +435,25 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     extraTurn = false;
     legal = [];
     anim = null;
+    returns = [];
     message = '';
     winner = -1;
-    capturedCount = 0;
+    overT = 0;
+    capturesBy = [0, 0, 0, 0];
     particles = [];
     floaters = [];
     flashCells = [];
     shake = 0;
+  }
+
+  const turnName = () => {
+    if (online) return mine(current) ? 'Du' : isHuman(current) ? ownerName(current) : PLAYERS[current].name;
+    return humans === 1 && current === 0 ? 'Du' : PLAYERS[current].name;
+  };
+
+  function rollPrompt() {
+    if (!isHuman(current)) return 'Bot würfelt …';
+    return isTouch() ? 'Tippe auf den Würfel' : 'Würfel anklicken oder Leertaste';
   }
 
   function beginTurn(p) {
@@ -343,11 +462,25 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     legal = [];
     extraTurn = false;
     sixStreak = 0;
-    waitT = isHuman(p) ? 0 : 0.65;
-    message = isHuman(p) ? `${PLAYERS[p].name} ist dran – würfeln` : `${PLAYERS[p].name} (Bot) würfelt`;
+    waitT = isHuman(p) ? 0 : 0.55;
+    message = rollPrompt();
+  }
+
+  function openSetup() {
+    resetBoard();
+    state = 'intro';
+    onScore(0);
   }
 
   function restart() {
+    if (online) {
+      if (net.isHost) newOnlineRound();
+      return;
+    }
+    newRound();
+  }
+
+  function newRound() {
     resetBoard();
     state = 'playing';
     onScore(0);
@@ -357,10 +490,11 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
   function doRoll() {
     if (state !== 'playing' || phase !== 'roll') return;
     sound?.dice?.();
+    rollNo++;
     phase = 'rolling';
     rollSpinT = 0;
     diceShown = 1 + Math.floor(Math.random() * 6);
-    message = '';
+    message = 'Würfel rollt …';
   }
 
   function finishRoll() {
@@ -370,7 +504,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     else sixStreak = 0;
 
     if (sixStreak >= 3) {
-      message = 'Dreimal 6 – Zug vorbei';
+      message = 'Dreimal die 6: Zug verfällt';
       extraTurn = false;
       phase = 'resolve';
       waitT = 0.85;
@@ -381,16 +515,23 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
 
     legal = getLegalMoves(current, dice);
     if (legal.length === 0) {
-      message = 'Keine Züge möglich';
+      const waiting = tokens[current].every((pos) => pos === -1 || pos === 56);
+      message = waiting ? `${dice} gewürfelt – raus nur mit einer 6` : `${dice} gewürfelt – kein Zug möglich`;
       extraTurn = dice === 6;
       phase = 'resolve';
-      waitT = 0.8;
+      waitT = 1.1;
       return;
     }
 
     phase = 'pick';
     waitT = 0.45;
-    message = isHuman(current) ? 'Figur wählen' : '';
+    if (!isHuman(current)) message = `${dice} gewürfelt`;
+    else message = isSingleChoice() ? `${dice} gewürfelt` : `${dice} gewürfelt – Figur wählen`;
+  }
+
+  // Several tokens on the same field (or all in the yard) are one and the same choice.
+  function isSingleChoice() {
+    return legal.every((mv) => mv.from === legal[0].from);
   }
 
   function executeMove(mv) {
@@ -406,7 +547,8 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       for (let p = from + 1; p <= mv.to; p++) steps.push(p);
     }
     tokens[pi][ti] = -2;
-    anim = { pi, ti, from, steps, idx: 0, t: 0, dur: 0.115, to: mv.to };
+    anim = { pi, ti, from, steps, idx: 0, t: 0, dur: 0.14, to: mv.to };
+    message = isHuman(pi) ? 'Figur zieht …' : 'Bot zieht …';
   }
 
   function nextTurn() {
@@ -421,6 +563,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     extraTurn = dice === 6;
     let captured = 0;
 
+    message = '';
     if (to <= 50) {
       const loopIdx = (PLAYERS[pi].start + to) % 52;
       if (!SAFE.has(loopIdx)) {
@@ -429,7 +572,9 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
           for (let k = 0; k < 4; k++) {
             const pos = tokens[opp][k];
             if (pos >= 0 && pos <= 50 && (PLAYERS[opp].start + pos) % 52 === loopIdx) {
+              const at = tokenDrawPos(opp, k);
               tokens[opp][k] = -1;
+              returns.push({ pi: opp, ti: k, x: at.x, y: at.y, t: 0, dur: 0.55 });
               captured++;
               spawnCapture(opp, loopIdx);
             }
@@ -441,7 +586,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
         shake = 1;
         sound?.hit?.();
         message = 'Geschlagen!';
-        if (pi === 0) capturedCount += captured;
+        capturesBy[pi] += captured;
       }
     }
 
@@ -449,20 +594,23 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       extraTurn = true;
       sound?.powerup?.();
       spawnHomeBurst(pi, ti);
-      message = `${PLAYERS[pi].name} bringt eine Figur nach Hause!`;
+      message = 'Im Ziel!';
       if (tokens[pi].every((pos) => pos === 56)) {
         winner = pi;
         state = 'over';
+        overT = 0;
         updateScore();
-        if (isHuman(pi)) sound?.score?.();
+        if (online ? mine(pi) : isHuman(pi)) sound?.score?.();
         else sound?.gameover?.();
         return;
       }
     }
 
     updateScore();
+    if (extraTurn && !message.includes('!')) message = 'Eine 6 – nochmal würfeln';
+    else if (extraTurn) message += ' Nochmal würfeln.';
     phase = 'resolve';
-    waitT = captured > 0 ? 0.55 : 0.32;
+    waitT = captured > 0 ? 0.75 : 0.4;
   }
 
   // ---------- Effects ----------
@@ -495,6 +643,11 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     spawnParticles(pt.x, pt.y, p.color, 18, 180);
     flashCells.push({ x: pt.x, y: pt.y, color: p.color, life: 0.5, max: 0.5 });
     spawnFloater(pt.x, pt.y - 14, 'Geschlagen!', '#ffd9d9');
+  }
+
+  function spawnConfetti() {
+    const x = BX + Math.random() * 15 * CELL;
+    spawnParticles(x, BY + Math.random() * 5 * CELL, PLAYERS[Math.floor(Math.random() * 4)].color, 10, 130);
   }
 
   function spawnHomeBurst(pi, ti) {
@@ -530,27 +683,37 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       if (flashCells[i].life <= 0) flashCells.splice(i, 1);
     }
     if (shake > 0) shake = Math.max(0, shake - dt * 3.5);
+    for (let i = returns.length - 1; i >= 0; i--) {
+      returns[i].t += dt;
+      if (returns[i].t >= returns[i].dur) returns.splice(i, 1);
+    }
   }
 
   // ---------- Update ----------
   function update(dt) {
     updateEffects(dt);
+    if (state === 'over') {
+      const before = Math.floor(overT / 0.25);
+      overT += dt;
+      if (overT < 4 && Math.floor(overT / 0.25) !== before) spawnConfetti();
+    }
+    if (isGuest()) drainQueue();
     if (state !== 'playing') return;
 
     if (phase === 'roll') {
-      if (!isHuman(current)) {
+      if (!isGuest() && !isHuman(current)) {
         waitT -= dt;
         if (waitT <= 0) doRoll();
       }
     } else if (phase === 'rolling') {
       rollSpinT += dt;
       diceShown = 1 + (Math.floor(rollSpinT * 16) % 6);
-      if (rollSpinT >= 0.52) finishRoll();
-    } else if (phase === 'pick') {
+      if (rollSpinT >= 0.52 && !isGuest()) finishRoll();
+    } else if (phase === 'pick' && !isGuest()) {
       if (!isHuman(current)) {
         waitT -= dt;
         if (waitT <= 0) executeMove(pickBotMove());
-      } else if (legal.length === 1) {
+      } else if (isSingleChoice()) {
         waitT -= dt;
         if (waitT <= 0) executeMove(legal[0]);
       }
@@ -561,19 +724,18 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
           anim.t -= anim.dur;
           const landed = anim.steps[anim.idx];
           anim.idx++;
+          sound?.tone?.(430 + anim.idx * 22, 0.03, 'triangle', 0.05);
           if (anim.idx >= anim.steps.length) finishAnim(landed);
         }
       }
-    } else if (phase === 'resolve') {
+    } else if (phase === 'resolve' && !isGuest()) {
       waitT -= dt;
       if (waitT <= 0) {
         if (state !== 'playing') return;
         if (extraTurn) {
           phase = 'roll';
           legal = [];
-          message = isHuman(current)
-            ? `${PLAYERS[current].name}: nochmal würfeln`
-            : `${PLAYERS[current].name} würfelt nochmal`;
+          if (!message.includes('!')) message = isHuman(current) ? 'Nochmal würfeln' : 'Bot würfelt nochmal …';
           waitT = isHuman(current) ? 0 : 0.55;
         } else {
           nextTurn();
@@ -760,19 +922,13 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
   }
 
   function drawBoard() {
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#0d1016');
-    bg.addColorStop(1, '#080a0e');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.beginPath();
     ctx.roundRect(BX - 3, BY + 3, 516, 516, 16);
     ctx.fill();
     ctx.fillStyle = '#11141b';
     ctx.beginPath();
-    ctx.roundRect(BX - 6, BY - 6, 522, 522, 16);
+    ctx.roundRect(BX - 3, BY - 3, 516, 516, 16);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 1;
@@ -782,9 +938,20 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     for (let i = 0; i < 52; i++) drawTrackCell(i);
     for (let pi = 0; pi < 4; pi++) drawHomeColumn(pi);
     drawCenter();
+
+    // The yard of the player on turn pulses
+    if (state === 'playing') {
+      const p = PLAYERS[current];
+      ctx.strokeStyle = hexToRgba(p.light, 0.65 + 0.35 * Math.sin(timeNow * 5));
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(BX + p.yard[0] * CELL + 2, BY + p.yard[1] * CELL + 2, 6 * CELL - 4, 6 * CELL - 4, 11);
+      ctx.stroke();
+    }
   }
 
-  function drawToken(x, y, r, p) {
+  function drawToken(x, y, radius, p) {
+    const r = L.portrait ? radius * 1.14 : radius;
     draw3DSphere(ctx, x, y, r, p.color, 2.5);
     ctx.strokeStyle = 'rgba(255,255,255,0.55)';
     ctx.lineWidth = Math.max(1, r * 0.1);
@@ -795,28 +962,23 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
 
   function drawTokens() {
     const movable = new Map();
-    if (state === 'playing' && phase === 'pick' && isHuman(current)) {
+    if (state === 'playing' && phase === 'pick' && mine(current)) {
       for (const mv of legal) movable.set(`${current}:${mv.tokenIdx}`, mv);
     }
 
     // Destination ghosts for the legal moves of the active player.
-    if (state === 'playing' && phase === 'pick' && isHuman(current)) {
+    if (state === 'playing' && phase === 'pick' && mine(current)) {
       const p = PLAYERS[current];
       const pulse = 0.5 + 0.35 * Math.sin(timeNow * 6);
       for (const mv of legal) {
-        if (mv.to <= 55) {
-          let c;
-          let r;
-          if (mv.to <= 50) [c, r] = PATH[(p.start + mv.to) % 52];
-          else [c, r] = p.home[mv.to - 51];
-          ctx.strokeStyle = hexToRgba(p.light, pulse);
-          ctx.lineWidth = 2;
-          ctx.setLineDash([5, 4]);
-          ctx.beginPath();
-          ctx.roundRect(BX + c * CELL + 3, BY + r * CELL + 3, CELL - 6, CELL - 6, 6);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
+        const pt = posPoint(current, mv.tokenIdx, mv.to);
+        ctx.strokeStyle = hexToRgba(p.light, pulse);
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.roundRect(pt.x - CELL / 2 + 3, pt.y - CELL / 2 + 3, CELL - 6, CELL - 6, 6);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
 
@@ -824,6 +986,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       for (let ti = 0; ti < 4; ti++) {
         const pos = tokens[pi][ti];
         if (pos === -2) continue;
+        if (returns.some((f) => f.pi === pi && f.ti === ti)) continue;
         const d = tokenDrawPos(pi, ti);
         const p = PLAYERS[pi];
         if (movable.has(`${pi}:${ti}`)) {
@@ -846,6 +1009,12 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       }
     }
 
+    for (const f of returns) {
+      const t = easeInOut(clamp(f.t / f.dur, 0, 1));
+      const home = yardPoint(f.pi, f.ti);
+      drawToken(lerp(f.x, home.x, t), lerp(f.y, home.y, t) - Math.sin(t * Math.PI) * 46, 11.8, PLAYERS[f.pi]);
+    }
+
     if (anim) {
       const prevPos = anim.idx === 0 ? anim.from : anim.steps[anim.idx - 1];
       const nextPos = anim.steps[anim.idx];
@@ -853,7 +1022,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       const b = posPoint(anim.pi, anim.ti, nextPos);
       const tt = easeInOut(clamp(anim.t / anim.dur, 0, 1));
       const x = lerp(a.x, b.x, tt);
-      const y = lerp(a.y, b.y, tt) - Math.sin(tt * Math.PI) * 5;
+      const y = lerp(a.y, b.y, tt) - Math.sin(tt * Math.PI) * 13;
       const p = PLAYERS[anim.pi];
       ctx.fillStyle = hexToRgba(p.light, 0.16);
       ctx.beginPath();
@@ -880,7 +1049,7 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
       ctx.fill();
     }
     ctx.textAlign = 'center';
-    ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+    ctx.font = `700 ${Math.round(14 / L.k)}px system-ui, -apple-system, sans-serif`;
     for (const f of floaters) {
       const a = clamp(f.life / f.max, 0, 1);
       ctx.fillStyle = `rgba(0,0,0,${0.55 * a})`;
@@ -908,153 +1077,260 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     }
   }
 
-  function drawPanel() {
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  function text(str, x, y, { size = 13, weight = 600, color = '#e8eaef', align = 'left', mono = false } = {}) {
+    ctx.font = `${weight} ${size}px ${mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'system-ui, -apple-system, sans-serif'}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, x, y);
+  }
+
+  function box(r, fill, stroke = 'rgba(255,255,255,0.07)', radius = 10) {
+    ctx.fillStyle = fill;
     ctx.beginPath();
-    ctx.roundRect(PANEL.x, PANEL.y + 4, PANEL.w, PANEL.h, 16);
+    ctx.roundRect(r.x, r.y, r.w, r.h, radius);
     ctx.fill();
-    ctx.fillStyle = '#11141b';
-    ctx.beginPath();
-    ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 16);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.strokeStyle = stroke;
     ctx.lineWidth = 1;
     ctx.stroke();
+  }
 
-    const px = PANEL.x + 16;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#f0f1f4';
-    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
-    ctx.fillText('LUDO', px, PANEL.y + 36);
-    ctx.fillStyle = '#8b909c';
-    ctx.font = '500 12px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Mensch ärgere dich nicht', px, PANEL.y + 56);
+  const homeCount = (pi) => tokens[pi].filter((pos) => pos === 56).length;
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#7f8490';
-    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`Best ${Number(getBest() || 0).toLocaleString('de-DE')}`, PANEL.x + PANEL.w - 16, PANEL.y + 36);
-    ctx.textAlign = 'left';
+  const canRoll = () => state === 'playing' && phase === 'roll' && mine(current) && synced && !awaiting;
+
+  function headline() {
+    if (online && !synced) return 'Verbinde …';
+    if (state === 'over') return `${online && seats[winner] ? ownerName(winner) : PLAYERS[winner].name} hat gewonnen`;
+    if (state !== 'playing') return 'Bereit?';
+    return turnName() === 'Du' ? `Du bist dran (${PLAYERS[current].name})` : `${PLAYERS[current].name} ist dran`;
+  }
+
+  // The host's message is written from its own chair: word turn prompts for this screen.
+  function viewMessage() {
+    if (!online) return message;
+    if (!synced) return 'Warte auf den Host';
+    if (phase === 'roll' && !message.includes('!')) {
+      if (mine(current)) return rollPrompt();
+      return isHuman(current) ? 'würfelt …' : 'Bot würfelt …';
+    }
+    if (phase === 'pick') {
+      return mine(current) && !isSingleChoice() ? `${dice} gewürfelt – Figur wählen` : `${dice} gewürfelt`;
+    }
+    if (phase === 'moving') return 'Figur zieht …';
+    return message;
+  }
+
+  // What stands next to a colour.
+  function seatLabel(i) {
+    if (mine(i) && (online || humans === 1)) return 'Du';
+    if (!isHuman(i)) return 'Bot';
+    return online ? ownerName(i) : 'Mensch';
+  }
+
+  function fit(str, maxWidth, size) {
+    ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+    if (ctx.measureText(str).width <= maxWidth) return str;
+    let out = str;
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) out = out.slice(0, -1);
+    return `${out}…`;
+  }
+
+  function menuLabel() {
+    if (!online) return ['Neue', 'Runde'];
+    if (!net.isHost) return ['Du:', mySeat() < 0 ? 'schaust zu' : PLAYERS[mySeat()].name];
+    return timeNow < confirmUntil ? ['Wirklich?', 'Tippen'] : ['Neue', 'Runde'];
+  }
+
+  function drawDie() {
+    let { x, y } = L.die;
+    const { w } = L.die;
+    if (state === 'playing' && phase === 'rolling' && !paused) {
+      x += Math.sin(timeNow * 60) * 3;
+      y += Math.cos(timeNow * 47) * 2;
+    }
+    if (state === 'playing') {
+      ctx.strokeStyle = hexToRgba(PLAYERS[current].light, canRoll() ? 0.6 + 0.4 * Math.sin(timeNow * 5) : 0.45);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(x - 5, y - 5, w + 10, w + 10, 19);
+      ctx.stroke();
+    }
+    drawBevelBlock(ctx, x, y, w, w, '#f2efe6', 16, 4);
+    ctx.fillStyle = '#1c1e24';
+    for (const [ox, oy] of PIP_LAYOUT[diceShown] || PIP_LAYOUT[1]) {
+      ctx.beginPath();
+      ctx.arc(x + w / 2 + ox * w * 0.25, y + w / 2 + oy * w * 0.25, w * (diceShown === 1 ? 0.105 : 0.085), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawPanel() {
+    const { panel, menu } = L;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.roundRect(panel.x, panel.y + 4, panel.w, panel.h, 16);
+    ctx.fill();
+    box(panel, '#11141b', 'rgba(255,255,255,0.07)', 16);
+
+    const px = panel.x + 16;
+    text('SPIELER', px, panel.y + 34, { size: 11, weight: 700, color: '#858b9a' });
+    text('Würfeln, schlagen, ins Ziel', px, panel.y + 56, { size: 12, weight: 500, color: '#a1a6b3' });
 
     for (let i = 0; i < 4; i++) {
       const p = PLAYERS[i];
       const ry = 96 + i * 42;
       const active = state === 'playing' && i === current;
-      ctx.fillStyle = active ? hexToRgba(p.color, 0.16) : 'rgba(255,255,255,0.03)';
-      ctx.beginPath();
-      ctx.roundRect(px, ry, PANEL.w - 32, 34, 9);
-      ctx.fill();
-      ctx.strokeStyle = active ? hexToRgba(p.color, 0.6) : 'rgba(255,255,255,0.05)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
+      box({ x: px, y: ry, w: panel.w - 32, h: 34 }, active ? hexToRgba(p.color, 0.22) : 'rgba(255,255,255,0.03)', active ? p.color : 'rgba(255,255,255,0.05)', 9);
       draw3DSphere(ctx, px + 18, ry + 17, 8, p.color, 1.5);
-
-      ctx.font = '600 13px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = active ? '#ffffff' : '#b9bdc7';
-      ctx.fillText(p.name, px + 34, ry + 22);
-
-      ctx.font = '500 11px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = isHuman(i) ? '#8fd0ff' : '#70747e';
-      ctx.fillText(isHuman(i) ? 'Spieler' : 'Bot', px + 78, ry + 22);
-
-      const homeCount = tokens[i].filter((pos) => pos === 56).length;
-      ctx.textAlign = 'right';
-      ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = homeCount === 4 ? '#ffffff' : hexToRgba(p.light, 0.9);
-      ctx.fillText(`${homeCount}/4`, px + PANEL.w - 32 - 12, ry + 22);
-      ctx.textAlign = 'left';
+      text(p.name, px + 34, ry + 17.5, { color: active ? '#ffffff' : '#b9bdc7' });
+      text(online ? fit(seatLabel(i), 84, 11) : isHuman(i) ? 'Spieler' : 'Bot', px + 78, ry + 17.5, { size: 11, weight: 500, color: isHuman(i) ? '#8fd0ff' : '#70747e' });
+      text(`${homeCount(i)}/4 im Ziel`, px + panel.w - 44, ry + 17.5, { size: 11, color: hexToRgba(p.light, 0.9), align: 'right', mono: true });
     }
 
-    // Player-count toggle
-    ctx.fillStyle = 'rgba(255,255,255,0.04)';
-    ctx.beginPath();
-    ctx.roundRect(TOGGLE_RECT.x, TOGGLE_RECT.y, TOGGLE_RECT.w, TOGGLE_RECT.h, 9);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.font = '600 12px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#c7cbd4';
-    ctx.fillText(`Spieler: ${humans}P · klicken zum Umschalten`, TOGGLE_RECT.x + TOGGLE_RECT.w / 2, TOGGLE_RECT.y + 22);
-    ctx.textAlign = 'left';
+    box(menu, 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0.1)', 9);
+    const menuText = !online ? 'Neue Runde · Spielerzahl' : net.isHost ? menuLabel().join(' ').replace('Wirklich? Tippen', 'Wirklich? Nochmal klicken') : menuLabel().join(' ');
+    text(menuText, menu.x + menu.w / 2, menu.y + menu.h / 2 + 0.5, { size: 12, color: '#c7cbd4', align: 'center' });
 
-    // Dice
-    const rolling = state === 'playing' && phase === 'rolling';
-    let dx = DIE.x;
-    let dy = DIE.y;
-    if (rolling) {
-      dx += Math.sin(timeNow * 60) * 3;
-      dy += Math.cos(timeNow * 47) * 2;
-    }
-    if (state === 'playing' && phase === 'roll' && isHuman(current)) {
-      const pr = 0.35 + 0.35 * Math.sin(timeNow * 5);
-      ctx.strokeStyle = hexToRgba(PLAYERS[current].light, pr);
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(dx - 7, dy - 7, DIE.w + 14, DIE.h + 14, 20);
-      ctx.stroke();
-    }
-    drawBevelBlock(ctx, dx, dy, DIE.w, DIE.h, '#f2efe6', 16, 5);
-    drawPips(dx + DIE.w / 2, dy + DIE.h / 2, diceShown);
+    drawDie();
 
-    // Message + hints
-    ctx.textAlign = 'center';
-    ctx.font = '600 14px system-ui, -apple-system, sans-serif';
-    let msg = message;
-    let msgColor = '#e8eaef';
-    if (state === 'playing') {
-      if (!msg) msg = `${PLAYERS[current].name} ist dran`;
-      msgColor = hexToRgba(PLAYERS[current].light, 0.96);
-    } else if (state === 'over') {
-      msg = `${PLAYERS[winner].name} hat gewonnen`;
-      msgColor = hexToRgba(PLAYERS[winner].light, 0.96);
-    } else {
-      msg = 'Bereit? Dann los!';
-      msgColor = '#c7cbd4';
-    }
-    ctx.fillStyle = msgColor;
-    ctx.fillText(msg, PANEL_CX, 468);
-
-    ctx.font = '500 11px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = '#6f7480';
-    ctx.fillText('Würfel anklicken oder Leertaste', PANEL_CX, 498);
-    ctx.fillText('Leuchtende Figur anklicken', PANEL_CX, 516);
-    ctx.textAlign = 'left';
+    const color = state === 'playing' ? hexToRgba(PLAYERS[current].light, 0.96) : '#c7cbd4';
+    const cx = panel.x + panel.w / 2;
+    text(fit(headline(), panel.w - 24, 15), cx, 464, { size: 15, color, align: 'center' });
+    text(state === 'playing' ? fit(viewMessage(), panel.w - 24, 12) : '', cx, 492, { size: 12, weight: 500, color: '#aab0bc', align: 'center' });
+    text('6 zum Start · genau ins Ziel', cx, 518, { size: 11, weight: 500, color: '#6f7480', align: 'center' });
   }
 
-  function drawOverlays() {
-    if (state === 'intro') {
-      drawOverlayCard(ctx, W, H, {
-        title: 'Ludo',
-        subtitle: 'Mensch ärgere dich nicht',
-        hint: 'Würfel anklicken oder Leertaste zum Starten',
-        accent: '#f5c451',
-      });
-    } else if (state === 'over') {
-      const p = PLAYERS[winner];
-      drawOverlayCard(ctx, W, H, {
-        title: `${p.name} gewinnt!`,
-        subtitle: isHuman(winner) ? `Geschafft · ${computeScore()} Punkte` : `${p.name} (Bot) war schneller`,
-        hint: 'Klick oder Leertaste für eine neue Runde',
-        accent: p.color,
-      });
+  function drawPortraitControls() {
+    const { banner, chips, roll, menu, compact } = L;
+    const p = PLAYERS[current];
+    const playing = state === 'playing';
+
+    box(banner, playing ? hexToRgba(p.color, 0.2) : '#11141b', playing ? p.color : 'rgba(255,255,255,0.08)');
+    draw3DSphere(ctx, banner.x + 22, banner.y + banner.h / 2, 10, playing ? p.color : '#525866', 1.5);
+    text(fit(headline(), banner.w - 52, compact ? 15 : 17), banner.x + 42, banner.y + (compact ? 12 : 16), { size: compact ? 15 : 17, weight: 700, color: '#ffffff' });
+    text(playing ? fit(viewMessage(), banner.w - 52, compact ? 12 : 13) : '', banner.x + 42, banner.y + banner.h - (compact ? 10 : 13), { size: compact ? 12 : 13, weight: 500, color: '#d3d7df' });
+
+    chips.forEach((r, i) => {
+      const q = PLAYERS[i];
+      const active = playing && i === current;
+      box(r, active ? hexToRgba(q.color, 0.26) : '#11141b', active ? q.color : 'rgba(255,255,255,0.07)', 9);
+      const chipText = online ? fit(seatLabel(i), r.w - 10, 12) : `${q.name} · ${isHuman(i) ? (humans === 1 ? 'Du' : 'Mensch') : 'Bot'}`;
+      text(chipText, r.x + r.w / 2, r.y + r.h * 0.33, { size: 12, color: active ? '#ffffff' : '#b9bdc7', align: 'center' });
+      const done = homeCount(i);
+      for (let k = 0; k < 4; k++) {
+        ctx.beginPath();
+        ctx.arc(r.x + r.w / 2 - 21 + k * 14, r.y + r.h * 0.72, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = k < done ? q.color : 'rgba(255,255,255,0.1)';
+        ctx.fill();
+      }
+    });
+
+    drawDie();
+
+    const ready = canRoll();
+    const choosing = playing && phase === 'pick' && mine(current) && !isSingleChoice();
+    drawBevelBlock(ctx, roll.x, roll.y, roll.w, roll.h, ready ? '#56c2f0' : '#1a1f29', 12, ready ? 4 : 1);
+    const label = ready ? 'Würfeln' : choosing ? 'Figur antippen' : playing && !mine(current) ? (isHuman(current) ? 'Bitte warten' : 'Bot ist dran') : '…';
+    text(label, roll.x + roll.w / 2, roll.y + roll.h / 2, { size: ready ? 22 : 15, weight: 700, color: ready ? '#07131a' : '#8b909c', align: 'center' });
+
+    drawBevelBlock(ctx, menu.x, menu.y, menu.w, menu.h, '#1c2331', 12, 2);
+    menuLabel().forEach((line, i) => {
+      text(fit(line, menu.w - 6, 13), menu.x + menu.w / 2, menu.y + menu.h / 2 - 9 + i * 18, { size: 13, align: 'center', color: '#c7cbd4' });
+    });
+  }
+
+  function drawSetup() {
+    const { card, counts, start } = setupRects(L);
+    ctx.fillStyle = 'rgba(10, 11, 14, 0.78)';
+    ctx.fillRect(0, 0, L.W, L.H);
+    box(card, '#17191e', 'rgba(255,255,255,0.12)', 14);
+    const cx = card.x + card.w / 2;
+    text('Ludo', cx, card.y + 36, { size: 28, weight: 700, align: 'center' });
+    text('Wie viele spielen mit?', cx, card.y + 76, { size: 14, weight: 500, color: '#aab0bc', align: 'center' });
+    for (const r of counts) {
+      const on = humans === r.n;
+      drawBevelBlock(ctx, r.x, r.y, r.w, r.h, on ? '#17303d' : '#262d3b', 10, 3);
+      if (on) {
+        ctx.strokeStyle = '#56c2f0';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, 9);
+        ctx.stroke();
+      }
+      text(String(r.n), r.x + r.w / 2, r.y + 23, { size: 24, weight: 700, color: on ? '#56c2f0' : '#eef0f5', align: 'center' });
+      const bots = 4 - r.n;
+      text(bots ? `+ ${bots} Bot${bots > 1 ? 's' : ''}` : 'ohne Bot', r.x + r.w / 2, r.y + 47, { size: 12, weight: 500, color: on ? '#eef0f5' : '#9aa1ae', align: 'center' });
     }
+    text(humans === 1 ? 'Du spielst Rot.' : `Reihum an einem Gerät: ${PLAYERS.slice(0, humans).map((p) => p.name).join(', ')}`, cx, card.y + 192, { size: 12.5, weight: 500, color: '#c7cbd4', align: 'center' });
+    text('Raus mit einer 6 · Schlagen bringt einen Extrawurf', cx, card.y + 218, { size: 12, weight: 500, color: '#8e929c', align: 'center' });
+    drawBevelBlock(ctx, start.x, start.y, start.w, start.h, '#56c2f0', 12, 3);
+    text('Spiel starten', cx, start.y + start.h / 2, { size: 17, weight: 700, color: '#07131a', align: 'center' });
+  }
+
+  function drawWinner() {
+    const { card, again, menu } = winRects(L);
+    const p = PLAYERS[winner];
+    ctx.save();
+    ctx.globalAlpha = clamp((overT - 0.35) * 3, 0, 1);
+    ctx.fillStyle = 'rgba(10, 11, 14, 0.72)';
+    ctx.fillRect(0, 0, L.W, L.H);
+    box(card, '#17191e', p.color, 14);
+    const cx = card.x + card.w / 2;
+    draw3DSphere(ctx, cx, card.y + 36, 17, p.color, 2.5);
+    const won = online ? mine(winner) : humans === 1 && winner === 0;
+    const title = won ? 'Du gewinnst!' : `${online && seats[winner] ? ownerName(winner) : p.name} gewinnt!`;
+    text(fit(title, card.w - 24, 26), cx, card.y + 76, { size: 26, weight: 700, color: '#ffffff', align: 'center' });
+    text(winner === mySeat() ? `${computeScore()} Punkte` : isHuman(winner) ? 'Alle vier Figuren im Ziel' : 'Der Bot war schneller', cx, card.y + 103, { size: 13, weight: 500, color: p.light, align: 'center' });
+
+    // Standings by distance travelled
+    const distance = (i) => tokens[i].reduce((sum, pos) => sum + Math.max(0, pos), 0);
+    const order = [0, 1, 2, 3].sort((a, b) => (b === winner) - (a === winner) || homeCount(b) - homeCount(a) || distance(b) - distance(a));
+    order.forEach((pi, rank) => {
+      const y = card.y + 138 + rank * 30;
+      text(`${rank + 1}.`, card.x + 28, y, { size: 13, color: '#8e929c', mono: true });
+      draw3DSphere(ctx, card.x + 64, y, 7, PLAYERS[pi].color, 1);
+      text(online && seats[pi] ? fit(`${PLAYERS[pi].name} · ${ownerName(pi)}`, card.w - 180, 14) : PLAYERS[pi].name, card.x + 80, y, { size: 14 });
+      text(`${homeCount(pi)}/4 im Ziel`, card.x + card.w - 28, y, { size: 13, weight: 500, color: '#aab0bc', align: 'right' });
+    });
+
+    if (!online) {
+      drawBevelBlock(ctx, again.x, again.y, again.w, again.h, '#56c2f0', 10, 3);
+      text('Nochmal', again.x + again.w / 2, again.y + again.h / 2, { size: 15, color: '#07131a', align: 'center' });
+      drawBevelBlock(ctx, menu.x, menu.y, menu.w, menu.h, '#283244', 10, 3);
+      text('Spielerzahl', menu.x + menu.w / 2, menu.y + menu.h / 2, { size: 15, align: 'center' });
+    } else if (net.isHost) {
+      drawBevelBlock(ctx, again.x, again.y, menu.x + menu.w - again.x, again.h, '#56c2f0', 10, 3);
+      text('Neue Runde', cx, again.y + again.h / 2, { size: 15, color: '#07131a', align: 'center' });
+    } else {
+      text('Der Host startet die nächste Runde', cx, again.y + again.h / 2, { size: 13, weight: 500, color: '#aab0bc', align: 'center' });
+    }
+    ctx.restore();
   }
 
   function render() {
-    drawBoard();
+    ctx.fillStyle = '#0a0c11';
+    ctx.fillRect(0, 0, L.W, L.H);
     ctx.save();
-    if (shake > 0) {
+    ctx.translate(L.ox - BX * L.k, L.oy - BY * L.k);
+    ctx.scale(L.k, L.k);
+    if (shake > 0 && !paused) {
       const mag = shake * 4;
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
+    drawBoard();
     drawTokens();
     drawEffects();
     ctx.restore();
-    drawPanel();
-    drawOverlays();
+    if (L.portrait) drawPortraitControls();
+    else drawPanel();
+    if (state === 'intro') drawSetup();
+    else if (state === 'over') drawWinner();
+    else if (!synced) {
+      ctx.fillStyle = 'rgba(10, 11, 14, 0.7)';
+      ctx.fillRect(0, 0, L.W, L.H);
+      text('Verbinde mit dem Host …', L.W / 2, L.H / 2, { size: 16, align: 'center' });
+    }
   }
 
   // ---------- Input ----------
@@ -1062,83 +1338,392 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h;
   }
 
-  function setHumans(n) {
-    humans = n;
-    sound?.click?.();
-    if (state === 'playing') {
-      if (phase === 'roll') {
-        if (!isHuman(current)) waitT = Math.max(waitT, 0.55);
-        else message = `${PLAYERS[current].name} ist dran – würfeln`;
-      } else if (phase === 'pick' && !isHuman(current)) {
-        waitT = Math.max(waitT, 0.45);
+  // Nearest movable token (or its destination field) under the pointer; fingers get a wide radius.
+  function pickAt(pt) {
+    const x = (pt.x - L.ox) / L.k + BX;
+    const y = (pt.y - L.oy) / L.k + BY;
+    let best = null;
+    let bestDist = Math.max(26, 28 / L.k);
+    for (const mv of legal) {
+      for (const d of [tokenDrawPos(current, mv.tokenIdx), posPoint(current, mv.tokenIdx, mv.to)]) {
+        const dist = Math.hypot(x - d.x, y - d.y);
+        if (dist < bestDist) {
+          best = mv;
+          bestDist = dist;
+        }
       }
     }
+    return best;
+  }
+
+  function startRound() {
+    sound?.click?.();
+    restart();
+  }
+
+  function userRoll() {
+    if (!canRoll()) return;
+    if (isGuest()) {
+      net.send('ludo.roll', { round, rollNo }, hostId());
+      awaiting = performance.now();
+      return;
+    }
+    doRoll();
+    syncOut();
+  }
+
+  function userMove(mv) {
+    if (isGuest()) {
+      if (awaiting) return;
+      net.send('ludo.pick', { round, rollNo, tokenIdx: mv.tokenIdx }, hostId());
+      awaiting = performance.now();
+      return;
+    }
+    executeMove(mv);
+    syncOut();
   }
 
   function onPointerDown(e) {
     if (paused) return;
-    const pt = pointerToCanvas(e, canvas, W, H);
-    if (state === 'intro' || state === 'over') {
-      sound?.click?.();
-      restart();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const pt = pointerToCanvas(e, canvas, L.W, L.H);
+
+    if (state === 'intro') {
+      const { counts, start } = setupRects(L);
+      const count = counts.find((r) => inRect(pt, r));
+      if (count) {
+        humans = count.n;
+        sound?.click?.();
+      } else if (inRect(pt, start)) {
+        startRound();
+      }
       return;
     }
-    if (inRect(pt, TOGGLE_RECT)) {
-      setHumans((humans % 4) + 1);
+    if (state === 'over') {
+      if (overT < 0.7) return;
+      const { again, menu } = winRects(L);
+      if (online) {
+        if (net.isHost && (inRect(pt, again) || inRect(pt, menu))) startRound();
+        return;
+      }
+      if (inRect(pt, again)) startRound();
+      else if (inRect(pt, menu)) {
+        sound?.click?.();
+        openSetup();
+      }
       return;
     }
-    if (!isHuman(current)) return;
+    if (inRect(pt, L.menu)) {
+      if (!online) {
+        sound?.click?.();
+        openSetup();
+      } else if (net.isHost) {
+        sound?.click?.();
+        if (timeNow < confirmUntil) {
+          confirmUntil = 0;
+          restart();
+        } else confirmUntil = timeNow + 2.5;
+      }
+      return;
+    }
+    if (!synced || !mine(current)) return;
 
     if (phase === 'roll') {
-      const pad = 8;
-      if (inRect(pt, { x: DIE.x - pad, y: DIE.y - pad, w: DIE.w + pad * 2, h: DIE.h + pad * 2 })) {
-        doRoll();
-      }
-    } else if (phase === 'pick' && legal.length > 1) {
-      for (const mv of legal) {
-        const d = tokenDrawPos(current, mv.tokenIdx);
-        const distSq = (pt.x - d.x) ** 2 + (pt.y - d.y) ** 2;
-        if (distSq <= 25 * 25) {
-          executeMove(mv);
-          return;
-        }
-      }
+      if (inRect(pt, L.roll) || inRect(pt, L.die)) userRoll();
+    } else if (phase === 'pick') {
+      const mv = pickAt(pt);
+      if (mv) userMove(mv);
     }
   }
 
   function onKeyDown(e) {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code !== 'Space' && e.key !== 'Enter') return;
+    if (paused || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const target = e.target;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       return;
     }
-    e.preventDefault();
-    if (paused) return;
-    if (state === 'intro' || state === 'over') {
-      sound?.click?.();
-      restart();
+    const digit = ['1', '2', '3', '4'].indexOf(e.key);
+    if (digit >= 0) {
+      if (state === 'intro') {
+        humans = digit + 1;
+        sound?.click?.();
+      } else if (state === 'playing' && phase === 'pick' && mine(current) && synced) {
+        const mv = legal.find((m) => m.tokenIdx === digit);
+        if (mv) userMove(mv);
+      }
       return;
     }
-    if (isHuman(current) && phase === 'roll') doRoll();
+    if (e.code !== 'Space' && e.key !== 'Enter') return;
+    // Enter on a focused portal button must still press that button
+    if (e.key === 'Enter' && target?.tagName === 'BUTTON') return;
+    if (online && target?.tagName === 'BUTTON') return;
+    e.preventDefault();
+    if (state === 'intro') startRound();
+    else if (state === 'over') {
+      if (overT >= 0.7) startRound();
+    } else userRoll();
   }
 
-  canvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('keydown', onKeyDown);
+  // ---------- Online ----------
+  const storeKey = () => `spielzone_ludo_${net.code}`;
+
+  function snapshot() {
+    const moving = phase === 'moving' && anim;
+    const board = tokens.map((t) => [...t]);
+    if (moving) board[anim.pi][anim.ti] = anim.from;
+    return {
+      round,
+      rollNo,
+      state,
+      phase,
+      current,
+      dice,
+      diceShown,
+      sixStreak,
+      extraTurn,
+      message,
+      winner,
+      seats,
+      capturesBy,
+      legal,
+      tokens: board,
+      move: moving ? { tokenIdx: anim.ti, to: anim.to } : null,
+    };
+  }
+
+  // Host: send the state whenever something visible has changed.
+  function syncOut(force = false) {
+    if (!online || !net.isHost) return;
+    const signature = [round, rollNo, state, phase, current, seats.join(), message].join('|');
+    if (!force && signature === sentSignature) return;
+    sentSignature = signature;
+    const data = snapshot();
+    net.send('ludo.state', data);
+    if (phase === 'roll' || state === 'over') {
+      try {
+        sessionStorage.setItem(storeKey(), JSON.stringify(data));
+      } catch {
+        // blocked storage: a reload of the host then starts a new round
+      }
+    }
+  }
+
+  function adopt(data) {
+    round = data.round;
+    rollNo = data.rollNo;
+    current = data.current;
+    dice = data.dice;
+    diceShown = data.diceShown;
+    sixStreak = data.sixStreak;
+    extraTurn = data.extraTurn;
+    message = data.message;
+    winner = data.winner;
+    seats = data.seats;
+    capturesBy = data.capturesBy;
+    legal = data.legal;
+    tokens = data.tokens.map((t) => [...t]);
+  }
+
+  // Guest: show one snapshot; a move is replayed with the same animation the host plays.
+  function applySnapshot(data, animate) {
+    const before = { state, phase, round, rollNo, synced };
+    if (data.round !== round) resetBoard();
+    anim = null;
+    adopt(data);
+    synced = true;
+    awaiting = 0;
+    if (data.state === 'over' && before.state !== 'over') overT = 0;
+    state = data.state;
+    if (data.phase === 'rolling') {
+      if (before.phase !== 'rolling' || before.rollNo !== data.rollNo) {
+        rollSpinT = 0;
+        sound?.dice?.();
+      }
+      phase = 'rolling';
+    } else if (data.phase === 'moving' && data.move && animate) {
+      phase = 'pick';
+      executeMove(data.move);
+    } else {
+      phase = data.phase;
+    }
+    updateScore();
+  }
+
+  function drainQueue() {
+    // Far behind (hidden tab, slow phone): jump to the newest state.
+    if (queue.length > 4) {
+      const latest = queue[queue.length - 1];
+      queue = [];
+      applySnapshot(latest, false);
+      return;
+    }
+    while (queue.length && !anim) applySnapshot(queue.shift(), true);
+  }
+
+  // Seats are dealt in join order when a round starts; who leaves is replaced by the bot.
+  function updateSeats() {
+    const list = net.players();
+    for (const p of list) {
+      if (p.connected) goneSince.delete(p.id);
+      else if (!goneSince.has(p.id)) goneSince.set(p.id, Date.now());
+    }
+    seats = seats.map((id) => (id && list.some((p) => p.id === id) ? id : null));
+    // Until the first roll, people who turn up late still get a colour.
+    if (rollNo === 0) {
+      for (const p of list) {
+        const free = seats.indexOf(null);
+        if (p.connected && free >= 0 && !seats.includes(p.id)) seats[free] = p.id;
+      }
+    }
+  }
+
+  function newOnlineRound() {
+    round++;
+    rollNo = 0;
+    const list = net.players();
+    const order = [...list.filter((p) => p.connected), ...list.filter((p) => !p.connected)];
+    seats = [0, 1, 2, 3].map((i) => order[i]?.id ?? null);
+    updateSeats();
+    newRound();
+    syncOut(true);
+  }
+
+  function hostListeners() {
+    // A wish is only honoured from the player whose turn it is, for the current throw.
+    const allowed = (data, from) =>
+      data && data.round === round && data.rollNo === rollNo && state === 'playing' && seats[current] === from;
+    unsubscribe.push(
+      net.on('ludo.sync', (_, from) => net.send('ludo.state', snapshot(), from)),
+      net.on('ludo.roll', (data, from) => {
+        if (!allowed(data, from) || phase !== 'roll') return;
+        doRoll();
+        syncOut();
+      }),
+      net.on('ludo.pick', (data, from) => {
+        if (!allowed(data, from) || phase !== 'pick') return;
+        const mv = legal.find((m) => m.tokenIdx === data.tokenIdx);
+        if (!mv) return;
+        executeMove(mv);
+        syncOut();
+      }),
+      net.onPlayers(() => {
+        updateSeats();
+        syncOut(true);
+      }),
+    );
+  }
+
+  function startOnline() {
+    state = 'playing';
+    onScore(0);
+    if (net.isHost) {
+      synced = true;
+      let saved = null;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(storeKey()));
+      } catch {
+        saved = null;
+      }
+      hostListeners();
+      if (saved) {
+        adopt(saved);
+        state = saved.state;
+        phase = 'roll';
+        legal = [];
+        waitT = 0.8;
+        updateSeats();
+        updateScore();
+        syncOut(true);
+      } else {
+        newOnlineRound();
+      }
+      // Phones hide the tab to share the link: rAF stops there, a worker's clock does not.
+      try {
+        const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100);'], { type: 'text/javascript' }));
+        ticker = new Worker(url);
+        URL.revokeObjectURL(url);
+        ticker.onmessage = () => {
+          if (document.hidden) advance(performance.now());
+        };
+      } catch {
+        ticker = null;
+      }
+      return;
+    }
+    const ask = () => net.send('ludo.sync', null, hostId());
+    unsubscribe.push(
+      net.on('ludo.state', (data, from) => {
+        if (from !== hostId() || !Array.isArray(data?.tokens)) return; // only the host speaks for the game
+        queue.push(data);
+        if (document.hidden || !synced) {
+          const latest = queue[queue.length - 1];
+          queue = [];
+          applySnapshot(latest, false);
+        }
+      }),
+      net.onPlayers((list) => {
+        const here = Boolean(list.find((p) => p.isHost)?.connected);
+        if (here && !hostWasHere) ask();
+        hostWasHere = here;
+      }),
+    );
+    netTimer = setInterval(() => {
+      if (!synced) ask();
+    }, 1000);
+    ask();
+  }
+
+  // ---------- Canvas / layout ----------
+  function removeCanvas() {
+    if (!canvas) return;
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.remove();
+    canvas = null;
+  }
+
+  // (Re)build the canvas when the stage shape changes, e.g. after rotating the phone.
+  function ensureCanvas() {
+    if (canvas && (!container.clientWidth || !container.clientHeight)) return;
+    const next = buildLayout(container);
+    if (canvas && next.key === L.key) return;
+    removeCanvas();
+    L = next;
+    ({ canvas, ctx } = createHiDPICanvas(container, L.W, L.H));
+    canvas.style.touchAction = 'none';
+    canvas.style.userSelect = 'none';
+    canvas.style.webkitUserSelect = 'none';
+    canvas.addEventListener('pointerdown', onPointerDown);
+  }
 
   // ---------- Loop ----------
+  // Offline a frame is capped at 50 ms. Online the host must catch up after a background tab.
+  function advance(ts) {
+    if (!lastTime) lastTime = ts;
+    let rest = Math.min(online ? 1 : 0.05, Math.max(0, (ts - lastTime) / 1000));
+    lastTime = ts;
+    if (awaiting && ts - awaiting > 1500) awaiting = 0;
+    if (paused) return;
+    do {
+      const dt = Math.min(0.05, rest);
+      update(dt);
+      rest -= dt;
+      if (online) syncOut();
+    } while (rest > 0.001);
+  }
+
   function loop(ts) {
     rafId = requestAnimationFrame(loop);
-    if (!lastTime) lastTime = ts;
-    let dt = (ts - lastTime) / 1000;
-    lastTime = ts;
-    if (dt > 0.05) dt = 0.05;
-    if (!paused) update(dt);
+    advance(ts);
     render();
   }
 
   resetBoard();
   state = 'intro';
+  ensureCanvas();
+  if (online) startOnline();
+  window.addEventListener('keydown', onKeyDown);
+  const resizeObserver = new ResizeObserver(() => ensureCanvas());
+  resizeObserver.observe(container);
   rafId = requestAnimationFrame(loop);
 
   return {
@@ -1149,9 +1734,12 @@ export function mountLudoClub(container, { onScore = () => {}, getBest = () => 0
     },
     destroy() {
       cancelAnimationFrame(rafId);
-      canvas.removeEventListener('pointerdown', onPointerDown);
+      ticker?.terminate();
+      clearInterval(netTimer);
+      for (const off of unsubscribe) off();
+      resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
-      canvas.remove();
+      removeCanvas();
     },
   };
 }

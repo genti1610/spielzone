@@ -5,17 +5,30 @@
  * Logical coordinates stay `width` x `height`, while backing pixels scale by DPR.
  */
 export function createHiDPICanvas(container, width, height) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // Backing resolution follows the on-screen size, so upscaled canvases stay crisp.
+  const fit = Math.min(container.clientWidth / width, container.clientHeight / height) || 1;
+  const dpr = Math.min(Math.max((window.devicePixelRatio || 1) * fit, 1), 2.5);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   canvas.style.aspectRatio = `${width} / ${height}`;
+  canvas.style.setProperty('--ratio', String(width / height));
   canvas.dataset.logicalW = String(width);
   canvas.dataset.logicalH = String(height);
   container.appendChild(canvas);
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
   return { canvas, ctx, width, height, dpr };
+}
+
+/** True when the play area is clearly taller than wide (phone held upright). */
+export function isPortrait(container) {
+  return container.clientHeight > container.clientWidth * 1.15;
+}
+
+/** True on devices whose primary pointer is a finger. */
+export function isTouch() {
+  return window.matchMedia('(pointer: coarse)').matches;
 }
 
 /**
@@ -30,7 +43,7 @@ export function pointerToCanvas(e, canvas, logicalW, logicalH) {
 }
 
 /**
- * Draws a tactile 3D beveled block (great for Tetris, Block Blast, Bricks, Tiles, Walls).
+ * Draws a tactile 3D beveled block (great for falling pieces, block puzzles, Bricks, Tiles, Walls).
  */
 export function drawBevelBlock(ctx, x, y, w, h, color, radius = 5, elevation = 3) {
   // Contact drop shadow
@@ -67,7 +80,7 @@ export function drawBevelBlock(ctx, x, y, w, h, color, radius = 5, elevation = 3
 }
 
 /**
- * Draws a studio-lit 3D shaded sphere (great for Agar, Slither segments, Balls, Tokens).
+ * Draws a studio-lit 3D shaded sphere (great for cells, snake segments, Balls, Tokens).
  */
 export function draw3DSphere(ctx, x, y, r, baseColor, shadowOffset = 3) {
   if (r <= 0.5) return;
@@ -94,47 +107,137 @@ export function draw3DSphere(ctx, x, y, r, baseColor, shadowOffset = 3) {
   ctx.fill();
 }
 
+// Shared canvas UI tokens (the same values as styles.css).
+export const UI = {
+  well: '#0b0c0e',
+  surface: '#17191e',
+  raised: '#20232a',
+  text: '#eef0f5',
+  text2: '#a1a6b3',
+  text3: '#858b9a',
+  line: 'rgba(238, 240, 245, 0.08)',
+  lineStrong: 'rgba(238, 240, 245, 0.15)',
+  accent: '#56c2f0',
+  accentInk: '#07131a',
+  sans: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  mono: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+};
+
+/** Logical canvas units per CSS pixel, so text and radii keep their size on screen. */
+export function uiScale(ctx) {
+  const c = ctx.canvas;
+  const logical = Number(c.dataset?.logicalW);
+  if (!logical || !c.clientWidth) return 1;
+  return Math.min(2.4, Math.max(0.75, logical / c.clientWidth));
+}
+
+function wrapLines(ctx, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  // A line never ends on the separator dot.
+  return lines.map((l) => l.replace(/^· | ·$/g, ''));
+}
+
 /**
- * Draws a clean, machined dark overlay for Start / Game Over screens (no slop).
+ * The one overlay sheet for start and round-over screens: scrim, sheet, title, line, hint.
+ * The accent colour is reserved for a new record.
  */
-export function drawOverlayCard(ctx, W, H, { title, subtitle, hint, accent = '#56c2f0' }) {
-  ctx.fillStyle = 'rgba(10, 11, 14, 0.76)';
+export function drawOverlayCard(ctx, W, H, { title, subtitle, hint }) {
+  const u = uiScale(ctx);
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 9, 12, 0.72)';
   ctx.fillRect(0, 0, W, H);
 
-  const cardW = Math.min(360, W - 48);
-  const cardH = subtitle ? 164 : 136;
-  const cx = (W - cardW) / 2;
-  const cy = (H - cardH) / 2;
+  const cardW = Math.min(340 * u, W - 32 * u);
+  const textW = cardW - 40 * u;
+  const blocks = [
+    { text: title, size: 20, weight: 600, lh: 26, color: UI.text, gap: 0 },
+    { text: subtitle, size: 14, weight: 400, lh: 20, color: title === 'Neuer Rekord' ? UI.accent : UI.text2, gap: 8 },
+    { text: hint, size: 12, weight: 400, lh: 16, color: UI.text3, gap: 16 },
+  ].filter((b) => b.text);
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  let height = 48 * u;
+  for (const b of blocks) {
+    ctx.font = `${b.weight} ${b.size * u}px ${UI.sans}`;
+    b.lines = wrapLines(ctx, b.text, textW);
+    height += (b.gap + b.lines.length * b.lh) * u;
+  }
+  const x = (W - cardW) / 2;
+  const y = Math.max(8 * u, (H - height) / 2);
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 10;
+  ctx.fillStyle = UI.surface;
   ctx.beginPath();
-  ctx.roundRect(cx, cy + 6, cardW, cardH, 14);
+  ctx.roundRect(x, y, cardW, height, 16 * u);
   ctx.fill();
-
-  ctx.fillStyle = '#18191c';
-  ctx.beginPath();
-  ctx.roundRect(cx, cy, cardW, cardH, 14);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-  ctx.lineWidth = 1;
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = UI.lineStrong;
+  ctx.lineWidth = u;
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#ededef';
-  ctx.font = '600 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText(title, W / 2, cy + 46);
-
-  if (subtitle) {
-    ctx.fillStyle = accent;
-    ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(subtitle, W / 2, cy + 80);
+  ctx.textBaseline = 'middle';
+  let cursor = y + 24 * u;
+  for (const b of blocks) {
+    cursor += b.gap * u;
+    ctx.font = `${b.weight} ${b.size * u}px ${UI.sans}`;
+    ctx.fillStyle = b.color;
+    for (const line of b.lines) {
+      ctx.fillText(line, W / 2, cursor + (b.lh * u) / 2, textW);
+      cursor += b.lh * u;
+    }
   }
+  ctx.restore();
+}
 
-  if (hint) {
-    ctx.fillStyle = '#8e929c';
-    ctx.font = '400 13px system-ui, -apple-system, sans-serif';
-    ctx.fillText(hint, W / 2, cy + (subtitle ? 120 : 94));
+/**
+ * The one in-canvas touch key. Give a rect {x, y, w, h} or a circle {x, y, r}.
+ * `active` = held or selected, `enabled: false` greys the label.
+ */
+export function drawKey(ctx, b, label, { active = false, enabled = true, size } = {}) {
+  const u = uiScale(ctx);
+  const round = b.r !== undefined;
+  const cx = round ? b.x : b.x + b.w / 2;
+  const cy = round ? b.y : b.y + b.h / 2;
+  const radius = Math.min(12 * u, round ? b.r : b.h / 2);
+  const press = active && !round ? 2 * u : 0;
+  const path = (dy) => {
+    ctx.beginPath();
+    if (round) ctx.arc(b.x, b.y + dy, b.r, 0, Math.PI * 2);
+    else ctx.roundRect(b.x, b.y + dy, b.w, b.h, radius);
+  };
+  ctx.save();
+  if (!round) {
+    path(2 * u);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fill();
   }
-  ctx.textAlign = 'left';
+  path(press);
+  ctx.fillStyle = 'rgba(23, 25, 30, 0.86)';
+  ctx.fill();
+  if (active) {
+    ctx.fillStyle = 'rgba(86, 194, 240, 0.24)';
+    ctx.fill();
+  }
+  ctx.strokeStyle = active ? UI.accent : UI.lineStrong;
+  ctx.lineWidth = u;
+  ctx.stroke();
+  ctx.fillStyle = !enabled ? UI.text3 : active ? UI.accent : UI.text;
+  ctx.font = `700 ${(size || 13) * u}px ${UI.sans}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, cx, cy + press, (round ? b.r * 2 : b.w) - 8 * u);
+  ctx.restore();
 }

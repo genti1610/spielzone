@@ -1,28 +1,205 @@
 // Gravity Flip — 120Hz 2.5D extruded perspective corridor with coyote/buffer polarity switch & mid-air polarity rings
-import { createHiDPICanvas, drawBevelBlock, draw3DSphere, drawOverlayCard } from './engine.js';
+import { createHiDPICanvas, drawBevelBlock, draw3DSphere, drawOverlayCard, isPortrait, isTouch, drawKey } from './engine.js';
+
+// Pure rules (also used by the headless beatability check)
+export const GFLIP = {
+  FIXED_DT: 1 / 120,
+  FLOOR_H: 38,
+  SIZE: 28,
+  GRAVITY: 2720,
+  LAUNCH_VY: 268,
+  MAX_VY: 950,
+  COYOTE_TIME: 0.09,
+  BUFFER_TIME: 0.12,
+  START_SPEED: 298,
+  MAX_SPEED: 635,
+  HITBOX_INSET: 4,
+  WALL_W: 28,
+  GATE_W: 14,
+  RESTART_LOCK: 0.65,
+};
+
+export function gflipGeom(worldH, playerX) {
+  const minY = GFLIP.FLOOR_H;
+  const maxY = worldH - GFLIP.FLOOR_H - GFLIP.SIZE;
+  return { H: worldH, PX: playerX, MIN_Y: minY, MAX_Y: maxY, TRAVEL: maxY - minY };
+}
+
+/** Time a flip needs to travel from one rail to the other. */
+export function gflipCrossTime(geom) {
+  let y = 0;
+  let vy = GFLIP.LAUNCH_VY;
+  let t = 0;
+  while (y < geom.TRAVEL) {
+    vy = Math.min(GFLIP.MAX_VY, vy + GFLIP.GRAVITY * GFLIP.FIXED_DT);
+    y += vy * GFLIP.FIXED_DT;
+    t += GFLIP.FIXED_DT;
+  }
+  return t;
+}
+
+export function gflipSpeedAfter(speed, dt) {
+  return Math.min(GFLIP.MAX_SPEED, speed + dt * (8.5 + speed * 0.0085));
+}
+
+function launch(p, midAir) {
+  p.gravDir *= -1;
+  p.vy = p.gravDir * (midAir ? GFLIP.LAUNCH_VY * 1.15 : GFLIP.LAUNCH_VY);
+  p.grounded = false;
+  p.coyote = 0;
+  p.buffer = 0;
+}
+
+/** One physics step of the player core. Returns 'flip', 'airflip', 'land' or null. */
+export function gflipStepPlayer(p, geom, dt) {
+  let event = null;
+  if (p.grounded) p.coyote = GFLIP.COYOTE_TIME;
+  else p.coyote = Math.max(0, p.coyote - dt);
+
+  if (p.buffer > 0) {
+    p.buffer = Math.max(0, p.buffer - dt);
+    if (p.coyote > 0) {
+      launch(p, false);
+      event = 'flip';
+    } else if (p.air > 0) {
+      p.air -= 1;
+      launch(p, true);
+      event = 'airflip';
+    }
+  }
+
+  p.vy = Math.max(-GFLIP.MAX_VY, Math.min(GFLIP.MAX_VY, p.vy + p.gravDir * GFLIP.GRAVITY * dt));
+  p.y += p.vy * dt;
+
+  const wasGrounded = p.grounded;
+  if (p.y >= geom.MAX_Y) {
+    p.y = geom.MAX_Y;
+    p.vy = 0;
+    p.grounded = p.gravDir === 1;
+  } else if (p.y <= geom.MIN_Y) {
+    p.y = geom.MIN_Y;
+    p.vy = 0;
+    p.grounded = p.gravDir === -1;
+  } else {
+    p.grounded = false;
+  }
+  if (p.grounded && !wasGrounded) {
+    p.air = 0; // the backup charge only lasts until the next landing
+    event = 'land';
+  }
+  return event;
+}
+
+export function gflipHitsWall(y, w, geom) {
+  const l = geom.PX + GFLIP.HITBOX_INSET;
+  const r = geom.PX + GFLIP.SIZE - GFLIP.HITBOX_INSET;
+  return r > w.x && l < w.x + w.w && y + GFLIP.SIZE - GFLIP.HITBOX_INSET > w.y && y + GFLIP.HITBOX_INSET < w.y + w.h;
+}
+
+export function gflipTouchesRing(y, ring, geom) {
+  return Math.hypot(ring.x - (geom.PX + GFLIP.SIZE / 2), ring.y - (y + GFLIP.SIZE / 2)) <= ring.r + GFLIP.SIZE * 0.55;
+}
+
+/** Ring contact: flips in mid-air and leaves one backup flip. */
+export function gflipUseRing(p) {
+  if (p.grounded) {
+    p.air = Math.min(2, p.air + 1);
+    return false;
+  }
+  launch(p, true);
+  p.air = 1;
+  return true;
+}
+
+/** Builds the next obstacle pattern starting at world x. `speed` is in world px/s. */
+export function gflipMakePattern({ geom, speed, zone, count, lastSide, x, rand = Math.random }) {
+  const { FLOOR_H, WALL_W: wallW } = GFLIP;
+  const { H, TRAVEL } = geom;
+  const cross = gflipCrossTime(geom);
+  const diff = Math.min(1, (zone - 1) / 7);
+  const walls = [];
+  const coins = [];
+  const rings = [];
+  const wall = (wx, y, h, side) => walls.push({ x: wx, prevX: wx, y, w: wallW, h, side });
+  const coin = (cx, cy) => coins.push({ x: cx, prevX: cx, y: cy, r: 8.5 });
+  const ring = (rx, ry, r) => rings.push({ x: rx, prevX: rx, y: ry, r, phase: rand() * Math.PI * 2 });
+
+  // Staggered S-curve chicane with a mid-air polarity ring
+  if (count >= 3 && (count % 4 === 0 || (zone >= 2 && rand() < 0.34))) {
+    const entrySide = lastSide === 'top' ? 'bottom' : 'top';
+    const oppSide = entrySide === 'bottom' ? 'top' : 'bottom';
+    const h1 = Math.round(TRAVEL * 0.46);
+    wall(x, entrySide === 'top' ? FLOOR_H : H - FLOOR_H - h1, h1, entrySide);
+
+    const ringX = x + wallW + Math.max(86, Math.round(speed * 0.23));
+    const ringY = entrySide === 'bottom' ? H * 0.44 : H * 0.56;
+    ring(ringX, ringY, 17);
+
+    const secondX = ringX + Math.max(138, Math.round(speed * 0.38));
+    const h2 = Math.round(TRAVEL * 0.48);
+    wall(secondX, oppSide === 'top' ? FLOOR_H : H - FLOOR_H - h2, h2, oppSide);
+
+    const swoopY = entrySide === 'bottom' ? H - FLOOR_H - 36 : FLOOR_H + 36;
+    coin(secondX - 24, (ringY + swoopY) * 0.5);
+    coin(secondX + wallW * 0.5, swoopY);
+
+    const margin = Math.max(0.16, 0.34 - diff * 0.16);
+    const nextX = secondX + wallW + speed * (cross + margin) + (1 - diff * 0.4) * (40 + rand() * 95);
+    return { walls, coins, rings, nextX, lastSide: entrySide };
+  }
+
+  let side = lastSide;
+  let lead = 0;
+  if (zone >= 2 && rand() < Math.min(0.42, 0.16 + zone * 0.06)) {
+    // Two thin stubs, one on each rail: flip and be airborne while passing between them
+    const spread = Math.min(30, 8 + zone * 3);
+    const topH = 44 + Math.floor(rand() * spread);
+    const botH = 44 + Math.floor(rand() * spread);
+    const gateW = GFLIP.GATE_W;
+    lead = speed * 0.12;
+    wall(x + lead, FLOOR_H, topH, 'top');
+    wall(x + lead, H - FLOOR_H - botH, botH, 'bottom');
+    walls[0].w = gateW;
+    walls[1].w = gateW;
+    const centerY = (FLOOR_H + topH + (H - FLOOR_H - botH)) / 2;
+    if (rand() < 0.55) ring(x + lead + gateW * 0.5, centerY, 16);
+    else coin(x + lead + gateW * 0.5, centerY);
+  } else {
+    side = rand() < 0.72 ? (lastSide === 'top' ? 'bottom' : 'top') : lastSide;
+    const minH = Math.round(TRAVEL * 0.31);
+    const maxH = Math.round(TRAVEL * 0.56);
+    const h = minH + Math.floor(rand() * (maxH - minH + 1));
+    wall(x, side === 'top' ? FLOOR_H : H - FLOOR_H - h, h, side);
+    if (rand() < 0.8) coin(x + wallW * 0.5, side === 'top' ? H - FLOOR_H - 34 : FLOOR_H + 34);
+  }
+
+  const margin = Math.max(0.15, 0.34 - diff * 0.17);
+  const nextX = x + lead + wallW + speed * (cross + margin) + (1 - diff * 0.45) * (38 + rand() * 120);
+  return { walls, coins, rings, nextX, lastSide: side };
+}
 
 export function mountGravityFlip(container, { onScore, getBest, sound }) {
-  const W = 740;
-  const H = 400;
-  const FLOOR_H = 38;
+  const { FIXED_DT, FLOOR_H, BUFFER_TIME, START_SPEED, MAX_SPEED } = GFLIP;
   const DECK_DEPTH = 10; // 3D visible inner ceiling/floor perspective deck strip
   const EXTRUDE_X = 12;  // 3D extruded barrier side face width
-  const PLAYER_X = 136;
-  const PLAYER_SIZE = 28;
-  const MIN_Y = FLOOR_H;
-  const MAX_Y = H - FLOOR_H - PLAYER_SIZE;
-  const CORRIDOR_TRAVEL = MAX_Y - MIN_Y;
+  const PLAYER_SIZE = GFLIP.SIZE;
+  const touch = isTouch();
 
-  const FIXED_DT = 1 / 120;
-  const GRAVITY = 2720;
-  const LAUNCH_VY = 268;
-  const MAX_VY = 950;
-  const COYOTE_TIME = 0.09;
-  const BUFFER_TIME = 0.12;
-  const START_SPEED = 298;
-  const MAX_SPEED = 635;
-  const HITBOX_INSET = 4;
-  const FLIP_CROSS_TIME = 0.39;
+  // Layout (decided on mount and on every restart)
+  let canvas = null;
+  let ctx = null;
+  let CW = 0; // canvas logical size
+  let CH = 0;
+  let portrait = false;
+  let zoom = 1;
+  let originY = 0;
+  let W = 740; // visible corridor width in world units
+  let H = 400; // corridor height in world units
+  let PLAYER_X = 136;
+  let speedScale = 1;
+  let geom = gflipGeom(H, PLAYER_X);
+  let pad = null;
+  let padHeld = 0;
 
   const ZONES = [
     { name: 'Cryo', accent: '#5eead4', bgTop: '#0b1019', bgBot: '#101827', wall: '#f43f5e', wallSide: '#9f1239', wallCap: '#fda4af' },
@@ -31,16 +208,9 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     { name: 'Apex', accent: '#38bdf8', bgTop: '#09131d', bgBot: '#0f2133', wall: '#ef4444', wallSide: '#991b1b', wallCap: '#fca5a5' },
   ];
 
-  const { canvas, ctx } = createHiDPICanvas(container, W, H);
-
-  let y = MAX_Y;
-  let prevY = MAX_Y;
-  let vy = 0;
-  let gravDir = 1; // 1 = floor, -1 = ceiling
-  let grounded = true;
-  let coyoteTimer = COYOTE_TIME;
-  let bufferTimer = 0;
-  let airFlips = 0; // Granted by touching blue mid-air polarity ring pickups
+  // y, vy, gravDir (1 = floor, -1 = ceiling), grounded, coyote/buffer timers, backup air flips
+  const player = { y: 0, vy: 0, gravDir: 1, grounded: true, coyote: 0, buffer: 0, air: 0 };
+  let prevY = 0;
 
   let speed = START_SPEED;
   let distance = 0;
@@ -67,14 +237,47 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
   let started = false;
   let paused = false;
   let gameOver = false;
+  let deadTime = 0;
+  let banner = 0;
+  let bestAtStart = 0;
   let accumulator = 0;
   let rafId = 0;
   let lastTime = 0;
 
-  panels = Array.from({ length: 8 }, (_, i) => ({
-    x: i * 118,
-    w: 88,
-  }));
+  function setupLayout() {
+    const tall = isPortrait(container);
+    const cw = tall ? 400 : 740;
+    const ch = tall
+      ? Math.round(Math.min(780, Math.max(580, (400 * container.clientHeight) / Math.max(1, container.clientWidth))))
+      : 400;
+    if (canvas && cw === CW && ch === CH) return;
+    if (canvas) {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.remove();
+    }
+    portrait = tall;
+    CW = cw;
+    CH = ch;
+    H = tall ? 500 : 400;
+    zoom = tall ? Math.min(400 / 480, (CH - 190) / H) : 1;
+    W = CW / zoom;
+    PLAYER_X = tall ? 52 : 136;
+    // Slower corridor on the narrow view keeps the same time to react to what appears on screen
+    speedScale = tall ? 0.72 : 1;
+    geom = gflipGeom(H, PLAYER_X);
+    if (tall) {
+      const spare = CH - 56 - H * zoom;
+      const padH = Math.min(230, spare - 34);
+      originY = 56 + Math.max(0, (spare - padH - 34) / 2);
+      const padY = originY + H * zoom + 18;
+      pad = { x: 14, y: padY, w: CW - 28, h: padH };
+    } else {
+      originY = 0;
+      pad = null;
+    }
+    ({ canvas, ctx } = createHiDPICanvas(container, CW, CH));
+    canvas.addEventListener('pointerdown', onPointerDown);
+  }
 
   function spawnLandingDust(isCeiling, col = '#cbd5e1') {
     const baseY = isCeiling ? FLOOR_H : H - FLOOR_H;
@@ -99,25 +302,23 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
   }
 
   function queueFlip() {
+    if (paused) return;
     if (gameOver) {
-      restart();
+      if (deadTime >= GFLIP.RESTART_LOCK) {
+        sound.click();
+        restart();
+      }
       return;
     }
-    if (paused) return;
-    if (!started) started = true;
-    bufferTimer = BUFFER_TIME;
+    started = true;
+    player.buffer = BUFFER_TIME;
   }
 
-  function executeFlip(isMidAir = false) {
-    gravDir *= -1;
-    vy = gravDir * (isMidAir ? LAUNCH_VY * 1.15 : LAUNCH_VY);
-    grounded = false;
-    coyoteTimer = 0;
-    bufferTimer = 0;
+  function flipFeedback(midAir) {
     squashX = 0.76;
     squashY = 1.28;
-    if (isMidAir) {
-      spawnRingWave(PLAYER_X + PLAYER_SIZE * 0.5, y + PLAYER_SIZE * 0.5, '#38bdf8');
+    if (midAir) {
+      spawnRingWave(PLAYER_X + PLAYER_SIZE * 0.5, player.y + PLAYER_SIZE * 0.5, '#38bdf8');
       sound.powerup();
     } else {
       sound.jump();
@@ -126,113 +327,25 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
 
   function scheduleNextWall() {
     patternCount += 1;
-    const wallW = 28;
-    const diff = Math.min(1, (zone - 1) / 7);
-
-    // Advanced Gate Pattern with Blue Mid-Air Polarity Ring Pickup!
-    // Appears regularly from pattern 3 onward (and more frequently in higher zones)
-    const usePolarityRingPattern =
-      patternCount >= 3 && (patternCount % 4 === 0 || (zone >= 2 && Math.random() < 0.34));
-
-    if (usePolarityRingPattern) {
-      // Staggered S-curve chicane:
-      // 1) Entry barrier forces player off `entrySide` toward `oppositeSide`.
-      // 2) A Blue Mid-Air Polarity Ring sits right along the mid-corridor trajectory!
-      //    Touching it flips polarity mid-air (and/or arms a mid-air flip) to swoop back
-      //    under/over the staggered second barrier and sweep an arc of 3 golden orbs!
-      const entrySide = lastSide === 'top' ? 'bottom' : 'top';
-      const oppSide = entrySide === 'bottom' ? 'top' : 'bottom';
-      lastSide = entrySide;
-
-      const h1 = Math.round(CORRIDOR_TRAVEL * 0.46);
-      const y1 = entrySide === 'top' ? FLOOR_H : H - FLOOR_H - h1;
-      walls.push({ x: nextWallX, prevX: nextWallX, y: y1, w: wallW, h: h1, side: entrySide });
-
-      // Place blue polarity ring along the crossing arc past wall 1
-      const ringOffset = Math.max(86, Math.round(speed * 0.23));
-      const ringX = nextWallX + wallW + ringOffset;
-      const ringY = entrySide === 'bottom' ? H * 0.44 : H * 0.56;
-      polarityRings.push({
-        x: ringX,
-        prevX: ringX,
-        y: ringY,
-        r: 17,
-        phase: Math.random() * Math.PI * 2,
-      });
-
-      // Staggered second barrier on opposite side — placed far enough so both the immediate
-      // ring-assisted mid-air swoop AND a late rail-touch flip remain 100% clearable!
-      const secondX = ringX + Math.max(138, Math.round(speed * 0.38));
-      const h2 = Math.round(CORRIDOR_TRAVEL * 0.48);
-      const y2 = oppSide === 'top' ? FLOOR_H : H - FLOOR_H - h2;
-      walls.push({ x: secondX, prevX: secondX, y: y2, w: wallW, h: h2, side: oppSide });
-
-      // Rewarding coin arc along the mid-air flip swoop trajectory!
-      const swoopY = entrySide === 'bottom' ? H - FLOOR_H - 36 : FLOOR_H + 36;
-      coins.push({ x: secondX - 24, prevX: secondX - 24, y: (ringY + swoopY) * 0.5, r: 8.5 });
-      coins.push({ x: secondX + wallW * 0.5, prevX: secondX + wallW * 0.5, y: swoopY, r: 8.5 });
-
-      const reactionMargin = Math.max(0.16, 0.34 - diff * 0.16);
-      const minGap = speed * (FLIP_CROSS_TIME + reactionMargin);
-      nextWallX = secondX + wallW + minGap + (1 - diff * 0.4) * (40 + Math.random() * 95);
-      return;
-    }
-
-    const isDoubleGate = zone >= 2 && Math.random() < Math.min(0.42, 0.16 + zone * 0.06);
-    if (isDoubleGate) {
-      // Paired ceiling + floor gate with guaranteed passage + optional polarity ring inside!
-      const gapH = Math.max(114, 156 - zone * 7);
-      const topH = 44 + Math.floor(Math.random() * Math.max(12, H - FLOOR_H * 2 - gapH - 88));
-      const botY = FLOOR_H + topH + gapH;
-      const botH = H - FLOOR_H - botY;
-      walls.push({ x: nextWallX, prevX: nextWallX, y: FLOOR_H, w: wallW, h: topH, side: 'top' });
-      walls.push({ x: nextWallX, prevX: nextWallX, y: botY, w: wallW, h: botH, side: 'bottom' });
-
-      const centerGapY = FLOOR_H + topH + gapH * 0.5;
-      if (Math.random() < 0.55) {
-        polarityRings.push({
-          x: nextWallX + wallW * 0.5,
-          prevX: nextWallX + wallW * 0.5,
-          y: centerGapY,
-          r: 16,
-          phase: Math.random() * Math.PI * 2,
-        });
-      } else {
-        coins.push({ x: nextWallX + wallW * 0.5, prevX: nextWallX + wallW * 0.5, y: centerGapY, r: 8.5 });
-      }
-    } else {
-      const side = Math.random() < 0.72 ? (lastSide === 'top' ? 'bottom' : 'top') : lastSide;
-      lastSide = side;
-      const minH = Math.round(CORRIDOR_TRAVEL * 0.31);
-      const maxH = Math.round(CORRIDOR_TRAVEL * 0.56);
-      const wallH = minH + Math.floor(Math.random() * (maxH - minH + 1));
-      const wallY = side === 'top' ? FLOOR_H : H - FLOOR_H - wallH;
-      walls.push({ x: nextWallX, prevX: nextWallX, y: wallY, w: wallW, h: wallH, side });
-      if (Math.random() < 0.8) {
-        coins.push({
-          x: nextWallX + wallW * 0.5,
-          prevX: nextWallX + wallW * 0.5,
-          y: side === 'top' ? H - FLOOR_H - 34 : FLOOR_H + 34,
-          r: 8.5,
-        });
-      }
-    }
-
-    const reactionMargin = Math.max(0.15, 0.34 - diff * 0.17);
-    const minGap = speed * (FLIP_CROSS_TIME + reactionMargin);
-    const extraGap = (1 - diff * 0.45) * (38 + Math.random() * 120);
-    nextWallX += wallW + minGap + extraGap;
+    const next = gflipMakePattern({
+      geom,
+      speed: speed * speedScale,
+      zone,
+      count: patternCount,
+      lastSide,
+      x: nextWallX,
+    });
+    walls.push(...next.walls);
+    coins.push(...next.coins);
+    polarityRings.push(...next.rings);
+    lastSide = next.lastSide;
+    nextWallX = next.nextX;
   }
 
   function restart() {
-    y = MAX_Y;
-    prevY = MAX_Y;
-    vy = 0;
-    gravDir = 1;
-    grounded = true;
-    coyoteTimer = COYOTE_TIME;
-    bufferTimer = 0;
-    airFlips = 0;
+    setupLayout();
+    Object.assign(player, { y: geom.MAX_Y, vy: 0, gravDir: 1, grounded: true, coyote: GFLIP.COYOTE_TIME, buffer: 0, air: 0 });
+    prevY = geom.MAX_Y;
     speed = START_SPEED;
     distance = 0;
     prevDistance = 0;
@@ -247,19 +360,32 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     ringBursts = [];
     dust = [];
     trail = [];
+    panels = Array.from({ length: 8 }, (_, i) => ({ x: i * 118, w: 88 }));
     squashX = 1;
     squashY = 1;
     shake = 0;
-    nextWallX = W + 200;
+    banner = 0;
+    padHeld = 0;
+    nextWallX = W + 220;
     started = false;
     gameOver = false;
+    deadTime = 0;
     accumulator = 0;
+    bestAtStart = typeof getBest === 'function' ? getBest() : 0;
     for (let i = 0; i < 4; i++) scheduleNextWall();
     onScore(0);
   }
 
+  function addScore() {
+    const nextScore = Math.floor(distance / 25) + bonus;
+    if (nextScore !== score) {
+      score = nextScore;
+      onScore(score);
+    }
+  }
+
   function physicsStep(dt) {
-    prevY = y;
+    prevY = player.y;
     prevDistance = distance;
     for (const w of walls) w.prevX = w.x;
     for (const c of coins) c.prevX = c.x;
@@ -269,6 +395,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     squashX += (1 - squashX) * Math.min(1, dt * 17);
     squashY += (1 - squashY) * Math.min(1, dt * 17);
     shake = Math.max(0, shake - dt * 26);
+    padHeld = Math.max(0, padHeld - dt);
 
     for (let i = ringBursts.length - 1; i >= 0; i--) {
       const rb = ringBursts[i];
@@ -277,65 +404,31 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
       if (rb.life <= 0) ringBursts.splice(i, 1);
     }
 
+    if (gameOver) deadTime += dt;
     if (!started || gameOver) return;
 
-    speed = Math.min(MAX_SPEED, speed + dt * (8.5 + speed * 0.0085));
+    speed = gflipSpeedAfter(speed, dt);
     distance += speed * dt;
 
-    const prevZone = zone;
-    zone = 1 + Math.floor(score / 180);
-    if (zone > prevZone) sound.powerup();
-
-    const nextScore = Math.floor(distance / 25) + bonus;
-    if (nextScore !== score) {
-      score = nextScore;
-      onScore(score);
+    addScore();
+    banner = Math.max(0, banner - dt);
+    const nextZone = 1 + Math.floor(score / 180);
+    if (nextZone > zone) {
+      zone = nextZone;
+      banner = 1.7;
+      sound.powerup();
     }
 
-    if (grounded) coyoteTimer = COYOTE_TIME;
-    else coyoteTimer = Math.max(0, coyoteTimer - dt);
-
-    if (bufferTimer > 0) {
-      bufferTimer = Math.max(0, bufferTimer - dt);
-      if (coyoteTimer > 0) {
-        executeFlip(false);
-      } else if (airFlips > 0) {
-        airFlips -= 1;
-        executeFlip(true);
-      }
+    const event = gflipStepPlayer(player, geom, dt);
+    if (event === 'flip' || event === 'airflip') flipFeedback(event === 'airflip');
+    else if (event === 'land') {
+      squashX = 1.24;
+      squashY = 0.78;
+      spawnLandingDust(player.gravDir === -1);
+      sound.place();
     }
 
-    vy += gravDir * GRAVITY * dt;
-    if (vy > MAX_VY) vy = MAX_VY;
-    if (vy < -MAX_VY) vy = -MAX_VY;
-    y += vy * dt;
-
-    const wasGrounded = grounded;
-    if (y >= MAX_Y) {
-      y = MAX_Y;
-      vy = 0;
-      grounded = gravDir === 1;
-      if (grounded && !wasGrounded) {
-        squashX = 1.24;
-        squashY = 0.78;
-        spawnLandingDust(false);
-        sound.place();
-      }
-    } else if (y <= MIN_Y) {
-      y = MIN_Y;
-      vy = 0;
-      grounded = gravDir === -1;
-      if (grounded && !wasGrounded) {
-        squashX = 1.24;
-        squashY = 0.78;
-        spawnLandingDust(true);
-        sound.place();
-      }
-    } else {
-      grounded = false;
-    }
-
-    const dx = speed * dt;
+    const dx = speed * speedScale * dt;
     nextWallX -= dx;
     for (const p of panels) {
       p.x -= dx * 0.28;
@@ -355,17 +448,13 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
       trail[i].life -= dt;
       if (trail[i].life <= 0) trail.splice(i, 1);
     }
-    trail.push({ x: PLAYER_X, y, life: 0.14, maxLife: 0.14 });
-
-    const pL = PLAYER_X + HITBOX_INSET;
-    const pR = PLAYER_X + PLAYER_SIZE - HITBOX_INSET;
-    const pT = y + HITBOX_INSET;
-    const pB = y + PLAYER_SIZE - HITBOX_INSET;
+    trail.push({ x: PLAYER_X, y: player.y, life: 0.14, maxLife: 0.14 });
 
     for (let i = walls.length - 1; i >= 0; i--) {
       const w = walls[i];
-      if (pR > w.x && pL < w.x + w.w && pB > w.y && pT < w.y + w.h) {
+      if (gflipHitsWall(player.y, w, geom)) {
         gameOver = true;
+        deadTime = 0;
         shake = 11;
         sound.gameover();
         return;
@@ -374,24 +463,17 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     }
 
     const pCX = PLAYER_X + PLAYER_SIZE * 0.5;
-    const pCY = y + PLAYER_SIZE * 0.5;
+    const pCY = player.y + PLAYER_SIZE * 0.5;
 
-    // Blue Mid-Air Polarity Ring Pickups: touching in mid-air triggers an intentional mid-air polarity flip
-    // (or if grounded, arms an instant mid-air flip charge!)
+    // Mid-air polarity rings: flip on contact and grant one backup flip
     for (let i = polarityRings.length - 1; i >= 0; i--) {
       const r = polarityRings[i];
-      if (Math.hypot(r.x - pCX, r.y - pCY) <= r.r + PLAYER_SIZE * 0.55) {
+      if (gflipTouchesRing(player.y, r, geom)) {
         bonus += 20;
-        score = Math.floor(distance / 25) + bonus;
-        onScore(score);
+        addScore();
         spawnRingWave(r.x, r.y, '#38bdf8');
-        if (!grounded) {
-          // Immediately flip polarity mid-air AND keep 1 backup charge if tapped again!
-          executeFlip(true);
-        } else {
-          airFlips = Math.min(2, airFlips + 1);
-          sound.powerup();
-        }
+        if (gflipUseRing(player)) flipFeedback(true);
+        else sound.powerup();
         polarityRings.splice(i, 1);
       } else if (r.x < -40) {
         polarityRings.splice(i, 1);
@@ -402,8 +484,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
       const c = coins[i];
       if (Math.hypot(c.x - pCX, c.y - pCY) <= c.r + PLAYER_SIZE * 0.54) {
         bonus += 15;
-        score = Math.floor(distance / 25) + bonus;
-        onScore(score);
+        addScore();
         spawnRingWave(c.x, c.y, '#fbbf24');
         sound.score();
         coins.splice(i, 1);
@@ -464,7 +545,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     // Subtle machined hazard slits on front face
     ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     for (let sy = w.y + 10; sy < w.y + w.h - 10; sy += 14) {
-      ctx.fillRect(wx + 5, sy, w.w - 10, 3);
+      ctx.fillRect(wx + w.w * 0.2, sy, w.w * 0.6, 3);
     }
   }
 
@@ -534,11 +615,24 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
 
   function draw(alpha) {
     const zPal = ZONES[(zone - 1) % ZONES.length];
-    const interpY = prevY + (y - prevY) * alpha;
+    const interpY = prevY + (player.y - prevY) * alpha;
+    const { gravDir, grounded, air: airFlips } = player;
     const interpDist = prevDistance + (distance - prevDistance) * alpha;
 
     ctx.save();
-    if (shake > 0) {
+    if (portrait) {
+      ctx.fillStyle = '#0a0c11';
+      ctx.fillRect(0, 0, CW, CH);
+    }
+    ctx.save();
+    ctx.translate(0, originY);
+    ctx.scale(zoom, zoom);
+    if (portrait) {
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+    }
+    if (shake > 0 && !paused) {
       ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     }
 
@@ -647,8 +741,8 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     ctx.globalAlpha = 1;
 
     // Player Contact Shadow on nearest rail (floor or ceiling)
-    const distToFloor = MAX_Y - interpY;
-    const distToCeil = interpY - MIN_Y;
+    const distToFloor = geom.MAX_Y - interpY;
+    const distToCeil = interpY - geom.MIN_Y;
     if (distToFloor < 130) {
       const t = Math.max(0, 1 - distToFloor / 130);
       ctx.fillStyle = `rgba(0, 0, 0, ${(0.45 * t * t).toFixed(3)})`;
@@ -720,35 +814,74 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     ctx.closePath();
     ctx.fill();
 
-    // Top-left HUD on bevel rail
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
-    ctx.font = '600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`ZONE ${zone} · ${zPal.name.toUpperCase()}`, 16, 23);
+    ctx.restore(); // back to screen space
+    drawHud(zPal);
+    ctx.restore();
+  }
 
+  function drawHud(zPal) {
+    const { gravDir, air: airFlips } = player;
+    const size = portrait || touch ? 15 : 12.5;
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
+    ctx.font = `600 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`ZONE ${zone} · ${zPal.name.toUpperCase()}`, 16, portrait ? 28 : 23);
     if (airFlips > 0) {
       ctx.fillStyle = '#38bdf8';
-      ctx.fillText(`AIR-FLIP ×${airFlips}`, 175, 23);
+      ctx.fillText(`AIR-FLIP ×${airFlips}`, portrait ? 172 : 175, portrait ? 28 : 23);
     }
+    // Progress to the next zone
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    ctx.fillText(`${Math.round(speed / 9)} m/s`, CW - 16, portrait ? 28 : 23);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(16, portrait ? 38 : 29, 110, 3);
+    ctx.fillStyle = zPal.accent;
+    ctx.fillRect(16, portrait ? 38 : 29, Math.max(3, 110 * Math.min(1, (score - (zone - 1) * 180) / 180)), 3);
+
+    const centerY = originY + (H * zoom) / 2;
+    if (banner > 0 && !gameOver) {
+      ctx.globalAlpha = Math.min(1, banner * 2);
+      ctx.fillStyle = zPal.accent;
+      ctx.font = '600 20px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Zone ${zone} · ${zPal.name}`, CW / 2, originY + 74 * zoom + 16);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
+    }
+
+    const card = (opts) => {
+      // centre the card on the corridor, not on the whole canvas
+      const lift = Math.max(0, CH / 2 - centerY);
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 11, 14, 0.76)';
+      if (lift > 0) ctx.fillRect(0, CH - lift, CW, lift);
+      ctx.translate(0, -lift);
+      drawOverlayCard(ctx, CW, CH, opts);
+      ctx.restore();
+    };
 
     if (!started && !gameOver) {
       const best = typeof getBest === 'function' ? getBest() : 0;
-      drawOverlayCard(ctx, W, H, {
+      card({
         title: 'Gravity Flip',
-        subtitle: best > 0 ? `Rekord: ${best}` : 'Polarity Corridor',
-        hint: 'Leertaste / Klick = Schwerkraft wechseln · Blaue Ringe = Mid-Air Flip',
+        subtitle: best > 0 ? `Rekord: ${best}` : 'Blaue Ringe = Flip in der Luft',
+        hint: touch ? 'Tippen = Schwerkraft wechseln' : 'Leertaste oder Klick = Schwerkraft wechseln',
         accent: zPal.accent,
       });
     } else if (gameOver) {
-      const best = Math.max(score, typeof getBest === 'function' ? getBest() : 0);
-      drawOverlayCard(ctx, W, H, {
-        title: 'Kollision',
-        subtitle: `Score ${score} · Zone ${zone} · Best ${best}`,
-        hint: 'Leertaste oder Klick für Neustart',
+      card({
+        title: score > bestAtStart && bestAtStart > 0 ? 'Neuer Rekord' : 'Kollision',
+        subtitle: `${score} Punkte · Zone ${zone} · Rekord ${Math.max(score, bestAtStart)}`,
+        hint: deadTime >= GFLIP.RESTART_LOCK ? (touch ? 'Tippen für Neustart' : 'Leertaste oder Klick für Neustart') : ' ',
         accent: zPal.accent,
       });
     }
 
-    ctx.restore();
+    if (pad) {
+      const active = padHeld > 0;
+      drawKey(ctx, pad, `${gravDir === 1 ? '▲' : '▼'}  FLIP`, { active, size: 16 });
+    }
   }
 
   function loop(now) {
@@ -769,24 +902,26 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
   }
 
   const onKeyDown = (e) => {
-    if (e.repeat) return;
+    if (paused || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === ' ' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 's') {
       e.preventDefault();
       queueFlip();
-    } else if (gameOver && k === 'enter') {
+    } else if (gameOver && k === 'enter' && !e.target.closest?.('button')) {
       e.preventDefault();
-      restart();
+      queueFlip();
     }
   };
 
-  const onPointerDown = (e) => {
+  // The whole canvas is the flip button
+  function onPointerDown(e) {
     e.preventDefault();
+    if (paused) return;
+    padHeld = 0.12;
     queueFlip();
-  };
+  }
 
   window.addEventListener('keydown', onKeyDown);
-  canvas.addEventListener('pointerdown', onPointerDown);
 
   restart();
   rafId = requestAnimationFrame(loop);
@@ -795,7 +930,8 @@ export function mountGravityFlip(container, { onScore, getBest, sound }) {
     restart,
     setPaused: (v) => {
       paused = Boolean(v);
-      if (!paused) lastTime = 0;
+      if (paused) player.buffer = 0;
+      else lastTime = 0;
     },
     destroy: () => {
       cancelAnimationFrame(rafId);

@@ -1,45 +1,88 @@
 # SpielZone — Werbefreies Arcade-Studio
 
-Eine schnelle, moderne und 100 % werbefreie Browser-Spieleplattform – sofort spielbar ohne Tracking, Popups oder Build-Step.
+Werbefreie Browser-Spieleplattform: sofort spielbar, ohne Tracking, Popups oder Build-Step.
+Reines HTML, CSS und ES-Module ohne Abhängigkeiten.
 
-## Enthaltene Spiele (8)
-- **Neon Drift** (Original · Reflex) – 3-Spur-Runner mit Kombo-Orbs & Dash-Unverwundbarkeit
-- **Orbit Guard** (Original · Reflex) – 360°-Schild-Verteidigung gegen Meteoriten-Wellen
-- **Prism Breaker** (Original · Arcade) – Brick-Breaker mit Partikeln, Levels & Multiball
-- **Fusion 2048** (Open-Source-Style · Knobeln) – 2048 mit Undo (`Z`) und Swipe-Steuerung
-- **Gravity Flip** (Original · Arcade) – Schwerkraft-Runner durch Energietore
-- **Turbo Snake** (Open-Source-Style · Arcade) – Snake mit Portalen, Shift-Turbo & goldenen Bonus-Äpfeln
-- **Cyber Duel** (Original · 2-Spieler) – 1P gegen KI oder lokal zu zweit (`W`/`S` vs. `↑`/`↓`)
-- **Memory Pulse** (Original · Knobeln) – Licht- und Ton-Sequenzen mit steigendem Tempo
+## Enthaltene Spiele (20)
+
+| Kategorie | Spiele |
+| --- | --- |
+| Action & 3D | Kistenkampf 3D (Arena-Shooter) |
+| Party & Online | Wortagenten, Kritzelraten, Stadt Land Fluss |
+| Arena .io | Schlangenrevier, Snake Lab, Zellkampf |
+| Puzzle | Rasterbau, Stapelwerk, Signalfolge |
+| Brett & Karten | Schach (mit Computergegner oder zu zweit), Kartensturm, Ludo |
+| Arcade | Wüstensprint, Gravity Flip, Neon Drift, Prism Breaker, Orbit Guard, Turbo Snake, Cyber Duel |
+
+## Online spielen
+
+Spiele mit `online` in `js/games/index.js` haben im Player den Knopf "Online spielen" (Party-Spiele fragen
+direkt beim Öffnen). Wer den Raum erstellt, schickt den Link `#/<id>?room=CODE` weiter und startet.
+
+- `mode: 'game'`: echtes Mehrspieler-Spiel (Wortagenten, Kritzelraten, Stadt Land Fluss, Kistenkampf 3D, Schach,
+  Ludo, Kartensturm, Stapelwerk, Schlangenrevier, Snake Lab, Zellkampf, Cyber Duel). Die Spiellogik läuft im
+  Browser des Hosts; verlässt er den Raum, ist die Runde vorbei.
+- `mode: 'race'`: alle spielen für sich, eine Leiste zeigt die Punkte live (Rasterbau, Signalfolge, Wüstensprint,
+  Gravity Flip, Neon Drift, Prism Breaker, Orbit Guard, Turbo Snake).
+- Party-Spiele haben keinen Warteraum im Portal: der Raum startet sofort, der Startbildschirm des Spiels sammelt
+  die Mitspieler und bietet den Einladungslink (Ereignis `spielzone:invite`).
+
+Technik: `server/worker.js` (ein Durable Object pro Raum als reines Relais, keine Konten, keine Datenbank),
+`js/net/` (Verbindung, Warteraum, Punkteleiste). Höchstens 12 Personen pro Raum, Räume laufen nach 6 Stunden ab.
+
+## Portal
+
+- Suche, Kategorien, Favoriten, Zufallsspiel und Bestwerte (alles nur im `localStorage` des Geräts)
+- Jedes Spiel hat einen eigenen Link, z. B. `#/stapelwerk`. Die Zurück-Taste schließt das Spiel.
+- Am Smartphone: kompaktes Zweier-Raster und Vollbild-Player
+- Automatische Pause, sobald der Tab in den Hintergrund geht (nicht in Online-Räumen)
+- Zum Startbildschirm hinzufügbar (`manifest.webmanifest`, kein Service Worker, also nicht offline)
+
+Tasten im Player: `P` Pause, `Shift+R` Neustart, `Shift+F` Vollbild, `Shift+M` Ton, `Esc` Schließen.
+Im Katalog: `/` oder `⌘K` / `Ctrl K` für die Suche.
 
 ## Lokal starten
+
 ```bash
 cd ~/Projekte/Privat/spielzone
-python3 -m http.server 8080
+python3 -m http.server 8080        # ohne Online-Modus
+npx wrangler dev --port 8080       # mit Online-Modus
 ```
+
 Danach im Browser öffnen: http://localhost:8080
 
-## Auf Cloudflare Pages deployen
-Da SpielZone aus reinem HTML/CSS/ES-Modules besteht, brauchst du **keinen Build-Schritt**:
+## Deployen (Cloudflare Workers, statische Assets und Durable Object)
 
-1. Projekt-Ordner in ein Git-Repo pushen **oder** direkt per Wrangler deployen:
-   ```bash
-   npx wrangler pages deploy . --project-name=spielzone
-   ```
-2. Im Cloudflare-Dashboard: **Workers & Pages → Create → Pages** (bei Git-Deployment einfach Build Command leer lassen und Output Directory `.` setzen).
+Live: https://spielzone.islamapp.workers.dev. Ein Push auf `main` deployt automatisch.
+Manuell geht es mit:
 
-## Weitere Spiele hinzufügen (Eigenentwicklung oder Open Source)
-1. Neue Datei unter `js/games/<dein-spiel>.js` anlegen mit folgender Schnittstelle:
+```bash
+npx wrangler deploy
+```
+
+Die Konfiguration steht in `wrangler.jsonc`. `.assetsignore` hält Dateien, die nur ins Repo gehören
+(`docs/`, `*.md`, `server/`, Konfiguration), aus den ausgelieferten Dateien heraus.
+
+## Weitere Spiele hinzufügen
+
+1. Neue Datei `js/games/<dein-spiel>.js` mit dieser Schnittstelle anlegen:
+
    ```js
    export function mountDeinSpiel(container, { onScore, getBest, sound }) {
-     // Canvas oder iframe/DOM in container einhängen
+     // Canvas oder DOM in container einhängen
      return {
        restart() {},
-       setPaused(paused) {},
-       destroy() {},
+       setPaused(paused) {}, // wirklich anhalten, auch Timer
+       destroy() {},         // alle Listener, Timer, rAF und Observer entfernen
      };
    }
    ```
-2. In `js/games/index.js` importieren und dem Array `games` hinzufügen.
 
-*(Für Open-Source-Spiele unter MIT/BSD/Apache-Lizenz einfach einen Ordner `vendor/<spiel>/` anlegen und per `<iframe src="vendor/<spiel>/index.html" sandbox="allow-scripts allow-same-origin">` in `mount` einbinden.)*
+2. In `js/games/index.js` importieren, in `games` eintragen (`id` wird Teil der Adresse, nur `a-z`, `0-9`, `-`)
+   und in `js/games/covers.js` ein Cover ergänzen.
+
+Gemeinsame Helfer: `js/games/engine.js` (High-DPI-Canvas, Hochformat- und Touch-Erkennung) und `js/sound.js`.
+Die Tasten `P`, `Shift+R`, `Shift+F` und `Shift+M` gehören dem Portal und kommen im Spiel nicht an.
+
+*(Open-Source-Spiele unter MIT, BSD oder Apache-Lizenz lassen sich in `vendor/<spiel>/` ablegen und per
+`<iframe sandbox="allow-scripts allow-same-origin">` in `mount` einbinden.)*

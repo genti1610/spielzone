@@ -2,14 +2,21 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#111215">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Arcade">
   <title>Arcade</title>
   <meta name="description" content="Sofort spielbare Browser-Spiele ohne Werbung">
   <link rel="icon" href="assets/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="js/net/online.css">
 </head>
 <body>
   <header class="site-header">
@@ -20,6 +27,7 @@
 
       <nav id="category-tabs" class="category-tabs" role="tablist" aria-label="Kategorien">
         <button type="button" class="tab active" role="tab" aria-selected="true" tabindex="0" data-category="all">Alle</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="party">Party &amp; Online</button>
         <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="action">Action &amp; 3D</button>
         <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="arena">Arena .io</button>
         <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" data-category="puzzle">Puzzle</button>
@@ -34,11 +42,11 @@
             <circle cx="11" cy="11" r="8"/>
             <path d="m21 21-4.3-4.3"/>
           </svg>
-          <input id="search-input" type="search" placeholder="Suchen" aria-label="Spiele durchsuchen" autocomplete="off" spellcheck="false">
+          <input id="search-input" type="search" placeholder="Suchen" enterkeyhint="search" aria-label="Spiele durchsuchen" autocomplete="off" spellcheck="false">
           <kbd id="search-kbd" class="search-kbd" aria-hidden="true">⌘K</kbd>
         </div>
 
-        <button id="random-btn" class="btn btn-secondary" type="button">
+        <button id="random-btn" class="btn btn-secondary" type="button" aria-label="Zufälliges Spiel">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M16 3h5v5"/>
             <path d="M4 20 21 3"/>
@@ -60,8 +68,8 @@
     <section id="catalog" aria-label="Spielekatalog">
       <div id="game-grid" class="game-grid"></div>
       <div id="empty-state" class="empty-state hidden">
-        <p class="empty-title">Keine Spiele gefunden</p>
-        <p class="empty-copy">Passe den Suchbegriff an oder wähle eine andere Kategorie</p>
+        <p id="empty-title" class="empty-title">Keine Spiele gefunden</p>
+        <p id="empty-copy" class="empty-copy">Passe den Suchbegriff an oder wähle eine andere Kategorie</p>
         <button id="reset-filters-btn" class="btn btn-secondary" type="button">Filter zurücksetzen</button>
       </div>
     </section>
@@ -75,19 +83,22 @@
           <span id="player-badge" class="player-meta">Arcade</span>
         </div>
 
-        <div class="player-hud" aria-live="polite">
+        <div class="player-hud">
           <div class="hud-stat">
-            <span class="hud-label">Score</span>
+            <span class="hud-label">Punkte</span>
             <strong id="hud-score">0</strong>
           </div>
           <span class="hud-sep" aria-hidden="true"></span>
           <div class="hud-stat">
-            <span class="hud-label">Best</span>
+            <span class="hud-label">Rekord</span>
             <strong id="hud-best">0</strong>
           </div>
         </div>
 
         <div class="player-controls">
+          <button id="player-online-btn" class="btn btn-icon hidden" type="button" aria-pressed="false" aria-label="Online spielen" title="Online spielen">
+            <span class="icon-slot" aria-hidden="true"></span>
+          </button>
           <button id="player-fav-btn" class="btn btn-icon" type="button" aria-pressed="false" aria-label="Favorit" title="Favorit">
             <span class="icon-slot" aria-hidden="true"></span>
           </button>
@@ -122,7 +133,7 @@
         </div>
       </header>
 
-      <div id="player-stage" class="player-stage">
+      <div id="player-stage" class="player-stage" tabindex="-1" autofocus>
         <div id="game-mount" class="game-mount"></div>
         <div id="pause-overlay" class="pause-overlay hidden" role="status">
           <div class="pause-panel">
@@ -130,6 +141,10 @@
             <div class="pause-actions">
               <button id="resume-btn" class="btn btn-primary" type="button">Weiterspielen</button>
               <button id="pause-restart-btn" class="btn btn-secondary" type="button">Neu starten</button>
+            </div>
+            <div class="pause-actions pause-extra">
+              <button id="pause-fav-btn" class="btn btn-secondary" type="button" aria-pressed="false">Favorit</button>
+              <button id="pause-fullscreen-btn" class="btn btn-secondary" type="button">Vollbild</button>
             </div>
           </div>
         </div>

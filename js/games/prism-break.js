@@ -1,20 +1,33 @@
 // Prism Breaker — 480Hz sub-stepped circle-vs-rounded-AABB physics, paddle English/Magnus spin, 3D bricks & twin lasers
-import { createHiDPICanvas, pointerToCanvas, drawBevelBlock, draw3DSphere, drawOverlayCard } from './engine.js';
+import {
+  createHiDPICanvas,
+  pointerToCanvas,
+  drawBevelBlock,
+  draw3DSphere,
+  drawOverlayCard,
+  isPortrait,
+  isTouch,
+} from './engine.js';
 
 export function mountPrismBreak(container, { onScore, getBest, sound }) {
-  const W = 740;
-  const H = 480;
-  const WALL_L = 16;
-  const WALL_R = W - 16;
-  const WALL_T = 40;
-  const PADDLE_Y = H - 36;
+  // Layout values are (re)computed by setupCanvas(): landscape for desktop, tall field for phones.
+  let W = 740;
+  let H = 480;
+  let WALL_L = 16;
+  let WALL_R = W - 16;
+  let WALL_T = 40;
+  let PADDLE_Y = H - 36;
+  let BALL_R = 7.5;
+  let portrait = false;
   const PADDLE_H = 14;
+  const MIN_VY = 0.22; // share of total speed that always stays vertical (no endless side-to-side loops)
 
   const FIXED_DT = 1 / 120;
   const SUBSTEPS = 4; // 480Hz continuous collision precision
   const MAGNUS_K = 48; // Subtle curved flight when English spin is imparted
 
-  const { canvas, ctx } = createHiDPICanvas(container, W, H);
+  let canvas = null;
+  let ctx = null;
 
   // 6 Handcrafted Level Architectures: .=empty, 1=1hp, 2=2hp, 3=3hp, X=TNT, S=Steel bumper
   const LEVELS = [
@@ -68,7 +81,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     ],
   ];
 
-  const LEVEL_NAMES = ['Prism Arch', 'Bumper Vault', 'Chain Reactor', 'Twin Towers', 'Diamond Matrix', 'Citadel'];
+  const LEVEL_NAMES = ['Prismenbogen', 'Prellkammer', 'Kettenreaktor', 'Zwillingstürme', 'Diamantraster', 'Zitadelle'];
   const ROW_COLORS = ['#f43f5e', '#fb923c', '#fbbf24', '#5eead4', '#38bdf8', '#a78bfa'];
 
   let paddleX = W * 0.5;
@@ -76,7 +89,8 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
   let targetPointerX = null;
   let paddleVx = 0;
   let paddleW = 118;
-  const basePaddleW = 118;
+  let basePaddleW = 118;
+  let widePaddleW = 174;
 
   let wideTimer = 0;
   let laserTimer = 0;
@@ -102,6 +116,10 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
   let accumulator = 0;
   let rafId = 0;
   let lastTime = 0;
+  let stallTime = 0;
+  let overTime = 0;
+  let banner = null; // { title, sub, t }
+  let drag = null; // active touch drag { id, x, moved, start }
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -115,12 +133,13 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     const layout = LEVELS[(lvl - 1) % LEVELS.length];
     const extraHp = Math.floor((lvl - 1) / LEVELS.length);
     const cols = 10;
-    const pad = 7;
-    const arenaInnerW = WALL_R - WALL_L - 28;
+    const pad = portrait ? 4 : 7;
+    const inset = portrait ? 8 : 14;
+    const arenaInnerW = WALL_R - WALL_L - inset * 2;
     const bw = (arenaInnerW - pad * (cols - 1)) / cols;
-    const bh = 23;
-    const startX = WALL_L + 14;
-    const startY = WALL_T + 20;
+    const bh = portrait ? 26 : 23;
+    const startX = WALL_L + inset;
+    const startY = WALL_T + (portrait ? 54 : 20);
 
     layout.forEach((rowStr, r) => {
       for (let c = 0; c < rowStr.length; c++) {
@@ -152,25 +171,28 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
   }
 
   function baseBallSpeed() {
-    return Math.min(620, 355 * Math.pow(1.075, level - 1));
+    return Math.min(620, (portrait ? 385 : 355) * Math.pow(1.075, level - 1));
   }
 
   function resetBall() {
     launched = false;
     combo = 0;
+    stallTime = 0;
+    powerups = [];
+    lasers = [];
     const sp = baseBallSpeed();
     const dir = Math.random() < 0.5 ? 1 : -1;
     const ang = -Math.PI * 0.5 + dir * 0.36;
     balls = [
       {
         x: paddleX,
-        y: PADDLE_Y - 10,
+        y: PADDLE_Y - BALL_R - 1,
         prevX: paddleX,
-        prevY: PADDLE_Y - 10,
+        prevY: PADDLE_Y - BALL_R - 1,
         vx: Math.cos(ang) * sp,
         vy: Math.sin(ang) * sp,
         spin: 0,
-        r: 7.5,
+        r: BALL_R,
         trail: [],
       },
     ];
@@ -231,6 +253,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
   function damageBrickAtIndex(idx, hitX, hitY) {
     const br = bricks[idx];
     if (!br) return;
+    if (br.type !== 'steel') stallTime = 0;
     if (br.type === 'steel') {
       br.flash = 1;
       burst(hitX, hitY, '#cbd5e1', 5);
@@ -281,7 +304,46 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     return count;
   }
 
+  function setupCanvas() {
+    portrait = isPortrait(container);
+    const w = portrait ? 420 : 740;
+    const h = portrait
+      ? Math.round(clamp((420 * container.clientHeight) / Math.max(1, container.clientWidth), 560, 780))
+      : 480;
+    if (canvas && w === W && h === H) return;
+    unbindCanvas();
+    W = w;
+    H = h;
+    WALL_L = portrait ? 8 : 16;
+    WALL_R = W - WALL_L;
+    WALL_T = portrait ? 44 : 40;
+    PADDLE_Y = H - (portrait ? 92 : 36);
+    BALL_R = portrait ? 8 : 7.5;
+    basePaddleW = portrait ? 92 : 118;
+    widePaddleW = portrait ? 140 : 174;
+    ({ canvas, ctx } = createHiDPICanvas(container, W, H));
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+  }
+
+  function unbindCanvas() {
+    if (!canvas) return;
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('pointerup', onPointerUp);
+    canvas.removeEventListener('pointercancel', onPointerCancel);
+    canvas.remove();
+    canvas = null;
+  }
+
   function restart() {
+    setupCanvas();
+    drag = null;
+    banner = null;
+    overTime = 0;
+    shake = 0;
     score = 0;
     level = 1;
     lives = 3;
@@ -303,11 +365,11 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
   }
 
   function launchOrFire() {
+    if (paused) return;
     if (gameOver) {
-      restart();
+      if (overTime > 0.6) restart();
       return;
     }
-    if (paused) return;
     showIntro = false;
     if (!launched) {
       launched = true;
@@ -388,18 +450,25 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
       if (p.life <= 0) particles.splice(i, 1);
     }
 
-    if (gameOver) return;
+    if (banner) {
+      banner.t -= dt;
+      if (banner.t <= 0) banner = null;
+    }
+    if (gameOver) {
+      overTime += dt;
+      return;
+    }
 
-    if (wideTimer > 0) {
+    if (wideTimer > 0 && launched) {
       wideTimer = Math.max(0, wideTimer - dt);
     }
-    const desiredW = wideTimer > 0 ? 174 : basePaddleW;
+    const desiredW = wideTimer > 0 ? widePaddleW : basePaddleW;
     paddleW += (desiredW - paddleW) * Math.min(1, dt * 14);
 
-    if (laserTimer > 0) {
+    if (laserTimer > 0 && launched) {
       laserTimer = Math.max(0, laserTimer - dt);
       laserFireCooldown = Math.max(0, laserFireCooldown - dt);
-      if (launched && laserFireCooldown <= 0) {
+      if (laserFireCooldown <= 0) {
         fireTwinLasers();
       }
     }
@@ -426,6 +495,21 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
         balls[0].prevY = balls[0].y;
       }
       return;
+    }
+
+    // Safety net: nothing useful was touched for a while (steel loop), so bend the flight path
+    stallTime += dt;
+    if (stallTime > 9) {
+      stallTime = 0;
+      for (const b of balls) {
+        const turn = (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.25);
+        const c = Math.cos(turn);
+        const s = Math.sin(turn);
+        const vx = b.vx * c - b.vy * s;
+        b.vy = b.vx * s + b.vy * c;
+        b.vx = vx;
+        b.spin = 0;
+      }
     }
 
     // Falling powerup capsules
@@ -461,7 +545,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
                 vx: Math.cos(baseA + da) * sp,
                 vy: -Math.abs(Math.sin(baseA + da) * sp) - 60,
                 spin: -src.spin * 0.6,
-                r: 7.5,
+                r: BALL_R,
                 trail: [],
               });
             }
@@ -553,6 +637,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
           // Impart spin proportional to paddle lateral velocity + edge slice
           b.spin = clamp(b.spin * 0.3 + paddleVx * 0.0075 + hitNorm * 0.95, -4.5, 4.5);
           combo = 0;
+          stallTime = 0;
           sound.click();
         }
 
@@ -588,16 +673,15 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
             b.vy -= 2 * vn * bestCol.ny;
           }
 
-          // Prevent infinite ultra-flat horizontal wall bounces
-          const curSp = Math.hypot(b.vx, b.vy);
-          if (Math.abs(b.vy) < curSp * 0.19) {
-            const signY = b.vy >= 0 ? 1 : -1;
-            b.vy = signY * curSp * 0.2;
-            const signX = b.vx >= 0 ? 1 : -1;
-            b.vx = signX * Math.sqrt(Math.max(1, curSp * curSp - b.vy * b.vy));
-          }
-
           damageBrickAtIndex(bestIdx, bestCol.cx, bestCol.cy);
+        }
+
+        // 6. Never let spin or a glancing hit flatten the flight into a horizontal loop
+        const curSp = Math.hypot(b.vx, b.vy);
+        if (Math.abs(b.vy) < curSp * MIN_VY) {
+          b.vy = (b.vy >= 0 ? 1 : -1) * curSp * MIN_VY;
+          b.vx = (b.vx >= 0 ? 1 : -1) * Math.sqrt(Math.max(1, curSp * curSp - b.vy * b.vy));
+          b.spin *= 0.6;
         }
       }
 
@@ -605,6 +689,17 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     }
 
     balls = alive;
+    // A cleared field wins even if the last ball drops in the same step
+    if (remainingBreakable() === 0) {
+      level += 1;
+      score += 250 * level;
+      onScore(score);
+      sound.powerup();
+      buildLevel(level);
+      resetBall();
+      banner = { title: `Stufe ${level}`, sub: LEVEL_NAMES[(level - 1) % LEVEL_NAMES.length], t: 1.8 };
+      return;
+    }
     if (balls.length === 0) {
       lives -= 1;
       wideTimer = 0;
@@ -616,16 +711,6 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
         sound.hit();
         resetBall();
       }
-      return;
-    }
-
-    if (remainingBreakable() === 0) {
-      level += 1;
-      score += 250 * level;
-      onScore(score);
-      sound.powerup();
-      buildLevel(level);
-      resetBall();
     }
   }
 
@@ -666,7 +751,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     const interpPX = prevPaddleX + (paddleX - prevPaddleX) * alpha;
 
     ctx.save();
-    if (shake > 0) {
+    if (shake > 0 && !paused) {
       ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     }
 
@@ -708,10 +793,11 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
         // Warning stripes + TNT badge
         ctx.fillStyle = 'rgba(10, 12, 18, 0.82)';
         ctx.beginPath();
-        ctx.roundRect(br.x + 10, br.y + 4, br.w - 20, br.h - 8, 3);
+        const tx = portrait ? 3 : 10;
+        ctx.roundRect(br.x + tx, br.y + 4, br.w - tx * 2, br.h - 8, 3);
         ctx.fill();
         ctx.fillStyle = '#fde047';
-        ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.font = `800 ${portrait ? 13 : 10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('TNT', br.x + br.w * 0.5, br.y + br.h * 0.5 + 0.5);
@@ -756,13 +842,13 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     ctx.globalAlpha = 1;
 
     // 3D Falling Powerup Capsules
-    const pColors = { laser: '#f43f5e', multi: '#38bdf8', wide: '#5eead4', life: '#4ade80' };
+    const pColors = { laser: '#f43f5e', multi: '#38bdf8', wide: '#56c2f0', life: '#4ade80' };
     const pLabels = { laser: 'LSR', multi: '×3', wide: '↔', life: '+1' };
     for (const p of powerups) {
       const py = p.prevY + (p.y - p.prevY) * alpha;
-      drawBevelBlock(ctx, p.x - 16, py - 10, 32, 20, pColors[p.kind], 6, 3);
+      drawBevelBlock(ctx, p.x - 19, py - 11, 38, 22, pColors[p.kind], 6, 3);
       ctx.fillStyle = '#090d14';
-      ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(pLabels[p.kind], p.x, py + 0.5);
@@ -782,7 +868,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     }
 
     // 3D Beveled Paddle + Optional Twin Laser Turrets
-    const pCol = laserTimer > 0 ? '#f43f5e' : wideTimer > 0 ? '#5eead4' : '#cbd5e1';
+    const pCol = laserTimer > 0 ? '#f43f5e' : wideTimer > 0 ? '#56c2f0' : '#cbd5e1';
     if (laserTimer > 0) {
       const tOff = paddleW * 0.37;
       drawBevelBlock(ctx, interpPX - tOff - 4, PADDLE_Y - 6, 8, 8, '#94a3b8', 2, 0);
@@ -790,7 +876,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     }
     drawBevelBlock(ctx, interpPX - paddleW * 0.5, PADDLE_Y, paddleW, PADDLE_H, pCol, 7, 4);
     // Glowing core emitter strip on paddle
-    ctx.fillStyle = laserTimer > 0 ? '#fecdd3' : '#5eead4';
+    ctx.fillStyle = laserTimer > 0 ? '#fecdd3' : '#56c2f0';
     ctx.beginPath();
     ctx.roundRect(interpPX - paddleW * 0.24, PADDLE_Y + 4.5, paddleW * 0.48, 3.5, 2);
     ctx.fill();
@@ -804,7 +890,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
       for (let i = 0; i < b.trail.length; i++) {
         const tr = b.trail[i];
         ctx.globalAlpha = ((i + 1) / b.trail.length) * 0.28;
-        ctx.fillStyle = spinGlow > 0.35 ? '#a78bfa' : '#5eead4';
+        ctx.fillStyle = spinGlow > 0.35 ? '#a78bfa' : '#56c2f0';
         ctx.beginPath();
         ctx.arc(tr.x, tr.y, b.r * (0.4 + 0.45 * (i / b.trail.length)), 0, Math.PI * 2);
         ctx.fill();
@@ -824,46 +910,61 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
 
     // Top Frame HUD
     const archName = LEVEL_NAMES[(level - 1) % LEVEL_NAMES.length];
+    const hudY = WALL_T / 2 + 5;
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`LVL ${level} · ${archName.toUpperCase()}`, 20, 25);
+    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`STUFE ${level} · ${archName.toUpperCase()}`, 16, hudY);
 
-    if (laserTimer > 0) {
-      ctx.fillStyle = '#fda4af';
-      ctx.fillText(`TWIN-LASER ${laserTimer.toFixed(1)}s`, 255, 25);
-    } else if (wideTimer > 0) {
-      ctx.fillStyle = '#5eead4';
-      ctx.fillText(`BREIT ${wideTimer.toFixed(1)}s`, 255, 25);
+    const buff = laserTimer > 0 ? `LASER ${Math.ceil(laserTimer)}s` : wideTimer > 0 ? `BREIT ${Math.ceil(wideTimer)}s` : '';
+    if (buff) {
+      ctx.fillStyle = laserTimer > 0 ? '#fda4af' : '#56c2f0';
+      ctx.textAlign = 'center';
+      if (portrait) ctx.fillText(buff, W / 2, PADDLE_Y + 48);
+      else ctx.fillText(buff, 300, hudY);
+      ctx.textAlign = 'left';
     }
 
     // 3D Sphere Life Indicators
     for (let i = 0; i < lives; i++) {
-      draw3DSphere(ctx, W - 28 - i * 18, 20, 5.5, '#f43f5e', 1.5);
+      draw3DSphere(ctx, W - 24 - i * 18, WALL_T / 2, 6, '#f43f5e', 1.5);
     }
 
+    if (banner && !gameOver) {
+      ctx.globalAlpha = Math.min(1, banner.t * 2);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = '600 26px system-ui, -apple-system, sans-serif';
+      ctx.fillText(banner.title, W / 2, H * 0.55);
+      ctx.fillStyle = '#56c2f0';
+      ctx.font = '500 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(banner.sub, W / 2, H * 0.55 + 28);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
+    }
+
+    const touch = isTouch();
     if (!launched && !gameOver) {
       if (showIntro) {
         const best = typeof getBest === 'function' ? getBest() : 0;
         drawOverlayCard(ctx, W, H, {
           title: 'Prism Breaker',
-          subtitle: best > 0 ? `Rekord: ${best}` : `Level 1 · ${archName}`,
-          hint: 'Maus / ← → bewegen (Schwung gibt Spin!) · Klick / Space = Start',
-          accent: '#5eead4',
+          subtitle: best > 0 ? `Rekord: ${best.toLocaleString('de-DE')}` : `Stufe 1 · ${archName}`,
+          hint: touch ? 'Ziehen bewegt · Tippen startet den Ball' : 'Maus oder ← → · Klick oder Leertaste',
+          accent: '#56c2f0',
         });
       } else {
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-        ctx.font = '500 13.5px system-ui, -apple-system, sans-serif';
-        ctx.fillText('Klick oder Leertaste zum Abschuss', W * 0.5, H - 72);
+        ctx.font = '500 14px system-ui, -apple-system, sans-serif';
+        ctx.fillText(touch ? 'Tippen zum Abschuss' : 'Klick oder Leertaste zum Abschuss', W * 0.5, PADDLE_Y - 40);
         ctx.textAlign = 'left';
       }
     } else if (gameOver) {
-      const best = Math.max(score, typeof getBest === 'function' ? getBest() : 0);
       drawOverlayCard(ctx, W, H, {
-        title: 'Game Over',
-        subtitle: `Score ${score} · Level ${level} · Best ${best}`,
-        hint: 'Leertaste oder Klick für Neustart',
-        accent: '#5eead4',
+        title: 'Runde vorbei',
+        subtitle: `${score.toLocaleString('de-DE')} Punkte · Stufe ${level}`,
+        hint: touch ? 'Tippen für Neustart' : 'Klick oder Leertaste für Neustart',
+        accent: '#56c2f0',
       });
     }
 
@@ -887,18 +988,65 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     rafId = requestAnimationFrame(loop);
   }
 
+  const clampPaddle = (x) => clamp(x, WALL_L + paddleW * 0.5 + 2, WALL_R - paddleW * 0.5 - 2);
+
+  // Mouse: paddle follows the cursor. Finger/pen: relative drag, so the thumb never covers the paddle.
   const onPointerMove = (e) => {
-    const pt = pointerToCanvas(e, canvas, W, H);
-    targetPointerX = clamp(pt.x, WALL_L + paddleW * 0.5 + 2, WALL_R - paddleW * 0.5 - 2);
+    if (paused) return;
+    if (e.pointerType === 'mouse') {
+      targetPointerX = clampPaddle(pointerToCanvas(e, canvas, W, H).x);
+      return;
+    }
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    drag.x = e.clientX;
+    drag.moved += Math.abs(dx);
+    const scale = W / Math.max(1, canvas.getBoundingClientRect().width);
+    targetPointerX = clampPaddle((targetPointerX ?? paddleX) + dx * scale * 1.35);
   };
 
   const onPointerDown = (e) => {
     e.preventDefault();
-    onPointerMove(e);
-    launchOrFire();
+    if (paused) return;
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      onPointerMove(e);
+      launchOrFire();
+      return;
+    }
+    // A second finger while dragging fires/launches straight away
+    if (drag) {
+      launchOrFire();
+      return;
+    }
+    drag = { id: e.pointerId, x: e.clientX, moved: 0, start: performance.now() };
+    targetPointerX = paddleX;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already gone */
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const tap = drag.moved < 10 && performance.now() - drag.start < 400;
+    drag = null;
+    if (tap) launchOrFire();
+  };
+
+  const onPointerCancel = (e) => {
+    if (drag && e.pointerId === drag.id) drag = null;
+  };
+
+  const onBlur = () => {
+    keys.left = false;
+    keys.right = false;
+    drag = null;
   };
 
   const onKeyDown = (e) => {
+    if (paused) return;
     const k = e.key.toLowerCase();
     if (k === 'arrowleft' || k === 'a') {
       e.preventDefault();
@@ -921,10 +1069,9 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     if (k === 'arrowright' || k === 'd') keys.right = false;
   };
 
-  canvas.addEventListener('pointermove', onPointerMove);
-  canvas.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
 
   restart();
   rafId = requestAnimationFrame(loop);
@@ -934,18 +1081,17 @@ export function mountPrismBreak(container, { onScore, getBest, sound }) {
     setPaused: (v) => {
       paused = Boolean(v);
       if (paused) {
-        keys.left = false;
-        keys.right = false;
+        onBlur();
       } else {
         lastTime = 0;
       }
     },
     destroy: () => {
       cancelAnimationFrame(rafId);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerdown', onPointerDown);
+      unbindCanvas();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     },
   };
 }
