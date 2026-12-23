@@ -135,7 +135,7 @@ export const games = [
     id: 'schlangenrevier',
     cover: 'assets/covers/schlangenrevier.webp',
     title: 'Snake Fight',
-    subtitle: 'Snake Fight',
+    subtitle: 'Riesige Arena, 150 Bots, ein Fehler reicht',
     subtitleEn: 'Huge arena, 150 bots, one mistake is enough',
     tone: ['#0e3a38', '#7fdccd'],
     category: 'arena',
