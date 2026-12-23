@@ -1,1097 +1,657 @@
-// Prism Breaker — 480Hz sub-stepped circle-vs-rounded-AABB physics, paddle English/Magnus spin, 3D bricks & twin lasers
-import {
-  createHiDPICanvas,
-  pointerToCanvas,
-  drawBevelBlock,
-  draw3DSphere,
-  drawOverlayCard,
-  isPortrait,
-  isTouch,
-} from './engine.js';
+// Prism Breaker: screens, input, sound and progress. The rules are in prism/sim.js, the levels in prism/levels.js, the picture in prism/view.js.
+import { createSim, offerUpgrades, rng, DIFFS, DT, POWERS, UPGRADES, W } from './prism/sim.js';
+import { LEVELS, WORLDS, PER_WORLD, runStage } from './prism/levels.js';
+import { createView } from './prism/view.js';
+import { createBot } from './prism/bot.js';
+import { LOOKS } from './prism/look.js';
+import { CSS } from './prism/style.js';
+import { svg } from './prism/icons.js';
 
-export function mountPrismBreak(container, { onScore, getBest, sound }) {
-  // Layout values are (re)computed by setupCanvas(): landscape for desktop, tall field for phones.
-  let W = 740;
-  let H = 480;
-  let WALL_L = 16;
-  let WALL_R = W - 16;
-  let WALL_T = 40;
-  let PADDLE_Y = H - 36;
-  let BALL_R = 7.5;
-  let portrait = false;
-  const PADDLE_H = 14;
-  const MIN_VY = 0.22; // share of total speed that always stays vertical (no endless side-to-side loops)
+const KEY = 'spielzone_prism_v1';
+const fmt = (n) => Math.round(n).toLocaleString('de-DE');
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-  const FIXED_DT = 1 / 120;
-  const SUBSTEPS = 4; // 480Hz continuous collision precision
-  const MAGNUS_K = 48; // Subtle curved flight when English spin is imparted
+function readSave() {
+  const empty = { diff: 'normal', mode: 'reise', open: 1, stars: {}, best: {}, run: {}, smashes: 0 };
+  try {
+    const data = { ...empty, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+    if (!DIFFS[data.diff]) data.diff = 'normal';
+    return data;
+  } catch {
+    return empty;
+  }
+}
 
-  let canvas = null;
-  let ctx = null;
+export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
+  const save = readSave();
+  const persist = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(save));
+    } catch {
+      // private mode: progress lasts until the page closes
+    }
+  };
+  const touch = matchMedia('(pointer: coarse)').matches;
 
-  // 6 Handcrafted Level Architectures: .=empty, 1=1hp, 2=2hp, 3=3hp, X=TNT, S=Steel bumper
-  const LEVELS = [
-    // 1. Prism Arch
-    [
-      '.11222211.',
-      '1112XX2111',
-      '1122112211',
-      '.11111111.',
-    ],
-    // 2. Bumper Vault
-    [
-      '..22XX22..',
-      '.12111121.',
-      '12S1221S21',
-      '1112112111',
-      '.11122111.',
-    ],
-    // 3. Chain Reactor
-    [
-      '22X1221X22',
-      '211X22X112',
-      '12S1XX1S21',
-      '1122112211',
-      '.11111111.',
-    ],
-    // 4. Twin Towers
-    [
-      '332.XX.233',
-      '3X2.22.2X3',
-      '22S.11.S22',
-      '2121221212',
-      '1112222111',
-    ],
-    // 5. Diamond Matrix
-    [
-      '....33....',
-      '...2XX2...',
-      '..2S33S2..',
-      '.212XX212.',
-      '1122112211',
-      '.11S11S11.',
-    ],
-    // 6. The Gauntlet Citadel
-    [
-      'S332XX233S',
-      '3X233332X3',
-      '32S2XX2S23',
-      '2212332122',
-      '11X2222X11',
-    ],
-  ];
+  const root = document.createElement('div');
+  root.className = 'pb';
+  root.innerHTML = `<style>${CSS}</style>
+    <div class="pb-stage"></div>
+    <div class="pb-hud" hidden>
+      <div class="pb-chip pb-score"><span class="pb-num">0</span><small></small></div>
+      <div class="pb-chip pb-mid"></div>
+      <div class="pb-chip pb-lives"></div>
+      <div class="pb-side"></div>
+      <div class="pb-ups"></div>
+      <div class="pb-chip pb-hint" hidden></div>
+      <div class="pb-banner" aria-live="polite"></div>
+    </div>
+    <div class="pb-ui"></div>`;
+  container.appendChild(root);
+  const $ = (q) => root.querySelector(q);
+  const hud = $('.pb-hud');
+  const ui = $('.pb-ui');
+  const el = { score: $('.pb-score .pb-num'), combo: $('.pb-score small'), mid: $('.pb-mid'), lives: $('.pb-lives'), side: $('.pb-side'), ups: $('.pb-ups'), hint: $('.pb-hint'), banner: $('.pb-banner') };
+  const pops = Array.from({ length: 10 }, () => {
+    const d = document.createElement('span');
+    d.className = 'pb-pop';
+    hud.appendChild(d);
+    return d;
+  });
 
-  const LEVEL_NAMES = ['Prismenbogen', 'Prellkammer', 'Kettenreaktor', 'Zwillingstürme', 'Diamantraster', 'Zitadelle'];
-  const ROW_COLORS = ['#f43f5e', '#fb923c', '#fbbf24', '#5eead4', '#38bdf8', '#a78bfa'];
-
-  let paddleX = W * 0.5;
-  let prevPaddleX = W * 0.5;
-  let targetPointerX = null;
-  let paddleVx = 0;
-  let paddleW = 118;
-  let basePaddleW = 118;
-  let widePaddleW = 174;
-
-  let wideTimer = 0;
-  let laserTimer = 0;
-  let laserFireCooldown = 0;
-  let keys = { left: false, right: false };
-
-  let balls = [];
-  let bricks = [];
-  let powerups = [];
-  let lasers = [];
-  let shockwaves = [];
-  let particles = [];
-
-  let score = 0;
-  let combo = 0;
-  let level = 1;
-  let lives = 3;
-  let launched = false;
-  let showIntro = true;
+  let view = null;
+  let sim = null;
+  let bot = null; // plays behind the menu
+  let screen = 'start';
+  let mode = net ? 'lauf' : save.mode;
+  let run = null;
+  let levelId = 0;
+  let acc = 0;
+  let endT = 0;
+  let shown = {};
   let paused = false;
-  let gameOver = false;
-  let shake = 0;
-  let accumulator = 0;
-  let rafId = 0;
-  let lastTime = 0;
-  let stallTime = 0;
-  let overTime = 0;
-  let banner = null; // { title, sub, t }
-  let drag = null; // active touch drag { id, x, moved, start }
+  let destroyed = false;
+  let seed = (Math.random() * 2 ** 31) | 0;
+  const offs = [];
 
-  function clamp(v, lo, hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-  }
-
-  function buildLevel(lvl) {
-    bricks = [];
-    powerups = [];
-    lasers = [];
-    shockwaves = [];
-    const layout = LEVELS[(lvl - 1) % LEVELS.length];
-    const extraHp = Math.floor((lvl - 1) / LEVELS.length);
-    const cols = 10;
-    const pad = portrait ? 4 : 7;
-    const inset = portrait ? 8 : 14;
-    const arenaInnerW = WALL_R - WALL_L - inset * 2;
-    const bw = (arenaInnerW - pad * (cols - 1)) / cols;
-    const bh = portrait ? 26 : 23;
-    const startX = WALL_L + inset;
-    const startY = WALL_T + (portrait ? 54 : 20);
-
-    layout.forEach((rowStr, r) => {
-      for (let c = 0; c < rowStr.length; c++) {
-        const ch = rowStr[c];
-        if (ch === '.') continue;
-        const x = startX + c * (bw + pad);
-        const y = startY + r * (bh + pad);
-        if (ch === 'S') {
-          bricks.push({ x, y, w: bw, h: bh, type: 'steel', hp: 999, maxHp: 999, color: '#475569', flash: 0, seed: r * 13 + c });
-        } else if (ch === 'X') {
-          bricks.push({ x, y, w: bw, h: bh, type: 'tnt', hp: 1, maxHp: 1, color: '#f97316', flash: 0, seed: r * 13 + c });
-        } else {
-          const hp = Number(ch) + extraHp;
-          bricks.push({
-            x,
-            y,
-            w: bw,
-            h: bh,
-            type: 'normal',
-            hp,
-            maxHp: hp,
-            color: ROW_COLORS[r % ROW_COLORS.length],
-            flash: 0,
-            seed: r * 13 + c * 7,
-          });
-        }
-      }
-    });
-  }
-
-  function baseBallSpeed() {
-    return Math.min(620, (portrait ? 385 : 355) * Math.pow(1.075, level - 1));
-  }
-
-  function resetBall() {
-    launched = false;
-    combo = 0;
-    stallTime = 0;
-    powerups = [];
-    lasers = [];
-    const sp = baseBallSpeed();
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    const ang = -Math.PI * 0.5 + dir * 0.36;
-    balls = [
-      {
-        x: paddleX,
-        y: PADDLE_Y - BALL_R - 1,
-        prevX: paddleX,
-        prevY: PADDLE_Y - BALL_R - 1,
-        vx: Math.cos(ang) * sp,
-        vy: Math.sin(ang) * sp,
-        spin: 0,
-        r: BALL_R,
-        trail: [],
-      },
-    ];
-  }
-
-  function burst(x, y, color, count = 12) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 65 + Math.random() * 225;
-      const life = 0.32 + Math.random() * 0.18;
-      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, maxLife: life, color });
-    }
-  }
-
-  function maybeDropPowerup(x, y) {
-    if (Math.random() > 0.25) return;
-    const r = Math.random();
-    const kind = r < 0.30 ? 'laser' : r < 0.58 ? 'multi' : r < 0.84 ? 'wide' : 'life';
-    powerups.push({ x, y, prevY: y, vy: 155, kind });
-  }
-
-  // Cascading TNT chain reaction detonation!
-  function detonateChain(seedCx, seedCy) {
-    const queue = [{ x: seedCx, y: seedCy }];
-    while (queue.length > 0) {
-      const { x: cx, y: cy } = queue.shift();
-      shake = Math.min(14, Math.max(shake, 10));
-      shockwaves.push({ x: cx, y: cy, r: 10, maxR: 96, life: 0.28, maxLife: 0.28 });
-      burst(cx, cy, '#fb923c', 24);
-      sound.shoot(true);
-
-      for (let i = bricks.length - 1; i >= 0; i--) {
-        const b = bricks[i];
-        if (b.type === 'steel') {
-          const d = Math.hypot(b.x + b.w * 0.5 - cx, b.y + b.h * 0.5 - cy);
-          if (d < 96) b.flash = 1;
-          continue;
-        }
-        const bx = b.x + b.w * 0.5;
-        const by = b.y + b.h * 0.5;
-        if (Math.hypot(bx - cx, by - cy) < 96) {
-          const wasTnt = b.type === 'tnt';
-          const col = b.color;
-          bricks.splice(i, 1);
-          score += 35 * level;
-          burst(bx, by, col, 9);
-          if (wasTnt) {
-            queue.push({ x: bx, y: by });
-          } else {
-            maybeDropPowerup(bx, by);
-          }
-        }
-      }
-    }
-    onScore(score);
-  }
-
-  function damageBrickAtIndex(idx, hitX, hitY) {
-    const br = bricks[idx];
-    if (!br) return;
-    if (br.type !== 'steel') stallTime = 0;
-    if (br.type === 'steel') {
-      br.flash = 1;
-      burst(hitX, hitY, '#cbd5e1', 5);
-      sound.click();
-      return;
-    }
-
-    br.hp -= 1;
-    br.flash = 1;
-    combo += 1;
-    shake = Math.max(shake, 2.8);
-
-    if (br.hp <= 0) {
-      const cx = br.x + br.w * 0.5;
-      const cy = br.y + br.h * 0.5;
-      const wasTnt = br.type === 'tnt';
-      const col = br.color;
-      bricks.splice(idx, 1);
-      score += (20 + Math.min(12, combo) * 5) * level;
-      onScore(score);
-      if (wasTnt) {
-        detonateChain(cx, cy);
-      } else {
-        burst(cx, cy, col, 12);
-        maybeDropPowerup(cx, cy);
-        sound.score();
-      }
+  // A race is fair when everybody gets the same stages: the host's seed counts.
+  if (net) {
+    if (net.isHost) {
+      offs.push(net.on('pb-ask', (_, from) => net.send('pb-seed', seed, from)));
+      net.send('pb-seed', seed);
     } else {
-      burst(hitX, hitY, br.color, 6);
-      sound.hit();
+      offs.push(net.on('pb-seed', (value) => { if (Number.isInteger(value)) seed = value; }));
+      net.send('pb-ask', 0);
     }
   }
 
-  function fireTwinLasers() {
-    if (laserTimer <= 0 || laserFireCooldown > 0 || !launched) return;
-    laserFireCooldown = 0.27;
-    const offset = paddleW * 0.37;
-    lasers.push({ x: paddleX - offset, y: PADDLE_Y - 6, prevY: PADDLE_Y - 6, vy: -690 });
-    lasers.push({ x: paddleX + offset, y: PADDLE_Y - 6, prevY: PADDLE_Y - 6, vy: -690 });
-    sound.hitmarker();
+  /* ---- Layout ---- */
+
+  const wide = () => root.clientWidth > root.clientHeight * 0.95;
+  const fieldHeight = () => {
+    if (wide()) return 14.2;
+    const free = root.clientHeight - 58 - 66;
+    return clamp((free / root.clientWidth) * 12.75, 14.2, 20);
+  };
+  function layout() {
+    if (!view || destroyed) return;
+    const w = wide();
+    root.classList.toggle('wide', w);
+    root.classList.toggle('low', w && root.clientHeight < 480);
+    view.setInset(w ? { l: 4, r: 4, t: 4, b: 4 } : { l: 0, r: 0, t: 58, b: 66 });
+  }
+  function onFit() {
+    if (!view || !sim) return;
+    const [l] = view.toScreen(-0.35, sim.H * 0.4);
+    const [r] = view.toScreen(W + 0.35, sim.H * 0.4);
+    root.style.setProperty('--fl', `${Math.round(l)}px`);
+    root.style.setProperty('--fr', `${Math.round(r)}px`);
+    const [, y] = view.toScreen(6, sim.padY - 3.1);
+    el.hint.style.top = `${Math.round(y)}px`;
   }
 
-  function remainingBreakable() {
-    let count = 0;
-    for (const b of bricks) {
-      if (b.type !== 'steel') count += 1;
+  function startSim(options) {
+    sim = createSim({ H: fieldHeight(), ...options });
+    const look = LOOKS[sim.level.world];
+    root.style.setProperty('--floor', look.floor);
+    root.style.setProperty('--deep', look.ink);
+    layout();
+    view.setLevel(sim);
+    acc = 0;
+    endT = 0;
+    shown = {};
+  }
+
+  /* ---- Sound: every hit of a combo climbs one step on a five-note scale ---- */
+
+  const SCALE = [0, 2, 4, 7, 9];
+  const lastSound = {};
+  let frameSounds = 0;
+  const note = (n, base = 294) => base * 2 ** ((SCALE[n % 5] + 12 * Math.floor(n / 5)) / 12);
+  function play(id, fn, gap = 0.035) {
+    if (bot || frameSounds > 5) return;
+    const now = performance.now() / 1000;
+    if (now - (lastSound[id] || 0) < gap) return;
+    lastSound[id] = now;
+    frameSounds += 1;
+    fn();
+  }
+  const VOICE = ['sine', 'triangle', 'square', 'sine', 'triangle'];
+
+  function hear(e) {
+    const s = sound;
+    if (e.k === 'kill') {
+      play('kill', () => {
+        const f = note(Math.min(24, e.combo));
+        const w = sim.level.world;
+        s.tone(f, 0.13, VOICE[w], w === 2 ? 0.03 : 0.075, w === 3 ? f * 1.5 : f);
+        s.tone(f * 2.76, 0.05, 'sine', 0.025);
+        s.noise(0.05, 0.035, 4200);
+      }, 0.03);
+    } else if (e.k === 'crack') play('crack', () => { s.tone(note(Math.min(24, e.combo)) * 0.75, 0.06, 'triangle', 0.06); s.noise(0.03, 0.03, 2600); });
+    else if (e.k === 'steel') play('steel', () => s.tone(1240, 0.08, 'triangle', 0.035, 1180));
+    else if (e.k === 'disc') play('steel', () => s.tone(520, 0.1, 'square', 0.03, 380));
+    else if (e.k === 'wall') play('wall', () => s.tone(300, 0.03, 'triangle', 0.035, 240));
+    else if (e.k === 'pad') play('pad', () => { s.tone(190, 0.07, 'triangle', 0.11, 130); s.noise(0.025, 0.035, 900); });
+    else if (e.k === 'smash') play('smash', () => { s.tone(e.perfect ? 180 : 150, 0.18, 'sawtooth', 0.09, 60); s.noise(0.12, 0.12, 1500); if (e.perfect) { s.tone(784, 0.16, 'triangle', 0.08, 1568); s.tone(1175, 0.2, 'sine', 0.05); } });
+    else if (e.k === 'swing') play('swing', () => s.noise(0.06, 0.03, 700));
+    else if (e.k === 'boom') play('boom', () => { s.tone(120, 0.28, 'sawtooth', 0.1, 38); s.noise(0.24, 0.15, 480); }, 0.06);
+    else if (e.k === 'beam') play('beam', () => { s.tone(1568, 0.22, 'sine', 0.05, 880); s.tone(2349, 0.14, 'sine', 0.025, 1175); }, 0.05);
+    else if (e.k === 'bolt') play('bolt', () => s.noise(0.09, 0.08, 3600), 0.05);
+    else if (e.k === 'launch') play('launch', () => { s.tone(220, 0.16, 'triangle', 0.1, 660); s.noise(0.08, 0.06, 1200); });
+    else if (e.k === 'catch') play('catch', () => { s.tone(523, 0.12, 'sine', 0.08, 784); if (e.charged) s.tone(1046, 0.25, 'triangle', 0.06, 1568); });
+    else if (e.k === 'take') play('take', () => s.powerup());
+    else if (e.k === 'mult') play('mult', () => { s.tone(note(8 + e.m), 0.14, 'triangle', 0.07); s.tone(note(10 + e.m), 0.2, 'triangle', 0.05); });
+    else if (e.k === 'hurt') play('hurt', () => { s.tone(210, 0.25, 'sawtooth', 0.1, 70); s.noise(0.15, 0.1, 500); });
+    else if (e.k === 'life') play('life', () => { s.tone(392, 0.16, 'triangle', 0.09, 196); s.tone(196, 0.3, 'sine', 0.08, 98); });
+    else if (e.k === 'over') play('over', () => s.gameover());
+    else if (e.k === 'clear') { [0, 2, 4, 5, 7, 9].forEach((n, i) => s.tone(note(n + 3), 0.16 + i * 0.05, 'triangle', 0.05)); s.noise(0.3, 0.08, 5000); }
+    else if (e.k === 'wave') play('wave', () => { s.tone(330, 0.3, 'triangle', 0.06, 165); s.noise(0.3, 0.05, 900); });
+    else if (e.k === 'charge') play('charge', () => s.tone(160, 0.4, 'sawtooth', 0.045, 330));
+    else if (e.k === 'attack') play('attack', () => s.tone(420, 0.14, 'square', 0.04, 160));
+    else if (e.k === 'laser') play('laser', () => { s.tone(900, 0.3, 'sawtooth', 0.06, 220); s.noise(0.2, 0.08, 2600); });
+    else if (e.k === 'return') play('return', () => { s.tone(330, 0.12, 'square', 0.06, 990); s.noise(0.06, 0.08, 1800); });
+    else if (e.k === 'bossHit') play('bossHit', () => { s.tone(e.d > 2 ? 110 : 170, 0.14, 'square', 0.07, 80); s.tone(note(Math.min(20, e.combo)), 0.1, 'triangle', 0.05); });
+    else if (e.k === 'phase') play('phase', () => { s.tone(80, 0.5, 'sawtooth', 0.1, 200); s.noise(0.4, 0.1, 700); });
+    else if (e.k === 'bossDead') { s.tone(300, 0.9, 'sawtooth', 0.11, 40); s.noise(0.8, 0.16, 600); }
+    else if (e.k === 'portal') play('portal', () => s.tone(400, 0.16, 'sine', 0.07, 1300));
+    else if (e.k === 'net') play('net', () => s.tone(260, 0.2, 'triangle', 0.09, 620));
+    else if (e.k === 'jelly') play('jelly', () => s.tone(180, 0.12, 'sine', 0.09, 420));
+    else if (e.k === 'avalanche') play('avalanche', () => { s.noise(0.35, 0.1, 380); s.tone(240, 0.3, 'triangle', 0.07, 90); });
+    else if (e.k === 'shoot') play('shoot', () => s.tone(1100, 0.04, 'triangle', 0.025, 700));
+    else if (e.k === 'turn') play('turn', () => s.tone(700, 0.12, 'square', 0.035, 350));
+  }
+
+  /* ---- HUD ---- */
+
+  let popIndex = 0;
+  function pop(text, x, y, big = false) {
+    if (bot) return;
+    const d = pops[popIndex++ % pops.length];
+    const [px, py] = view.toScreen(clamp(x, 1.4, W - 1.4), y);
+    d.textContent = text;
+    const half = text.length * (big ? 8.5 : 6) + 10;
+    d.style.left = `${clamp(px, half, root.clientWidth - half)}px`;
+    d.style.top = `${py}px`;
+    d.className = 'pb-pop';
+    void d.offsetWidth;
+    d.className = `pb-pop go${big ? ' big' : ''}`;
+  }
+
+  function banner(text, sub = '') {
+    if (bot) return;
+    el.banner.textContent = text;
+    if (sub) {
+      const small = document.createElement('small');
+      small.textContent = sub;
+      el.banner.appendChild(small);
     }
-    return count;
+    el.banner.classList.remove('go');
+    void el.banner.offsetWidth;
+    el.banner.classList.add('go');
   }
 
-  function setupCanvas() {
-    portrait = isPortrait(container);
-    const w = portrait ? 420 : 740;
-    const h = portrait
-      ? Math.round(clamp((420 * container.clientHeight) / Math.max(1, container.clientWidth), 560, 780))
-      : 480;
-    if (canvas && w === W && h === H) return;
-    unbindCanvas();
-    W = w;
-    H = h;
-    WALL_L = portrait ? 8 : 16;
-    WALL_R = W - WALL_L;
-    WALL_T = portrait ? 44 : 40;
-    PADDLE_Y = H - (portrait ? 92 : 36);
-    BALL_R = portrait ? 8 : 7.5;
-    basePaddleW = portrait ? 92 : 118;
-    widePaddleW = portrait ? 140 : 174;
-    ({ canvas, ctx } = createHiDPICanvas(container, W, H));
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerCancel);
+  const set = (key, value, fn) => {
+    if (shown[key] === value) return;
+    shown[key] = value;
+    fn(value);
+  };
+
+  const total = () => (run ? run.score : 0) + (sim?.score || 0);
+
+  function multiplier() {
+    let m = 1 + Math.min(9, Math.floor(sim.combo / 6));
+    if (sim.pow.turbo > 0) m *= 3;
+    if (sim.pow.nadel > 0) m *= 4;
+    return m;
   }
 
-  function unbindCanvas() {
-    if (!canvas) return;
-    canvas.removeEventListener('pointermove', onPointerMove);
-    canvas.removeEventListener('pointerdown', onPointerDown);
-    canvas.removeEventListener('pointerup', onPointerUp);
-    canvas.removeEventListener('pointercancel', onPointerCancel);
-    canvas.remove();
-    canvas = null;
+  function drawHud() {
+    if (bot || hud.hidden) return;
+    set('score', total(), (v) => { el.score.textContent = fmt(v); onScore(v); });
+    set('combo', sim.combo > 1 ? `${sim.combo}|${multiplier()}` : '', (v) => {
+      const [c, m] = v.split('|');
+      el.combo.innerHTML = v ? `Kombo ${c}${m > 1 ? ` <b>×${m}</b>` : ''}` : '';
+    });
+    if (sim.boss) {
+      set('mid', `boss${sim.boss.name}`, () => { el.mid.innerHTML = `<b>${sim.boss.name}</b><div class="pb-hp"><i></i></div>`; });
+      set('hp', Math.max(0, sim.boss.hp / sim.boss.max).toFixed(3), (v) => { el.mid.querySelector('i').style.transform = `scaleX(${v})`; });
+    } else {
+      set('mid', `${sim.level.name}|${sim.wave}`, () => {
+        el.mid.innerHTML = `<b>${sim.level.name}</b><small>${run ? `Runde ${run.stage}` : `Stufe ${levelId + 1}`}${sim.wavesTotal > 1 ? ` · Welle ${sim.wave + 1}/${sim.wavesTotal}` : ''}</small>`;
+      });
+    }
+    set('lives', sim.lives, (v) => { el.lives.innerHTML = v > 5 ? `<i></i>${v}` : '<i></i>'.repeat(Math.max(0, v)) || '0'; el.lives.setAttribute('aria-label', `${v} Kugeln`); });
+    const active = Object.keys(sim.pow).filter((k) => sim.pow[k] > 0);
+    if (sim.nets > 0) active.push('netz');
+    set('pow', active.map((k) => (POWERS[k].count ? k + (k === 'netz' ? sim.nets : sim.pow[k]) : k)).join(), () => {
+      el.side.innerHTML = active.map((k) => {
+        const n = k === 'netz' ? sim.nets : sim.pow[k];
+        return `<div class="pb-chip pb-pow${POWERS[k].risk ? ' risk' : ''}" data-k="${k}">${svg(k, 20)}<span>${POWERS[k].name}${POWERS[k].count ? ` ×${n}` : ''}</span>${POWERS[k].time ? '<i></i>' : ''}</div>`;
+      }).join('');
+      for (const d of el.side.children) d.max = Math.max(POWERS[d.dataset.k].time || 1, sim.pow[d.dataset.k] || 0);
+    });
+    for (const d of el.side.children) {
+      const i = d.querySelector('i');
+      if (i) i.style.transform = `scaleX(${clamp(sim.pow[d.dataset.k] / d.max, 0, 1).toFixed(2)})`;
+    }
+    set('hint', hintText(), (v) => { el.hint.hidden = !v; if (v) el.hint.textContent = v; });
   }
 
-  function restart() {
-    setupCanvas();
-    drag = null;
-    banner = null;
-    overTime = 0;
-    shake = 0;
-    score = 0;
-    level = 1;
-    lives = 3;
-    wideTimer = 0;
-    laserTimer = 0;
-    laserFireCooldown = 0;
-    paddleW = basePaddleW;
-    paddleX = W * 0.5;
-    prevPaddleX = W * 0.5;
-    targetPointerX = null;
-    paddleVx = 0;
-    particles = [];
-    gameOver = false;
-    showIntro = true;
-    accumulator = 0;
-    buildLevel(level);
-    resetBall();
+  function hintText() {
+    if (sim.state !== 'play') return '';
+    if (sim.aim?.serve) return sim.aim.t < 0.3 ? '' : touch ? 'Ziehen zielt, loslassen schießt' : 'Maus zielt, Klick schießt';
+    if (sim.aim) return sim.aim.charged ? 'Zielschuss! Ziel und schieß' : 'Gefangen! Ziel und schieß';
+    if (save.smashes < 3 && sim.playT > 1.2 && sim.playT < 14 && !sim.boss) return touch ? 'Beim Aufprall tippen: Schmetterball' : 'Beim Aufprall klicken: Schmetterball';
+    if (sim.boss && sim.playT < 6) return 'Geschosse beim Aufprall zurückschlagen';
+    if (sim.pad.short > 6) return 'Noch ein Treffer kostet eine Kugel';
+    return '';
+  }
+
+  function onEvent(e) {
+    view.event(e, sim);
+    if (bot) return;
+    hear(e);
+    if (e.k === 'smash') {
+      save.smashes += 1;
+      pop(e.perfect ? 'Perfekt!' : 'Schmetterball!', e.x, e.y - 1, e.perfect);
+      if (navigator.vibrate) navigator.vibrate(e.perfect ? 25 : 12);
+    } else if (e.k === 'mult') pop(`×${e.m}`, sim.pad.x, sim.padY - 2, true);
+    else if (e.k === 'take') pop(e.kind === 'herz' ? '+1 Kugel' : POWERS[e.kind].name, e.x, e.y - 0.9);
+    else if (e.k === 'kill' && e.got >= 400) pop(`+${fmt(e.got)}`, e.x, e.y);
+    else if (e.k === 'avalanche' && e.n > 3) pop(`Absturz +${e.n}`, 6, sim.padY - 4, true);
+    else if (e.k === 'net') pop('Gerettet!', e.x, sim.H - 1.5);
+    else if (e.k === 'return') pop('Konter!', e.x, e.y - 1, true);
+    else if (e.k === 'hurt') pop(e.life ? 'Kugel verloren' : 'Getroffen!', e.x, sim.padY - 1.3);
+    else if (e.k === 'wave') banner(`Welle ${e.n}`);
+    else if (e.k === 'phase') banner(e.phase === 1 ? 'Jetzt wird es ernst' : 'Letzte Kraft');
+    else if (e.k === 'bossDead') banner('Zerlegt!');
+    else if (e.k === 'life') banner(sim.lives === 1 ? 'Letzte Kugel' : `Noch ${sim.lives} Kugeln`);
+    else if (e.k === 'clear') banner('Geschafft!');
+  }
+
+  /* ---- Loop ---- */
+
+  function frame(dt) {
+    if (destroyed) return false;
+    frameSounds = 0;
+    if (screen === 'play' || bot) {
+      // The winning moment runs in slow motion.
+      acc += dt * (sim.state === 'clear' && !bot ? 0.45 : 1);
+      while (acc >= DT) {
+        acc -= DT;
+        if (bot) bot();
+        sim.step();
+        if (sim.events.length) {
+          const list = sim.events;
+          sim.events = [];
+          for (const e of list) onEvent(e);
+        }
+      }
+      if (sim.state !== 'play') {
+        endT += dt;
+        if (bot) { if (endT > 1.4) demo(); } else if (endT > (sim.state === 'clear' ? 1.35 : 1.1)) finish();
+      }
+    }
+    view.draw(sim, acc / DT, dt);
+    drawHud();
+    return true;
+  }
+
+  /* ---- Course of the game ---- */
+
+  function demo() {
+    const world = Math.min(4, Math.floor(Math.max(0, save.open - 1) / PER_WORLD));
+    const id = world * PER_WORLD + Math.floor(Math.random() * 8);
+    startSim({ level: LEVELS[id], seed: (Math.random() * 1e9) | 0, lives: 99 });
+    bot = createBot(sim, 0.9);
+  }
+
+  function enter(name) {
+    screen = name;
+    ui.innerHTML = '';
+    hud.hidden = name !== 'play';
+    root.classList.toggle('is-play', name === 'play');
+  }
+
+  function playLevel(id) {
+    run = null;
+    levelId = id;
+    bot = null;
+    enter('play');
+    startSim({ level: LEVELS[id], diff: DIFFS[save.diff], seed: (Math.random() * 1e9) | 0 });
+    el.ups.innerHTML = '';
+    const level = LEVELS[id];
+    banner(level.name, level.index === 0 ? `${WORLDS[level.world].name}: ${WORLDS[level.world].text}` : '');
     onScore(0);
   }
 
-  function launchOrFire() {
-    if (paused) return;
-    if (gameOver) {
-      if (overTime > 0.6) restart();
-      return;
-    }
-    showIntro = false;
-    if (!launched) {
-      launched = true;
-      // Impart initial English if paddle is moving on launch!
-      if (balls[0]) {
-        balls[0].vx = clamp(balls[0].vx + paddleVx * 0.25, -420, 420);
-        balls[0].spin = clamp(paddleVx * 0.006, -3.5, 3.5);
-      }
-      sound.click();
-    } else if (laserTimer > 0) {
-      fireTwinLasers();
-    }
+  function startRun() {
+    if (!net) seed = (Math.random() * 2 ** 31) | 0;
+    run = { stage: 0, ups: {}, score: 0, lives: DIFFS[save.diff].lives, rand: rng(seed), last: -1, combo: 0, smashes: 0 };
+    onScore(0);
+    nextStage();
   }
 
-  // Exact Circle vs Rounded-AABB closest-point collision & normal resolution
-  function collideCircleRoundedRect(b, rx, ry, rw, rh, cornerR = 3.5) {
-    const cr = Math.min(cornerR, rw * 0.45, rh * 0.45);
-    // Closest point on Minkowski-shrunk inner rectangle
-    const ix = clamp(b.x, rx + cr, rx + rw - cr);
-    const iy = clamp(b.y, ry + cr, ry + rh - cr);
-    const dx = b.x - ix;
-    const dy = b.y - iy;
-    const distSq = dx * dx + dy * dy;
-    const radSum = b.r + cr;
-    if (distSq >= radSum * radSum) return null;
-
-    const dist = Math.sqrt(distSq);
-    let nx = 0;
-    let ny = -1;
-    let pen = radSum - dist;
-
-    if (dist > 1e-5) {
-      nx = dx / dist;
-      ny = dy / dist;
-    } else {
-      // Deep center fallback: push out along shallowest axis
-      const dLeft = Math.abs(b.x - rx);
-      const dRight = Math.abs(rx + rw - b.x);
-      const dTop = Math.abs(b.y - ry);
-      const dBot = Math.abs(ry + rh - b.y);
-      const m = Math.min(dLeft, dRight, dTop, dBot);
-      if (m === dLeft) { nx = -1; ny = 0; pen = b.r + dLeft; }
-      else if (m === dRight) { nx = 1; ny = 0; pen = b.r + dRight; }
-      else if (m === dTop) { nx = 0; ny = -1; pen = b.r + dTop; }
-      else { nx = 0; ny = 1; pen = b.r + dBot; }
-    }
-
-    // Closest contact point on actual brick surface
-    const cx = clamp(b.x, rx, rx + rw);
-    const cy = clamp(b.y, ry, ry + rh);
-    return { nx, ny, pen, cx, cy };
+  function nextStage() {
+    run.stage += 1;
+    const next = runStage(run.stage, run.rand, run.last);
+    run.last = next.world;
+    run.next = next;
+    bot = null;
+    enter('play');
+    startSim({ level: next.level, diff: DIFFS[save.diff], seed: Math.floor(run.rand() * 1e9), ups: run.ups, lives: run.lives, extra: next.extra });
+    el.ups.innerHTML = Object.entries(run.ups).map(([id, n]) => `<div class="pb-chip pb-up" title="${UPGRADES[id].name}">${svg(id, 20)}${n > 1 ? `×${n}` : ''}</div>`).join('');
+    banner(next.level.boss ? next.level.boss.name : `Runde ${run.stage}`, next.mod || (next.level.boss ? '' : WORLDS[next.world].name));
   }
 
-  function physicsStep(dt) {
-    prevPaddleX = paddleX;
-    for (const b of balls) {
-      b.prevX = b.x;
-      b.prevY = b.y;
+  function finish() {
+    const won = sim.state === 'clear';
+    persist();
+    if (run) {
+      run.score += sim.score + (won ? 200 * run.stage : 0);
+      run.combo = Math.max(run.combo, sim.maxCombo);
+      run.smashes += sim.smashes;
+      run.lives = sim.lives;
+      sim.score = 0;
+      onScore(run.score);
+      if (won) return showPicks();
+      return showRunEnd();
     }
-    for (const p of powerups) p.prevY = p.y;
-    for (const l of lasers) l.prevY = l.y;
-
-    shake = Math.max(0, shake - dt * 28);
-    for (const br of bricks) {
-      if (br.flash > 0) br.flash = Math.max(0, br.flash - dt * 6);
-    }
-    for (let i = shockwaves.length - 1; i >= 0; i--) {
-      const sw = shockwaves[i];
-      sw.life -= dt;
-      sw.r = 10 + (sw.maxR - 10) * (1 - Math.max(0, sw.life / sw.maxLife));
-      if (sw.life <= 0) shockwaves.splice(i, 1);
-    }
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.life -= dt;
-      if (p.life <= 0) particles.splice(i, 1);
-    }
-
-    if (banner) {
-      banner.t -= dt;
-      if (banner.t <= 0) banner = null;
-    }
-    if (gameOver) {
-      overTime += dt;
-      return;
-    }
-
-    if (wideTimer > 0 && launched) {
-      wideTimer = Math.max(0, wideTimer - dt);
-    }
-    const desiredW = wideTimer > 0 ? widePaddleW : basePaddleW;
-    paddleW += (desiredW - paddleW) * Math.min(1, dt * 14);
-
-    if (laserTimer > 0 && launched) {
-      laserTimer = Math.max(0, laserTimer - dt);
-      laserFireCooldown = Math.max(0, laserFireCooldown - dt);
-      if (laserFireCooldown <= 0) {
-        fireTwinLasers();
-      }
-    }
-
-    // Smooth responsive paddle motion (both keyboard & pointer) so paddleVx is crisp and continuous
-    const minPX = WALL_L + paddleW * 0.5 + 2;
-    const maxPX = WALL_R - paddleW * 0.5 - 2;
-    if (keys.left || keys.right) {
-      targetPointerX = null;
-      if (keys.left) paddleX -= dt * 590;
-      if (keys.right) paddleX += dt * 590;
-    } else if (targetPointerX !== null) {
-      paddleX += (targetPointerX - paddleX) * Math.min(1, dt * 36);
-    }
-    paddleX = clamp(paddleX, minPX, maxPX);
-    const instVx = (paddleX - prevPaddleX) / dt;
-    paddleVx = paddleVx * 0.55 + instVx * 0.45;
-
-    if (!launched) {
-      if (balls[0]) {
-        balls[0].x = paddleX;
-        balls[0].y = PADDLE_Y - balls[0].r - 1;
-        balls[0].prevX = balls[0].x;
-        balls[0].prevY = balls[0].y;
-      }
-      return;
-    }
-
-    // Safety net: nothing useful was touched for a while (steel loop), so bend the flight path
-    stallTime += dt;
-    if (stallTime > 9) {
-      stallTime = 0;
-      for (const b of balls) {
-        const turn = (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.25);
-        const c = Math.cos(turn);
-        const s = Math.sin(turn);
-        const vx = b.vx * c - b.vy * s;
-        b.vy = b.vx * s + b.vy * c;
-        b.vx = vx;
-        b.spin = 0;
-      }
-    }
-
-    // Falling powerup capsules
-    for (let i = powerups.length - 1; i >= 0; i--) {
-      const p = powerups[i];
-      p.y += p.vy * dt;
-      if (
-        p.y + 10 >= PADDLE_Y &&
-        p.y - 10 <= PADDLE_Y + PADDLE_H + 6 &&
-        Math.abs(p.x - paddleX) <= paddleW * 0.5 + 15
-      ) {
-        sound.powerup();
-        score += 40;
-        onScore(score);
-        if (p.kind === 'wide') wideTimer = 11;
-        else if (p.kind === 'laser') {
-          laserTimer = 9.5;
-          laserFireCooldown = 0.05;
-        } else if (p.kind === 'life') {
-          lives = Math.min(5, lives + 1);
-        } else if (p.kind === 'multi' && balls.length < 6) {
-          const src = balls[0];
-          if (src) {
-            const sp = Math.hypot(src.vx, src.vy);
-            const baseA = Math.atan2(src.vy, src.vx);
-            for (const da of [-0.36, 0.36]) {
-              if (balls.length >= 6) break;
-              balls.push({
-                x: src.x,
-                y: src.y,
-                prevX: src.x,
-                prevY: src.y,
-                vx: Math.cos(baseA + da) * sp,
-                vy: -Math.abs(Math.sin(baseA + da) * sp) - 60,
-                spin: -src.spin * 0.6,
-                r: BALL_R,
-                trail: [],
-              });
-            }
-          }
-        }
-        powerups.splice(i, 1);
-      } else if (p.y > H + 24) {
-        powerups.splice(i, 1);
-      }
-    }
-
-    // Twin laser bolts
-    for (let i = lasers.length - 1; i >= 0; i--) {
-      const l = lasers[i];
-      l.y += l.vy * dt;
-      let hit = false;
-      for (let j = bricks.length - 1; j >= 0; j--) {
-        const br = bricks[j];
-        if (l.x >= br.x - 2 && l.x <= br.x + br.w + 2 && l.y <= br.y + br.h && l.prevY >= br.y) {
-          damageBrickAtIndex(j, l.x, br.y + br.h);
-          hit = true;
-          break;
-        }
-      }
-      if (hit || l.y < WALL_T) lasers.splice(i, 1);
-    }
-
-    // 4x Sub-stepped Ball Physics (480Hz) — zero tunneling, exact normal deflection & Magnus curve
-    const subDt = dt / SUBSTEPS;
-    const alive = [];
-
-    for (const b of balls) {
-      b.trail.push({ x: b.x, y: b.y, spin: b.spin });
-      if (b.trail.length > 12) b.trail.shift();
-
-      for (let s = 0; s < SUBSTEPS; s++) {
-        // 1. Subtle Magnus aerodynamic curve perpendicular to velocity
-        const sp = Math.hypot(b.vx, b.vy);
-        if (sp > 1 && Math.abs(b.spin) > 0.02) {
-          const perpX = -b.vy / sp;
-          const perpY = b.vx / sp;
-          b.vx += perpX * b.spin * MAGNUS_K * subDt;
-          b.vy += perpY * b.spin * MAGNUS_K * subDt;
-          const newSp = Math.hypot(b.vx, b.vy);
-          b.vx = (b.vx / newSp) * sp;
-          b.vy = (b.vy / newSp) * sp;
-          b.spin *= Math.pow(0.84, subDt);
-        }
-
-        // 2. Integrate position
-        b.x += b.vx * subDt;
-        b.y += b.vy * subDt;
-
-        // 3. Arena wall collisions with exact depenetration
-        if (b.x - b.r < WALL_L) {
-          b.x = WALL_L + b.r;
-          b.vx = Math.abs(b.vx);
-          b.spin *= 0.85;
-          sound.click();
-        } else if (b.x + b.r > WALL_R) {
-          b.x = WALL_R - b.r;
-          b.vx = -Math.abs(b.vx);
-          b.spin *= 0.85;
-          sound.click();
-        }
-        if (b.y - b.r < WALL_T) {
-          b.y = WALL_T + b.r;
-          b.vy = Math.abs(b.vy);
-          sound.click();
-        }
-
-        // 4. Paddle rounded-AABB collision + "English" friction spin
-        const pLeft = paddleX - paddleW * 0.5;
-        const pHit = collideCircleRoundedRect(b, pLeft, PADDLE_Y, paddleW, PADDLE_H, 6);
-        if (pHit && b.vy > 0) {
-          b.x += pHit.nx * (pHit.pen + 0.1);
-          b.y = Math.min(b.y + pHit.ny * (pHit.pen + 0.1), PADDLE_Y - b.r - 0.05);
-
-          const hitNorm = clamp((b.x - paddleX) / (paddleW * 0.5), -1, 1);
-          const nextSp = Math.min(735, Math.max(baseBallSpeed(), Math.hypot(b.vx, b.vy) * 1.012));
-
-          // Combine geometric paddle angle + paddle lateral friction ("English")
-          let ang = hitNorm * (Math.PI * 0.35) - Math.PI * 0.5;
-          ang += clamp(paddleVx * 0.00045, -0.24, 0.24);
-          ang = clamp(ang, -Math.PI + 0.34, -0.34);
-
-          b.vx = Math.cos(ang) * nextSp;
-          b.vy = Math.sin(ang) * nextSp;
-          // Impart spin proportional to paddle lateral velocity + edge slice
-          b.spin = clamp(b.spin * 0.3 + paddleVx * 0.0075 + hitNorm * 0.95, -4.5, 4.5);
-          combo = 0;
-          stallTime = 0;
-          sound.click();
-        }
-
-        // 5. Closest-point Circle vs Rounded-AABB Brick Collisions
-        // Find deepest overlapping brick in this substep so corner seams resolve deterministically
-        let bestIdx = -1;
-        let bestCol = null;
-        for (let i = 0; i < bricks.length; i++) {
-          const br = bricks[i];
-          if (
-            b.x + b.r < br.x ||
-            b.x - b.r > br.x + br.w ||
-            b.y + b.r < br.y ||
-            b.y - b.r > br.y + br.h
-          ) {
-            continue;
-          }
-          const col = collideCircleRoundedRect(b, br.x, br.y, br.w, br.h, 3.5);
-          if (col && (!bestCol || col.pen > bestCol.pen)) {
-            bestCol = col;
-            bestIdx = i;
-          }
-        }
-
-        if (bestCol && bestIdx !== -1) {
-          // Exact positional depenetration along true surface normal
-          b.x += bestCol.nx * (bestCol.pen + 0.08);
-          b.y += bestCol.ny * (bestCol.pen + 0.08);
-
-          const vn = b.vx * bestCol.nx + b.vy * bestCol.ny;
-          if (vn < 0) {
-            b.vx -= 2 * vn * bestCol.nx;
-            b.vy -= 2 * vn * bestCol.ny;
-          }
-
-          damageBrickAtIndex(bestIdx, bestCol.cx, bestCol.cy);
-        }
-
-        // 6. Never let spin or a glancing hit flatten the flight into a horizontal loop
-        const curSp = Math.hypot(b.vx, b.vy);
-        if (Math.abs(b.vy) < curSp * MIN_VY) {
-          b.vy = (b.vy >= 0 ? 1 : -1) * curSp * MIN_VY;
-          b.vx = (b.vx >= 0 ? 1 : -1) * Math.sqrt(Math.max(1, curSp * curSp - b.vy * b.vy));
-          b.spin *= 0.6;
-        }
-      }
-
-      if (b.y - b.r < H + 8) alive.push(b);
-    }
-
-    balls = alive;
-    // A cleared field wins even if the last ball drops in the same step
-    if (remainingBreakable() === 0) {
-      level += 1;
-      score += 250 * level;
-      onScore(score);
-      sound.powerup();
-      buildLevel(level);
-      resetBall();
-      banner = { title: `Stufe ${level}`, sub: LEVEL_NAMES[(level - 1) % LEVEL_NAMES.length], t: 1.8 };
-      return;
-    }
-    if (balls.length === 0) {
-      lives -= 1;
-      wideTimer = 0;
-      laserTimer = 0;
-      if (lives <= 0) {
-        gameOver = true;
-        sound.gameover();
-      } else {
-        sound.hit();
-        resetBall();
-      }
-    }
+    showLevelEnd(won);
   }
 
-  function drawBrickCracks(br) {
-    const dmg = br.maxHp - br.hp;
-    if (dmg <= 0 || br.type !== 'normal') return;
+  /* ---- Screens ---- */
 
-    const cx = br.x + br.w * (0.38 + (br.seed % 5) * 0.06);
-    const cy = br.y + br.h * 0.5;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(9, 13, 20, 0.72)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(cx - 10, br.y + 2);
-    ctx.lineTo(cx - 3, cy - 1);
-    ctx.lineTo(cx + 4, cy + 3);
-    ctx.lineTo(cx + 9, br.y + br.h - 2);
-    if (dmg >= 2) {
-      ctx.moveTo(cx - 3, cy - 1);
-      ctx.lineTo(cx - 13, br.y + br.h - 3);
-      ctx.moveTo(cx + 4, cy + 3);
-      ctx.lineTo(cx + 14, br.y + 4);
-    }
-    ctx.stroke();
+  const starRow = (n) => `<div class="pb-stars" role="img" aria-label="${n} von 3 Sternen">${[0, 1, 2].map((i) => svg('stern').replace('<svg', `<svg class="${i < n ? 'on' : ''}"`)).join('')}</div>`;
 
-    // Subtle specular crack rim
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(cx - 9, br.y + 2);
-    ctx.lineTo(cx - 2, cy - 1);
-    ctx.lineTo(cx + 5, cy + 3);
-    ctx.stroke();
-    ctx.restore();
+  function showStart() {
+    enter('start');
+    if (!bot) demo();
+    const TILE = [['#ff8a35', '#33200b'], ['#ffcb2e', '#33200b'], ['#1f9a56', '#fff'], ['#f272ad', '#33200b'], ['#fff6e6', '#33200b'], ['#e02a1c', '#fff']];
+    let n = 0;
+    const word = (text) => `<span>${[...text].map((c) => { const [a, b] = TILE[(n++ * 5 + 1) % 6]; return `<i style="--c:${a};--t:${b}">${c}</i>`; }).join('')}</span>`;
+    const next = Math.min(LEVELS.length - 1, save.next ?? 0);
+    const stars = Object.values(save.stars[save.diff] || {}).reduce((a, b) => a + b, 0);
+    const best = Math.max(save.run[save.diff] || 0, mode === 'lauf' && net ? getBest?.() || 0 : 0);
+    ui.innerHTML = `<div class="pb-screen">
+      <div class="pb-title" role="heading" aria-level="1" aria-label="Prism Breaker">${word('PRISM')}${word('BREAKER')}</div>
+      <div class="pb-card">
+        <div class="pb-two" role="group" aria-label="Spielart">
+          <button class="pb-mode" data-mode="reise" aria-pressed="${mode === 'reise'}"><b>Reise</b><small>45 Stufen, ${stars} von 135 Sternen</small></button>
+          <button class="pb-mode" data-mode="lauf" aria-pressed="${mode === 'lauf'}"><b>Lauf</b><small>${best ? `Rekord ${fmt(best)}` : 'Endlos, nach jeder Runde stärker'}</small></button>
+        </div>
+        <div class="pb-seg" role="group" aria-label="Schwierigkeit">${Object.entries(DIFFS).map(([id, d]) => `<button data-diff="${id}" aria-pressed="${save.diff === id}">${d.name}</button>`).join('')}</div>
+        <button class="pb-main" data-go="start">${mode === 'lauf' ? 'Lauf starten' : `Stufe ${next + 1} spielen`}</button>
+        ${mode === 'reise' ? '<div class="pb-row"><button class="pb-quiet" data-go="map">Alle Stufen</button></div>' : ''}
+      </div></div>`;
   }
 
-  function draw(alpha) {
-    const interpPX = prevPaddleX + (paddleX - prevPaddleX) * alpha;
-
-    ctx.save();
-    if (shake > 0 && !paused) {
-      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    }
-
-    // Deep recessed arena floor
-    ctx.fillStyle = '#080c14';
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle architectural grid inside court
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let gx = WALL_L + 36; gx < WALL_R; gx += 44) {
-      ctx.moveTo(gx, WALL_T);
-      ctx.lineTo(gx, H);
-    }
-    for (let gy = WALL_T + 36; gy < H; gy += 44) {
-      ctx.moveTo(WALL_L, gy);
-      ctx.lineTo(WALL_R, gy);
-    }
-    ctx.stroke();
-
-    // 3D Beveled Perimeter Frame Rails
-    drawBevelBlock(ctx, 0, 0, W, WALL_T, '#151c28', 0, 3);
-    drawBevelBlock(ctx, 0, WALL_T, WALL_L, H - WALL_T, '#151c28', 0, 0);
-    drawBevelBlock(ctx, WALL_R, WALL_T, W - WALL_R, H - WALL_T, '#151c28', 0, 0);
-
-    // 3D Beveled Bricks
-    for (const br of bricks) {
-      drawBevelBlock(ctx, br.x, br.y, br.w, br.h, br.color, 4.5, 3.5);
-
-      if (br.flash > 0) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${(br.flash * 0.45).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.roundRect(br.x, br.y, br.w, br.h, 4.5);
-        ctx.fill();
-      }
-
-      if (br.type === 'tnt') {
-        // Warning stripes + TNT badge
-        ctx.fillStyle = 'rgba(10, 12, 18, 0.82)';
-        ctx.beginPath();
-        const tx = portrait ? 3 : 10;
-        ctx.roundRect(br.x + tx, br.y + 4, br.w - tx * 2, br.h - 8, 3);
-        ctx.fill();
-        ctx.fillStyle = '#fde047';
-        ctx.font = `800 ${portrait ? 13 : 10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('TNT', br.x + br.w * 0.5, br.y + br.h * 0.5 + 0.5);
-        ctx.textBaseline = 'alphabetic';
-        ctx.textAlign = 'left';
-      } else if (br.type === 'steel') {
-        // 4 machined corner rivets on steel bumpers
-        ctx.fillStyle = '#cbd5e1';
-        for (const [rx, ry] of [
-          [br.x + 5, br.y + 5],
-          [br.x + br.w - 5, br.y + 5],
-          [br.x + 5, br.y + br.h - 5],
-          [br.x + br.w - 5, br.y + br.h - 5],
-        ]) {
-          ctx.beginPath();
-          ctx.arc(rx, ry, 1.6, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else {
-        drawBrickCracks(br);
-        if (br.maxHp > 1) {
-          // Subtle HP pips in bottom-right corner
-          for (let k = 0; k < br.hp; k++) {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
-            ctx.beginPath();
-            ctx.arc(br.x + br.w - 7 - k * 6, br.y + br.h - 6, 1.8, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-    }
-
-    // TNT explosion shockwaves
-    for (const sw of shockwaves) {
-      ctx.globalAlpha = Math.max(0, sw.life / sw.maxLife);
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    // 3D Falling Powerup Capsules
-    const pColors = { laser: '#f43f5e', multi: '#38bdf8', wide: '#56c2f0', life: '#4ade80' };
-    const pLabels = { laser: 'LSR', multi: '×3', wide: '↔', life: '+1' };
-    for (const p of powerups) {
-      const py = p.prevY + (p.y - p.prevY) * alpha;
-      drawBevelBlock(ctx, p.x - 19, py - 11, 38, 22, pColors[p.kind], 6, 3);
-      ctx.fillStyle = '#090d14';
-      ctx.font = '800 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(pLabels[p.kind], p.x, py + 0.5);
-      ctx.textBaseline = 'alphabetic';
-      ctx.textAlign = 'left';
-    }
-
-    // Twin Laser Bolts
-    for (const l of lasers) {
-      const ly = l.prevY + (l.y - l.prevY) * alpha;
-      ctx.fillStyle = '#fda4af';
-      ctx.beginPath();
-      ctx.roundRect(l.x - 2, ly - 8, 4, 16, 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(l.x - 0.8, ly - 6, 1.6, 11);
-    }
-
-    // 3D Beveled Paddle + Optional Twin Laser Turrets
-    const pCol = laserTimer > 0 ? '#f43f5e' : wideTimer > 0 ? '#56c2f0' : '#cbd5e1';
-    if (laserTimer > 0) {
-      const tOff = paddleW * 0.37;
-      drawBevelBlock(ctx, interpPX - tOff - 4, PADDLE_Y - 6, 8, 8, '#94a3b8', 2, 0);
-      drawBevelBlock(ctx, interpPX + tOff - 4, PADDLE_Y - 6, 8, 8, '#94a3b8', 2, 0);
-    }
-    drawBevelBlock(ctx, interpPX - paddleW * 0.5, PADDLE_Y, paddleW, PADDLE_H, pCol, 7, 4);
-    // Glowing core emitter strip on paddle
-    ctx.fillStyle = laserTimer > 0 ? '#fecdd3' : '#56c2f0';
-    ctx.beginPath();
-    ctx.roundRect(interpPX - paddleW * 0.24, PADDLE_Y + 4.5, paddleW * 0.48, 3.5, 2);
-    ctx.fill();
-
-    // 3D Shaded Balls + Spin-curved Trails
-    for (const b of balls) {
-      const bx = b.prevX + (b.x - b.prevX) * alpha;
-      const by = b.prevY + (b.y - b.prevY) * alpha;
-      const spinGlow = Math.min(1, Math.abs(b.spin) / 2.6);
-
-      for (let i = 0; i < b.trail.length; i++) {
-        const tr = b.trail[i];
-        ctx.globalAlpha = ((i + 1) / b.trail.length) * 0.28;
-        ctx.fillStyle = spinGlow > 0.35 ? '#a78bfa' : '#56c2f0';
-        ctx.beginPath();
-        ctx.arc(tr.x, tr.y, b.r * (0.4 + 0.45 * (i / b.trail.length)), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      draw3DSphere(ctx, bx, by, b.r, spinGlow > 0.45 ? '#e0e7ff' : '#f8fafc', 3);
-    }
-
-    // Particles
-    for (const p of particles) {
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
-    }
-    ctx.globalAlpha = 1;
-
-    // Top Frame HUD
-    const archName = LEVEL_NAMES[(level - 1) % LEVEL_NAMES.length];
-    const hudY = WALL_T / 2 + 5;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`STUFE ${level} · ${archName.toUpperCase()}`, 16, hudY);
-
-    const buff = laserTimer > 0 ? `LASER ${Math.ceil(laserTimer)}s` : wideTimer > 0 ? `BREIT ${Math.ceil(wideTimer)}s` : '';
-    if (buff) {
-      ctx.fillStyle = laserTimer > 0 ? '#fda4af' : '#56c2f0';
-      ctx.textAlign = 'center';
-      if (portrait) ctx.fillText(buff, W / 2, PADDLE_Y + 48);
-      else ctx.fillText(buff, 300, hudY);
-      ctx.textAlign = 'left';
-    }
-
-    // 3D Sphere Life Indicators
-    for (let i = 0; i < lives; i++) {
-      draw3DSphere(ctx, W - 24 - i * 18, WALL_T / 2, 6, '#f43f5e', 1.5);
-    }
-
-    if (banner && !gameOver) {
-      ctx.globalAlpha = Math.min(1, banner.t * 2);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f1f5f9';
-      ctx.font = '600 26px system-ui, -apple-system, sans-serif';
-      ctx.fillText(banner.title, W / 2, H * 0.55);
-      ctx.fillStyle = '#56c2f0';
-      ctx.font = '500 15px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(banner.sub, W / 2, H * 0.55 + 28);
-      ctx.textAlign = 'left';
-      ctx.globalAlpha = 1;
-    }
-
-    const touch = isTouch();
-    if (!launched && !gameOver) {
-      if (showIntro) {
-        const best = typeof getBest === 'function' ? getBest() : 0;
-        drawOverlayCard(ctx, W, H, {
-          title: 'Prism Breaker',
-          subtitle: best > 0 ? `Rekord: ${best.toLocaleString('de-DE')}` : `Stufe 1 · ${archName}`,
-          hint: touch ? 'Ziehen bewegt · Tippen startet den Ball' : 'Maus oder ← → · Klick oder Leertaste',
-          accent: '#56c2f0',
-        });
-      } else {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-        ctx.font = '500 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(touch ? 'Tippen zum Abschuss' : 'Klick oder Leertaste zum Abschuss', W * 0.5, PADDLE_Y - 40);
-        ctx.textAlign = 'left';
-      }
-    } else if (gameOver) {
-      drawOverlayCard(ctx, W, H, {
-        title: 'Runde vorbei',
-        subtitle: `${score.toLocaleString('de-DE')} Punkte · Stufe ${level}`,
-        hint: touch ? 'Tippen für Neustart' : 'Klick oder Leertaste für Neustart',
-        accent: '#56c2f0',
-      });
-    }
-
-    ctx.restore();
+  function showMap() {
+    enter('map');
+    const mine = save.stars[save.diff] || {};
+    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-map">
+      <header><button class="pb-quiet pb-back" data-go="menu" aria-label="Zurück">${svg('zurueck', 22)}</button><h2>Stufen</h2><b>${DIFFS[save.diff].name}</b></header>
+      <div class="pb-worlds">${WORLDS.map((w, i) => {
+        const look = LOOKS[i];
+        const dark = i === 4 || i === 0 || i === 3;
+        return `<section class="pb-world" style="--wf:${i === 0 ? '#0c7f78' : i === 3 ? '#0d6791' : look.floor};--wi:${dark ? '#fff' : look.ink}"><h3>${w.name}</h3><p>${w.text}</p><div class="pb-levels">${LEVELS.slice(i * PER_WORLD, (i + 1) * PER_WORLD).map((l) => {
+          const open = l.id < save.open + 1;
+          return `<button class="pb-lv${l.boss ? ' boss' : ''}" data-level="${l.id}" ${open ? '' : 'disabled'} aria-label="Stufe ${l.id + 1}, ${l.name}${open ? '' : ', noch zu'}">${!open ? svg('schloss', 22) : `${l.boss ? svg('krone', 22) : l.id + 1}${starRow(mine[l.id] || 0)}`}</button>`;
+        }).join('')}</div></section>`;
+      }).join('')}</div></div></div>`;
+    ui.querySelector(`[data-level="${Math.min(save.next ?? 0, 44)}"]`)?.scrollIntoView({ block: 'center' });
   }
 
-  function loop(now) {
-    if (!lastTime) lastTime = now;
-    const frameDt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
-
-    if (!paused) {
-      accumulator += frameDt;
-      while (accumulator >= FIXED_DT) {
-        physicsStep(FIXED_DT);
-        accumulator -= FIXED_DT;
-      }
+  function showLevelEnd(won) {
+    enter('end');
+    const level = LEVELS[levelId];
+    const fast = sim.playT <= level.par;
+    const clean = sim.lost === 0;
+    const stars = won ? 1 + clean + fast : 0;
+    const best = (save.best[save.diff] ||= {});
+    const before = best[levelId] || 0;
+    const record = won && sim.score > before;
+    if (won) {
+      best[levelId] = Math.max(best[levelId] || 0, sim.score);
+      const mine = (save.stars[save.diff] ||= {});
+      mine[levelId] = Math.max(mine[levelId] || 0, stars);
+      save.open = Math.max(save.open, levelId + 2);
+      save.next = Math.min(LEVELS.length - 1, levelId + 1);
     }
-
-    draw(accumulator / FIXED_DT);
-    rafId = requestAnimationFrame(loop);
+    persist();
+    const last = levelId === LEVELS.length - 1;
+    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-end">
+      <h2>${won ? (last ? 'Alles zerlegt!' : `${level.name} geschafft`) : 'Keine Kugeln mehr'}</h2>
+      ${won ? starRow(stars) : ''}
+      <div class="pb-num pb-total">${fmt(sim.score)}</div>
+      <div class="pb-facts">
+        ${record ? `<span>Neue Bestmarke</span><b>+${fmt(sim.score - before)}</b>` : `<span>Bestmarke</span><b>${fmt(best[levelId] || 0)}</b>`}
+        <span class="${clean ? '' : 'no'}">Kugeln verloren</span><b>${sim.lost}</b>
+        <span class="${fast ? '' : 'no'}">Zeit, Ziel ${level.par} s</span><b>${Math.round(sim.playT)} s</b>
+        <span>Beste Kombo</span><b>${sim.maxCombo}</b>
+      </div>
+      <button class="pb-main" data-go="${won && !last ? 'next' : 'again'}">${won && !last ? 'Nächste Stufe' : 'Noch einmal'}</button>
+      <div class="pb-row">${won && !last ? '<button class="pb-quiet" data-go="again">Noch einmal</button>' : ''}<button class="pb-quiet" data-go="map">Stufen</button><button class="pb-quiet" data-go="menu">Menü</button></div>
+    </div></div>`;
+    armed();
   }
 
-  const clampPaddle = (x) => clamp(x, WALL_L + paddleW * 0.5 + 2, WALL_R - paddleW * 0.5 - 2);
+  function showPicks() {
+    enter('pick');
+    const ids = offerUpgrades(run.ups, run.rand, run.lives);
+    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-pickcard">
+      <h2>Runde ${run.stage} geschafft</h2><p>${fmt(run.score)} Punkte. Such dir eine Verbesserung aus.</p>
+      <div class="pb-picks three">${ids.map((id) => {
+        const u = UPGRADES[id];
+        const have = run.ups[id] || 0;
+        return `<button class="pb-pick${u.risk ? ' risk' : ''}" data-pick="${id}"><span>${svg(id, 28)}</span><div><b>${u.name}${have ? ` ${have + 1}` : ''}</b><small>${u.risk ? '<em>Riskant.</em> ' : ''}${u.text}</small></div></button>`;
+      }).join('')}</div></div></div>`;
+    armed();
+  }
 
-  // Mouse: paddle follows the cursor. Finger/pen: relative drag, so the thumb never covers the paddle.
-  const onPointerMove = (e) => {
-    if (paused) return;
-    if (e.pointerType === 'mouse') {
-      targetPointerX = clampPaddle(pointerToCanvas(e, canvas, W, H).x);
-      return;
-    }
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.x;
-    drag.x = e.clientX;
-    drag.moved += Math.abs(dx);
-    const scale = W / Math.max(1, canvas.getBoundingClientRect().width);
-    targetPointerX = clampPaddle((targetPointerX ?? paddleX) + dx * scale * 1.35);
+  function showRunEnd() {
+    enter('end');
+    const old = save.run[save.diff] || 0;
+    save.run[save.diff] = Math.max(old, run.score);
+    persist();
+    const ups = Object.entries(run.ups);
+    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-end">
+      <h2>${run.score > old && old ? 'Neuer Rekord' : 'Lauf vorbei'}</h2>
+      <div class="pb-num pb-total">${fmt(run.score)}</div>
+      <div class="pb-facts"><span>Runde</span><b>${run.stage}</b><span>Beste Kombo</span><b>${run.combo}</b><span>Schmetterbälle</span><b>${run.smashes}</b>${old ? `<span>Rekord</span><b>${fmt(Math.max(old, run.score))}</b>` : ''}</div>
+      ${ups.length ? `<p>${ups.map(([id, n]) => UPGRADES[id].name + (n > 1 ? ` ×${n}` : '')).join(', ')}</p>` : ''}
+      <button class="pb-main" data-go="again">Neuer Lauf</button>
+      <div class="pb-row"><button class="pb-quiet" data-go="menu">Menü</button></div>
+    </div></div>`;
+    armed();
+  }
+
+  // Frantic clicking at the end of a stage must not press a button that has just appeared.
+  let armedAt = 0;
+  function armed() { armedAt = performance.now() + 450; }
+
+  function onClick(e) {
+    const b = e.target.closest('button');
+    if (!b || paused || performance.now() < armedAt) return;
+    sound.click();
+    const d = b.dataset;
+    if (d.mode) { mode = d.mode; if (!net) save.mode = mode; persist(); showStart(); ui.querySelector(`[data-mode="${mode}"]`).focus({ preventScroll: true }); }
+    else if (d.diff) { save.diff = d.diff; persist(); showStart(); ui.querySelector(`[data-diff="${d.diff}"]`).focus({ preventScroll: true }); }
+    else if (d.level) playLevel(Number(d.level));
+    else if (d.pick) {
+      run.ups[d.pick] = (run.ups[d.pick] || 0) + 1;
+      if (d.pick === 'herz') run.lives += 2;
+      if (d.pick === 'letzte') run.lives -= 1;
+      nextStage();
+    } else if (d.go) go(d.go);
+  }
+
+  function go(where) {
+    if (where === 'start') { if (mode === 'lauf') startRun(); else playLevel(Math.min(LEVELS.length - 1, save.next ?? 0)); }
+    else if (where === 'map') showMap();
+    else if (where === 'menu') { run = null; showStart(); }
+    else if (where === 'next') playLevel(levelId + 1);
+    else if (where === 'again') { if (run) startRun(); else playLevel(levelId); }
+  }
+
+  /* ---- Input ---- */
+
+  let drag = null;
+  const local = (e) => {
+    const r = root.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
   };
+  const active = () => screen === 'play' && sim && !paused;
 
-  const onPointerDown = (e) => {
+  function onMove(e) {
+    if (!active()) return;
+    if (e.pointerType === 'mouse') {
+      const [x, y] = view.toField(...local(e));
+      if (sim.aim) sim.aimAt(x, y);
+      else sim.setPad(x);
+      return;
+    }
+    if (!drag || drag.id !== e.pointerId) return;
+    const unit = W / Math.max(1, view.toScreen(W, sim.padY)[0] - view.toScreen(0, sim.padY)[0]);
+    const dx = (e.clientX - drag.x) * unit;
+    drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (sim.aim) {
+      sim.aimBy(dx * 0.2);
+      drag.aimed = true;
+      return;
+    }
+    sim.setPad(sim.pad.x + dx * 1.2);
+    // A quick flick upwards is a swing.
+    const now = performance.now();
+    drag.path.push([now, e.clientY]);
+    while (drag.path.length && now - drag.path[0][0] > 90) drag.path.shift();
+    if (drag.path.length && drag.path[0][1] - e.clientY > 24) {
+      drag.path.length = 0;
+      sim.press();
+    }
+  }
+
+  function onDown(e) {
+    if (e.target.closest('button') || !active()) return;
     e.preventDefault();
-    if (paused) return;
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return;
-      onPointerMove(e);
-      launchOrFire();
+      onMove(e);
+      sim.press();
       return;
     }
-    // A second finger while dragging fires/launches straight away
-    if (drag) {
-      launchOrFire();
-      return;
-    }
-    drag = { id: e.pointerId, x: e.clientX, moved: 0, start: performance.now() };
-    targetPointerX = paddleX;
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch {
-      /* pointer already gone */
-    }
-  };
+    if (drag) { sim.press(); return; } // second finger
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, path: [], aimed: Boolean(sim.aim) };
+    try { root.setPointerCapture(e.pointerId); } catch { /* pointer is gone already */ }
+    if (!sim.aim) sim.press();
+  }
 
-  const onPointerUp = (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const tap = drag.moved < 10 && performance.now() - drag.start < 400;
+  function onUp(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const aimed = drag.aimed;
     drag = null;
-    if (tap) launchOrFire();
-  };
+    if (active() && sim.aim && aimed && e.type === 'pointerup') sim.press();
+  }
 
-  const onPointerCancel = (e) => {
-    if (drag && e.pointerId === drag.id) drag = null;
-  };
-
-  const onBlur = () => {
-    keys.left = false;
-    keys.right = false;
-    drag = null;
-  };
-
-  const onKeyDown = (e) => {
-    if (paused) return;
+  const held = { l: false, r: false };
+  function keyDir() {
+    if (sim) sim.keyDir = active() ? (held.r ? 1 : 0) - (held.l ? 1 : 0) : 0;
+  }
+  function onKey(e) {
+    if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'arrowleft' || k === 'a') {
-      e.preventDefault();
-      keys.left = true;
-    } else if (k === 'arrowright' || k === 'd') {
-      e.preventDefault();
-      keys.right = true;
-    } else if (k === ' ') {
-      e.preventDefault();
-      if (!e.repeat) launchOrFire();
-    } else if (gameOver && k === 'enter') {
-      e.preventDefault();
-      restart();
+    const down = e.type === 'keydown';
+    if (k === 'arrowleft' || k === 'a' || k === 'arrowright' || k === 'd') {
+      if (down && !active()) {
+        if (k.startsWith('arrow') && down) moveFocus(k === 'arrowleft' ? -1 : 1, e);
+        return;
+      }
+      if (down) e.preventDefault();
+      if (k === 'arrowleft' || k === 'a') held.l = down;
+      else held.r = down;
+      keyDir();
+    } else if (down && (k === ' ' || k === 'arrowup' || k === 'w' || k === 'enter')) {
+      if (active()) {
+        e.preventDefault();
+        if (!e.repeat) sim.press();
+      } else if ((k === ' ' || k === 'enter') && !(document.activeElement && root.contains(document.activeElement) && document.activeElement.closest('.pb button'))) {
+        e.preventDefault();
+        if (!e.repeat && performance.now() >= armedAt) ui.querySelector('.pb-main, .pb-pick')?.click();
+      }
     }
-  };
+  }
+  function moveFocus(step, e) {
+    const list = [...ui.querySelectorAll('button:not(:disabled)')];
+    if (!list.length) return;
+    e.preventDefault();
+    const at = list.indexOf(document.activeElement);
+    list[(at + step + list.length) % list.length].focus();
+  }
+  const release = () => { held.l = held.r = false; drag = null; keyDir(); };
 
-  const onKeyUp = (e) => {
-    const k = e.key.toLowerCase();
-    if (k === 'arrowleft' || k === 'a') keys.left = false;
-    if (k === 'arrowright' || k === 'd') keys.right = false;
-  };
+  root.addEventListener('click', onClick);
+  root.addEventListener('pointermove', onMove);
+  root.addEventListener('pointerdown', onDown);
+  root.addEventListener('pointerup', onUp);
+  root.addEventListener('pointercancel', onUp);
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('keyup', onKey);
+  window.addEventListener('blur', release);
 
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-
-  restart();
-  rafId = requestAnimationFrame(loop);
+  view = createView($('.pb-stage'));
+  view.onFit = onFit;
+  const observer = new ResizeObserver(layout);
+  observer.observe(root);
+  showStart();
+  view.stage.onFrame(frame);
 
   return {
-    restart,
-    setPaused: (v) => {
-      paused = Boolean(v);
-      if (paused) {
-        onBlur();
-      } else {
-        lastTime = 0;
-      }
+    restart() {
+      release();
+      if (screen === 'start' || screen === 'map') return;
+      go('again');
     },
-    destroy: () => {
-      cancelAnimationFrame(rafId);
-      unbindCanvas();
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
+    setPaused(value) {
+      paused = Boolean(value);
+      release();
+      view.stage.setPaused(paused);
     },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      persist();
+      offs.forEach((off) => off());
+      observer.disconnect();
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', release);
+      view.destroy();
+      root.remove();
+    },
+    /** For the test scripts only. */
+    debug: { get sim() { return sim; }, play: playLevel, startRun, bot: () => { bot = null; const b = createBot(sim, 1); const step = sim.step; sim.step = () => { b(); step(); }; }, view },
   };
 }
