@@ -233,6 +233,7 @@ export function createGroupSession() {
       selfId,
       isHost: hostId === selfId,
       code: `${seat.code}-${n}`, // new for every round: games keep their table under it
+      inviteCode: seat.code, // for showing to people
       get rtt() {
         return active()?.rtt ?? null;
       },
@@ -265,6 +266,28 @@ export function createGroupSession() {
   }
 
   /* ---- Joining and leaving ---- */
+
+  /** Takes a seat in a group without touching the present one. Rejects with `.reason`. */
+  function claimSeat(code, secret) {
+    return new Promise((resolve, reject) => {
+      const fail = (reason) => {
+        trial.close();
+        reject(Object.assign(new Error('could not join'), { reason }));
+      };
+      const trial = openConnection({
+        path: `/api/groups/${code}/ws`,
+        hello: () => ({ t: 'hello', name: storedName(), secret }),
+        onMessage(msg) {
+          if (msg.t === 'error' && msg.code !== 'busy') return fail(msg.code);
+          if (msg.t !== 'welcome') return;
+          trial.close(); // the seat stays ours, the real connection follows at once
+          resolve();
+        },
+        giveUp: (attempts) => attempts >= 3,
+        onGiveUp: () => fail('unreachable'),
+      });
+    });
+  }
 
   async function enterGroup(code, secret) {
     if (seat) leave();
@@ -336,7 +359,12 @@ export function createGroupSession() {
       const code = await requestCode('/api/groups', { name, secret });
       await enterGroup(code, secret);
     },
-    join: (code) => enterGroup(code, newSecret()),
+    /** Joins a group and only then leaves the present one, so a dead code costs nothing. Throws with `.reason`. */
+    async join(code) {
+      const secret = newSecret();
+      await claimSeat(code, secret);
+      await enterGroup(code, secret);
+    },
     leave,
     /** At page load: back into the stored group, unless another tab has it. */
     async restore() {

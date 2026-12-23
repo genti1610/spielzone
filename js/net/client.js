@@ -93,6 +93,9 @@ export function joinRoom({ gameId, code, name }) {
     get code() {
       return code;
     },
+    get inviteCode() {
+      return code;
+    },
     get rtt() {
       return connection?.rtt ?? null;
     },

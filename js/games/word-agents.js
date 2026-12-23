@@ -937,7 +937,7 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
         root.dispatchEvent(new CustomEvent('spielzone:invite', { bubbles: true }));
       });
       invite.dataset.set = 'invite';
-      sheet.append(el('p', 'wa-hint', `Raum ${net.code}`), invite);
+      sheet.append(el('p', 'wa-hint', `Raum ${(net.inviteCode ?? net.code)}`), invite);
     }
 
     panel.replaceChildren(sheet);

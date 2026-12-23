@@ -1719,7 +1719,7 @@ export function mountScribble(container, { onScore, getBest, sound, net } = {}) 
   function buildLobby(panel) {
     const invite = h('div', 'kr-invite');
     const code = h('div');
-    code.append(h('span', 'kr-eyebrow', 'Raumcode'), h('strong', '', String(net.code || '')));
+    code.append(h('span', 'kr-eyebrow', 'Raumcode'), h('strong', '', String((net.inviteCode ?? net.code) || '')));
     const copy = button('Link kopieren', async () => {
       const link = location.href.includes(net.code)
         ? location.href

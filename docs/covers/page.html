@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#444"><script type="module">
+import { scenes } from './scenes.js'; import { render } from './tracer.js'; import { THREE, resetSeeds } from './kit.js';
+await new FontFace('Bricolage Grotesque', 'url(/assets/fonts/bricolage-grotesque.woff2)', { weight: '400 800' }).load().then((f) => document.fonts.add(f));
+window.renderCover = async (id, opt) => { resetSeeds(); const s = new THREE.Scene(); const view = scenes[id](s); return render(s, view, opt); };
+window.ready = true;
+</script>

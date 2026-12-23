@@ -9,6 +9,11 @@ const ENDED = {
   full: 'Die Gruppe ist voll.',
   removed: 'Du wurdest aus der Gruppe entfernt.',
 };
+function failureText(reason) {
+  if (reason === 'rate') return 'Zu viele Anfragen. Warte kurz und versuche es noch einmal.';
+  return ENDED[reason] ?? 'Der Online-Server ist nicht erreichbar.';
+}
+
 const DENIED = {
   away: 'Diese Person ist gerade nicht da.',
   over: 'Die Runde ist schon vorbei.',
@@ -315,7 +320,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
         form = null;
         invited = null;
       } catch (failure) {
-        problem = failure.reason === 'rate' ? 'Zu viele Anfragen. Warte kurz und versuche es noch einmal.' : 'Der Online-Server ist nicht erreichbar.';
+        problem = failureText(failure.reason);
       }
       busy = false;
       render();
@@ -553,8 +558,10 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
         label: 'Gruppe wechseln',
         run: () => {
           manage.close();
-          session.leave();
-          ask();
+          session.join(code).then(
+            () => notify('Du bist in der neuen Gruppe'),
+            ({ reason }) => notify(`${failureText(reason)} Du bleibst in deiner Gruppe.`),
+          );
         },
       };
       fillManage();
