@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="styles.css"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#m{position:fixed;inset:0}</style>
+<div id="m" class="game-mount" tabindex="0"></div>
+<script type="module">
+// Local only, not in git. dev.html?m=ludo-club.js&fn=mountLudoClub  [&online=host&n=3 | &online=CODE] [&name=A&min=2&max=4&id=ludo-club]
+import { sound } from './js/sound.js';
+import { createRoom, joinRoom } from './dev-client.js';
+const q = new URLSearchParams(location.search);
+const mod = await import('./js/games/' + q.get('m'));
+const mount = mod[q.get('fn') || Object.keys(mod).find((k) => k.startsWith('mount'))];
+let best = 0; window.__score = 0; window.__scores = [];
+const go = (net) => { window.__net = net; window.__game = mount(document.getElementById('m'), { sound, net, getBest: () => best, onScore: (s) => { window.__score = s; window.__scores.push(s); best = Math.max(best, s); } }); };
+const on = q.get('online');
+if (!on) go();
+else {
+  const gameId = q.get('id') || 'dev';
+  const code = on === 'host' ? (await createRoom({ gameId, min: +(q.get('min') || 2), max: +(q.get('max') || 12) })).code : on;
+  window.__code = code; document.title = code;
+  const s = (window.__session = joinRoom({ gameId, code, name: q.get('name') || 'Host' }));
+  s.onStart(() => window.__game || go(s.net));
+  if (on === 'host') { const n = +(q.get('n') || 2); const t = setInterval(() => { if (s.round) clearInterval(t); else if (s.net.players().filter((p) => p.connected).length >= n) s.start(); }, 300); }
+}
+</script>
