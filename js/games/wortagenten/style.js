@@ -268,6 +268,7 @@ background-color:var(--tisch);color:var(--tinte);font:500 15px/1.35 "Figtree",sy
 .wa.is-tall .wa-scroll{padding:14px}
 .wa.is-tall .wa-keycard{min-height:60px;padding:5px 12px 8px}.wa.is-tall .wa-kflip{height:48px}
 .wa.is-kb.is-tall .wa-head,.wa.is-kb .wa-log,.wa.is-kb .wa-keycard,.wa.is-kb .wa-pair{display:none}
+.wa.is-kb [data-k=hide]{display:none}.wa.is-kb.is-tall .wa-front>.wa-sym{width:11px;height:11px;left:4px;top:4px}
 .wa.is-kb.is-tall .wa-slip{min-height:0;padding:4px 12px}.wa.is-kb.is-tall .wa-word,.wa.is-kb.is-tall .wa-logbtn{display:none}
 .wa.is-kb.is-tall .wa-play{gap:5px;padding-bottom:6px}
 .wa.is-kb.is-tall .wa-board{gap:5px}

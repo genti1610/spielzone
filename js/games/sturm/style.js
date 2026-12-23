@@ -77,7 +77,7 @@ export const CSS = `
 .ks-seat.is-empty u{background:#efdcb8;color:#8a6a55}
 .ks-seat input,.ks-seat select,.ks-seat output{height:46px;width:100%;border-radius:11px;background:var(--paper);box-shadow:inset 0 0 0 2px var(--line);padding:0 11px;font-size:16px;font-weight:650;min-width:0}
 .ks-seat output{display:flex;align-items:center;background:none;box-shadow:none;padding-left:4px;overflow:hidden;white-space:nowrap}
-.ks-seat select{padding-right:4px;cursor:pointer}
+.ks-seat select{padding-right:24px;cursor:pointer;appearance:none;-webkit-appearance:none;background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%233a0a35' stroke-width='2.2'/%3E%3C/svg%3E") no-repeat right 10px center}
 .ks-seat input::placeholder{color:#7a4a6f;opacity:1}
 .ks-note{font-size:14.5px;color:var(--soft);font-weight:550;margin-top:4px!important}
 .ks-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
@@ -116,7 +116,6 @@ export const CSS = `
 .ks.is-tall .ks-plate b{font-size:14.5px}
 .ks.is-tall .ks-plate i{height:26px;min-width:21px;font-size:14.5px}
 .ks.is-tall .ks-plate small{font-size:12px}
-.ks.is-tall .ks-plate:not(.ks-me){flex-wrap:wrap;justify-content:center}
 .ks.is-tall .ks-me{left:10px;bottom:auto;max-width:62%;top:14px}
 .ks.is-tall .ks-acts{left:8px;right:8px;width:auto;flex-direction:row;bottom:auto}
 .ks.is-tall .ks-acts button{flex:1;font-size:17px!important;min-height:52px}
@@ -134,7 +133,7 @@ export const CSS = `
 .ks.is-short .ks-acts{width:122px;right:8px;bottom:8px;gap:6px}
 .ks.is-short .ks-acts button{min-height:46px;font-size:15.5px!important;padding:2px 6px 6px}
 .ks.is-short .ks-me{left:8px;bottom:8px;max-width:118px;flex-wrap:wrap}
-.ks.is-short .ks-msg{font-size:16px}
+.ks.is-short .ks-msg{font-size:17px;left:14px;top:12px!important;transform:none;text-align:left;max-width:210px}
 .ks.is-short .ks-pick{width:min(430px,92%);padding:10px 14px 14px}
 .ks.is-short .ks-four{grid-template-columns:repeat(4,1fr)}
 .ks.is-short .ks-four button{flex-direction:column;gap:4px;font-size:16px!important}

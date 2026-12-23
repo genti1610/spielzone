@@ -111,7 +111,7 @@ export const BASE_CSS = `
 .ar-field{display:grid;gap:6px}
 .ar-field h3,.ar-sub{font-size:14px;font-weight:700}
 .ar fieldset{display:grid;gap:12px}
-.ar fieldset:disabled button:not([aria-pressed=true]){opacity:.55}
+.ar fieldset:disabled button:not([aria-pressed=true]){opacity:.72}
 .ar-go{min-height:54px;padding:8px 26px 10px!important;font-size:22px!important;font-weight:800!important}
 .ar-plain{min-height:46px;padding:6px 16px!important;font-weight:700!important}
 .ar-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}

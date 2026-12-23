@@ -1,218 +1,61 @@
-// Stadt Land Fluss — the paper game for a room (host authoritative), solo practice against the clock offline.
-// DOM form instead of a canvas: the on-screen keyboard needs real inputs.
+// Stadt Land Fluss: the paper game. Three ways to play: Klassisch, Blitz and Ein-Wort-Duell. Online the host decides
+// everything; alone it is practice against the clock. DOM form instead of a canvas: the on-screen keyboard needs real inputs.
+import {
+  ALL, BLITZ_TIMES, DUEL_ROUNDS, DUEL_TIMES, EASY, GROUPS, HARD, MAX_ANSWER, MAX_CAT, MAX_CATS, MIN_CATS, MODES, ROUNDS, STOPS, TIMES,
+  awards, clean, cleanSettings, isValid, mixCats, newStats, packCats, roundsOf, sameKey, scoreDuel, scoreRound, secondsOf, verdict,
+} from './stadtland/rules.js';
+import { CSS, ICON, MODE_ART } from './stadtland/style.js';
+import {
+  calm, clock, confetti, controls, grain, h, hostTable, inGroup, keyboard, roomCode, sections, setText, settingsStore, shuffle, svg, ticker,
+} from './party/kit.js';
 
-const STORE = 'spielzone_stadtland';
-const PRESETS = ['Stadt', 'Land', 'Fluss', 'Name', 'Tier', 'Beruf', 'Pflanze', 'Essen & Trinken', 'Gegenstand', 'Film & Serie', 'Sportart', 'Berühmtheit', 'Marke', 'Farbe'];
-const LETTERS = 'ABCDEFGHIJKLMNOPRSTUVWZ'; // no Q, X, Y
-const TIMES = [60, 120, 180, 300];
-const MIN_CATS = 2;
-const MAX_CATS = 12;
-const MAX_ROUNDS = 10;
-const MAX_ANSWER = 32;
-const MAX_CAT_NAME = 24;
-const REVEAL_MS = 2800;
-const SPIN_MS = 1600;
-const STOP_MS = 5000;
+const COVER_ART = 'assets/covers/stadt-land.webp';
+const DRAW_MS = 8000; // so long somebody has to stop the wheel
+const REVEAL_MS = 3600;
+const SPIN_MS = 2100;
 const COLLECT_MS = 2500;
+const DUEL_READY_MS = 2600;
+const DUEL_CHECK_MS = 9000;
+const COLORS = ['#c4391a', '#1f5c9e', '#f0a81c', '#7a45c4', '#1c6b3a', '#e8679f', '#2b9aa0', '#7b4a24', '#3d3d46', '#8fb51e', '#e07b2c', '#5b8fd6'];
 
-/* ---------- pure rules ---------- */
-
-const clean = (v, max) =>
-  typeof v === 'string'
-    ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '').slice(0, max)
-    : '';
-
-// "Ägypten" counts for A, "Ökonom" for O. A lone letter is not a word.
-function isValid(answer, letter) {
-  const chars = String(answer || '').normalize('NFD').match(/[\p{L}\p{N}]/gu);
-  return !!chars && chars.length >= 2 && chars[0].toUpperCase() === letter;
-}
-
-// "New-York", "new york" and "Newyork" are the same answer, so are "Köln" and "Koeln".
-function sameKey(answer) {
-  return String(answer)
-    .normalize('NFC')
-    .toLocaleLowerCase('de')
-    .replace(/ä/g, 'ae')
-    .replace(/ö/g, 'oe')
-    .replace(/ü/g, 'ue')
-    .replace(/ß/g, 'ss')
-    .normalize('NFD')
-    .replace(/[^\p{L}\p{N}]/gu, '');
-}
-
-// Struck out when most of the others doubt it. Solo: the player's own strike decides.
-function isStruck(votes, cat, author, voters, solo) {
-  const list = votes[`${cat}:${author}`] || [];
-  if (solo) return list.includes(author);
-  const others = voters.filter((id) => id !== author);
-  const n = list.filter((id) => others.includes(id)).length;
-  return others.length > 0 && n * 2 > others.length;
-}
-
-// Classic scoring per category: 20 only answer, 10 unique, 5 shared, 0 otherwise.
-// With a single participant every accepted answer is simply worth 10.
-function scoreRound({ cats, letter, ids, answers, votes, voters, solo }) {
-  const points = {};
-  for (const id of ids) points[id] = cats.map(() => 0);
-  for (let c = 0; c < cats.length; c++) {
-    const ok = ids.filter((id) => isValid(answers[id]?.[c], letter) && !isStruck(votes, c, id, voters, solo));
-    const count = new Map();
-    for (const id of ok) {
-      const k = sameKey(answers[id][c]);
-      count.set(k, (count.get(k) || 0) + 1);
-    }
-    for (const id of ok) {
-      if (ids.length === 1) points[id][c] = 10;
-      else if (ok.length === 1) points[id][c] = 20;
-      else points[id][c] = count.get(sameKey(answers[id][c])) > 1 ? 5 : 10;
+/** Hills drawn as in an atlas: wobbly rings around a few peaks. */
+function contours() {
+  let d = '';
+  for (const [cx, cy, r, s] of [[180, 160, 34, 1], [980, 120, 30, 2.3], [90, 640, 36, 3.1], [1060, 610, 38, 4.4], [600, 760, 30, 5.2]]) {
+    for (let k = 1; k <= 6; k++) {
+      const pts = Array.from({ length: 48 }, (_, i) => {
+        const a = (i / 48) * Math.PI * 2;
+        const rad = r * k * (1 + 0.16 * Math.sin(a * 3 + s) + 0.09 * Math.sin(a * 5 + s * 2 + k * 0.4));
+        return `${(cx + Math.cos(a) * rad * 1.25).toFixed(0)} ${(cy + Math.sin(a) * rad).toFixed(0)}`;
+      });
+      d += `M${pts.join('L')}Z`;
     }
   }
-  return points;
-}
-
-function loadSettings() {
-  const s = { cats: PRESETS.slice(0, 6), rounds: 5, seconds: 180 };
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE));
-    if (raw && Array.isArray(raw.cats)) {
-      const cats = [...new Set(raw.cats.map((c) => clean(c, MAX_CAT_NAME).trim()).filter(Boolean))].slice(0, MAX_CATS);
-      if (cats.length >= MIN_CATS) s.cats = cats;
-    }
-    if (Number.isInteger(raw?.rounds) && raw.rounds >= 1 && raw.rounds <= MAX_ROUNDS) s.rounds = raw.rounds;
-    if (TIMES.includes(raw?.seconds)) s.seconds = raw.seconds;
-  } catch {
-    // defaults
-  }
-  return s;
-}
-
-const clockText = (ms) => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
-
-// Every string child becomes a text node, so player text can never turn into markup.
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k === 'class') el.className = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  const el = svg(`<path d="${d}" fill="none" stroke="#e8ffc0" stroke-width="2" stroke-linejoin="round"/>`, '0 0 1160 760', 'sl-karte');
+  el.setAttribute('preserveAspectRatio', 'xMidYMid slice');
   return el;
 }
 
-const setText = (el, text) => {
-  if (el && el.textContent !== text) el.textContent = text;
-};
-
-const CSS = `
-.sl{position:absolute;inset:0;box-sizing:border-box;display:flex;justify-content:center;color:var(--text,#eef0f5);font:400 15px/1.35 var(--font,system-ui,sans-serif);text-align:left}
-.sl *{box-sizing:border-box}
-.sl-frame{display:flex;flex-direction:column;width:100%;max-width:640px;height:100%;min-height:0}
-.sl-head{flex:none;padding:6px 8px 8px}
-.sl-head:empty{display:none}
-.sl-body{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;padding:4px 8px 12px}
-.sl-foot{flex:none;display:flex;gap:8px;align-items:center;padding:8px;border-top:1px solid var(--hairline,rgba(238,240,245,.08))}
-.sl-foot:empty{display:none}
-.sl-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--hairline-strong,rgba(238,240,245,.15));background:var(--raised,#20232a);color:inherit;font:500 15px/1.2 var(--font,system-ui,sans-serif);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 2px 0 #07080a}
-.sl-btn:active:not(:disabled){transform:translateY(1px);box-shadow:none}
-.sl-btn:focus-visible,.sl-row:focus-visible,.sl-chip:focus-visible{outline:2px solid var(--accent,#56c2f0);outline-offset:1px}
-.sl-btn:disabled{color:var(--text-muted,#7c8291);cursor:default}
-.sl-primary{flex:1;background:var(--accent,#56c2f0);border-color:transparent;color:var(--accent-ink,#07131a);font-weight:600}
-.sl-primary:disabled{background:var(--raised,#20232a);border-color:var(--hairline,rgba(238,240,245,.08))}
-.sl-note{margin:0;color:var(--text-secondary,#a1a6b3);font-size:13px}
-.sl-wait{flex:1;text-align:center;min-height:28px;display:flex;align-items:center;justify-content:center}
-.sl-h{margin:14px 0 8px;font-size:12px;font-weight:600;color:var(--text-secondary,#a1a6b3);display:flex;justify-content:space-between;gap:8px}
-.sl-h:first-child{margin-top:2px}
-.sl-chips{display:flex;flex-wrap:wrap;gap:8px}
-.sl-chip{min-height:40px;max-width:100%;padding:6px 12px;border-radius:8px;border:1px solid var(--hairline-strong,rgba(238,240,245,.15));background:var(--card,#17191e);color:var(--text-secondary,#a1a6b3);font:500 14px/1.2 var(--font,system-ui,sans-serif);overflow-wrap:anywhere;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent}
-span.sl-chip{display:inline-flex;align-items:center;cursor:default}
-.sl-chip[aria-pressed="true"],.sl-chip.is-on{border-color:var(--accent,#56c2f0);color:var(--text,#eef0f5);background:#15232c}
-.sl-chip.is-off{opacity:.45}
-.sl-add{display:flex;gap:8px;margin-top:10px}
-.sl-add input{flex:1;min-width:0}
-.sl input{min-height:44px;width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--hairline-strong,rgba(238,240,245,.15));background:#0b0c0e;color:var(--text,#eef0f5);font:500 16px/1.2 var(--font,system-ui,sans-serif);-webkit-user-select:text;user-select:text;box-shadow:inset 0 2px 6px rgba(0,0,0,.5)}
-.sl input::placeholder{color:var(--text-muted,#7c8291);font-weight:400}
-.sl input:focus{outline:none;border-color:var(--accent,#56c2f0)}
-.sl input:disabled{opacity:.6}
-.sl-opts{display:flex;flex-wrap:wrap;gap:0 24px}
-.sl-opts .sl-h:first-child{margin-top:14px}
-.sl-seg{display:flex;gap:6px;align-items:center}
-.sl-seg .sl-btn{min-width:48px;padding:6px 10px}
-.sl-seg .sl-btn[aria-pressed="true"]{border-color:var(--accent,#56c2f0);background:#15232c}
-.sl-num{min-width:34px;text-align:center;font:600 20px var(--mono,ui-monospace,monospace)}
-.sl-center{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
-.sl-tile{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:10px;background:linear-gradient(#2a2e37,#1a1d23);border:1px solid var(--hairline-strong,rgba(238,240,245,.15));box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 3px 0 #07080a;font:700 28px/1 var(--mono,ui-monospace,monospace);color:var(--text,#eef0f5)}
-.sl-tile.is-big{width:148px;height:148px;border-radius:24px;font-size:92px;box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 7px 0 #07080a}
-.sl-tile.is-set{color:var(--accent,#56c2f0);border-color:var(--accent,#56c2f0)}
-.sl-bar{display:flex;align-items:center;gap:12px}
-.sl-bar-main{flex:1;min-width:0}
-.sl-bar-title{font-weight:600}
-.sl-clock{font:600 24px var(--mono,ui-monospace,monospace);font-variant-numeric:tabular-nums}
-.sl-clock.is-low{color:var(--danger,#e5484d)}
-.sl-track{height:3px;margin-top:8px;border-radius:2px;background:var(--raised,#20232a);overflow:hidden}
-.sl-track i{display:block;height:100%;background:var(--accent,#56c2f0)}
-.sl-track.is-low i{background:var(--danger,#e5484d)}
-.sl-alert{margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid var(--danger,#e5484d);background:#2a1416;font-weight:600;overflow-wrap:anywhere}
-.sl-fields{display:grid;grid-template-columns:1fr;gap:10px}
-.sl-field{display:block;min-width:0}
-.sl-label{display:flex;justify-content:space-between;gap:8px;margin-bottom:3px;font-size:13px;color:var(--text-secondary,#a1a6b3)}
-.sl-label span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sl-mark{flex:none;font-size:12px}
-.sl-field.is-ok input{border-color:rgba(76,195,138,.6)}
-.sl-field.is-ok .sl-mark{color:var(--positive,#4cc38a)}
-.sl-field.is-bad input{border-color:rgba(229,72,77,.7)}
-.sl-field.is-bad .sl-mark{color:var(--danger,#e5484d)}
-.sl-group{margin-bottom:14px}
-.sl-rows{display:grid;gap:6px}
-.sl-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;width:100%;min-height:48px;padding:5px 10px;border-radius:8px;border:1px solid var(--hairline,rgba(238,240,245,.08));background:var(--card,#17191e);color:inherit;font:inherit;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-button.sl-row{cursor:pointer}
-.sl-who{display:block;font-size:12px;color:var(--text-muted,#7c8291);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sl-word{display:block;font-weight:600;overflow-wrap:anywhere}
-.sl-tag{font-size:12px;color:var(--text-secondary,#a1a6b3);white-space:nowrap}
-.sl-pts{min-width:30px;text-align:right;font:600 16px var(--mono,ui-monospace,monospace)}
-.sl-row[aria-pressed="true"]{border-color:var(--danger,#e5484d)}
-.sl-row[aria-pressed="true"] .sl-tag{color:var(--danger,#e5484d)}
-.sl-row.is-struck .sl-word{text-decoration:line-through;color:var(--text-muted,#7c8291)}
-.sl-row.is-none .sl-word,.sl-row.is-none .sl-pts{color:var(--text-muted,#7c8291)}
-.sl-rank{display:grid;grid-template-columns:28px minmax(0,1fr) auto 56px;align-items:center;gap:10px;min-height:44px;padding:4px 10px;border-radius:8px;background:var(--card,#17191e);border:1px solid var(--hairline,rgba(238,240,245,.08));margin-bottom:6px}
-.sl-rank.is-me{border-color:var(--hairline-strong,rgba(238,240,245,.15));background:var(--raised,#20232a)}
-.sl-rank.is-first{border-color:var(--accent,#56c2f0)}
-.sl-rank b{font:600 17px var(--mono,ui-monospace,monospace);text-align:right}
-.sl-rank .sl-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sl-gone{margin:0 0 8px;padding:8px 12px;border-radius:8px;border:1px solid var(--danger,#e5484d);font-size:13px}
-@container (min-width:600px){.sl-fields{grid-template-columns:1fr 1fr;column-gap:14px}}
-.sl.is-kb .sl-head{padding:2px 8px 4px}
-.sl.is-kb .sl-head .sl-tile{width:36px;height:36px;font-size:22px}
-.sl.is-kb .sl-track{margin-top:4px}
-.sl.is-kb .sl-alert{margin-top:4px;padding:4px 10px}
-.sl.is-kb .sl-fields{gap:6px}
-.sl.is-kb .sl-foot{padding:4px 8px 6px}
-.sl.is-kb .sl-foot .sl-btn{min-height:40px}
-@container (max-height:380px){.sl-tile.is-big{width:96px;height:96px;font-size:60px}.sl-center{gap:8px}}
-`;
-
 export function mountStadtLand(container, { onScore = () => {}, getBest = () => 0, sound, net } = {}) {
-  const online = !!net;
+  const online = Boolean(net);
   const isHost = !online || net.isHost;
   const selfId = online ? net.selfId : 'me';
-  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const store = settingsStore('spielzone_stadtland');
+  const table = hostTable(net, 'stadtland');
 
   const players = () => (online ? net.players() : [{ id: 'me', name: 'Du', isHost: true, connected: true }]);
   const hostId = () => players().find((p) => p.isHost)?.id;
   const isConnected = (id) => players().some((p) => p.id === id && p.connected !== false);
+  const connectedCount = () => players().filter((p) => p.connected !== false).length;
 
   let destroyed = false;
   let paused = false;
-  let lastTick = performance.now();
 
   // Host state (authoritative). Guests only ever hold the view `S`.
   const G = {
-    gid: '', phase: 'lobby', settings: loadSettings(), round: 0, letter: '', used: [], left: 0,
-    stopBy: null, stopLeft: 0, roster: [], answers: {}, final: {}, votes: {}, ready: [], result: null,
+    gid: '', phase: 'lobby', settings: cleanSettings(store.load()), round: 0, letter: '', used: [], cats: [], wheelBy: null, left: 0,
+    stopBy: null, stopLeft: 0, roster: [], answers: {}, final: {}, order: [], votes: {}, laughs: {}, ready: [], result: null, awards: null,
   };
   let S = null;
   let dirty = false;
@@ -222,100 +65,68 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
   let deadline = 0;
 
   // This player's own sheet for the current round
-  let mine = { key: '', values: [], locked: false, typed: false, dirty: false, sentAt: 0, stopAt: -1e9 };
-
+  const blank = (key = '', n = 0) => ({ key, values: Array(n).fill(''), locked: false, typed: false, dirty: false, sentAt: 0, stopAt: -1e9, word: '', err: '' });
+  let mine = blank();
+  let page = 0; // category being reviewed
   let screen = '';
-  let ui = {}; // element refs of the current screen
+  let refs = {};
+  let tab = 'spiel';
   let bestAtStart = getBest() || 0;
   let lastSecond = -1;
+  let angle = 0; // wheel, in turns
+  let raf = 0;
+  const offs = [];
 
-  const root = h('div', { class: 'sl' });
+  /* ---------------------------------------------------------------- skeleton */
+
+  const ui = controls('sl', sound);
+  const { btn } = ui;
+  const icon = (name) => svg(ICON[name]);
+  const root = h('div', { class: `sl${online ? '' : ' is-solo'}`, lang: 'de' });
+  root.style.setProperty('--korn', grain(170, 11, 120));
+  const hero = h('div', { class: 'sl-hero', 'aria-hidden': 'true' }, h('div', null, h('img', { src: COVER_ART, alt: '' }), h('div', { class: 'sl-plane' }, h('span', null, icon('plane')))));
+  const panelHead = h('header');
+  const panelTabs = h('div');
+  const panelBody = h('div', { class: 'sl-scroll' });
+  const panelFoot = h('div', { class: 'sl-foot2' });
+  const setup = h('div', { class: 'sl-setup' }, hero, h('div', { class: 'sl-panel' }, panelHead, panelTabs, panelBody, panelFoot));
   const head = h('div', { class: 'sl-head' });
-  const body = h('div', { class: 'sl-body' });
+  const people = h('ul', { class: 'sl-people' });
+  const sheet = h('div', { class: 'sl-sheet' });
   const foot = h('div', { class: 'sl-foot' });
-  root.append(h('style', null, CSS), h('div', { class: 'sl-frame' }, head, body, foot));
+  const play = h('div', { class: 'sl-play' }, head, people, sheet, foot);
+  const goneEl = h('div', { class: 'sl-gone', hidden: true }, 'Der Gastgeber ist kurz weg. Eure Punkte bleiben erhalten.');
+  root.append(h('style', null, CSS), contours(), setup, play, goneEl);
   container.appendChild(root);
 
   // A tap on a footer button must not close the keyboard first: the layout would jump and eat the click.
-  foot.addEventListener('mousedown', (e) => {
-    if (e.target.closest('button')) e.preventDefault();
-  });
+  foot.addEventListener('pointerdown', (e) => { if (e.target.closest('button') && kb.isOpen()) e.preventDefault(); });
+  foot.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   // Keep the long-press paste menu on text fields.
-  root.addEventListener('contextmenu', (e) => {
-    if (e.target.tagName === 'INPUT') e.stopPropagation();
-  });
+  root.addEventListener('contextmenu', (e) => { if (e.target.tagName === 'INPUT') e.stopPropagation(); });
 
-  /* ---------- on-screen keyboard ---------- */
-
-  const vv = window.visualViewport;
-  const typing = () => root.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
-
-  // The keyboard covers the page without resizing it: shrink the game to what is still visible.
-  function fitViewport() {
-    if (!vv) return false;
-    let top = 0;
-    let bottom = 0;
-    if (typing()) {
-      const r = container.getBoundingClientRect();
-      top = Math.max(0, Math.round(vv.offsetTop - r.top));
-      bottom = Math.max(0, Math.round(r.bottom - vv.offsetTop - vv.height));
-    }
-    const pt = `${top}px`;
-    const pb = `${bottom}px`;
-    if (root.style.paddingTop === pt && root.style.paddingBottom === pb) return false;
-    root.style.paddingTop = pt;
-    root.style.paddingBottom = pb;
-    root.classList.toggle('is-kb', bottom > 80);
-    return true;
-  }
-
-  function keepVisible(input) {
-    const row = input.closest('.sl-field, .sl-add');
-    if (!row || !body.contains(row)) return;
-    const b = body.getBoundingClientRect();
-    const r = row.getBoundingClientRect();
-    const margin = Math.min(56, Math.max(0, b.height - r.height) / 2); // peek at the neighbour field
-    if (r.bottom > b.bottom - margin) body.scrollTop += r.bottom - b.bottom + margin;
-    else if (r.top < b.top + 2) body.scrollTop -= b.top + 2 - r.top;
-  }
-
-  function onViewport() {
-    if (fitViewport() && typing()) keepVisible(document.activeElement);
-  }
-  vv?.addEventListener('resize', onViewport);
-  vv?.addEventListener('scroll', onViewport);
-  root.addEventListener('focusin', (e) => {
-    if (e.target.tagName !== 'INPUT') return;
-    fitViewport();
-    keepVisible(e.target);
-  });
-
-  /* ---------- host logic ---------- */
+  /* ---------------------------------------------------------------- host logic */
 
   const entry = (id) => G.roster.find((r) => r.id === id);
   const roundIds = () => G.roster.filter((r) => r.inRound).map((r) => r.id);
+  const voters = () => roundIds().filter(isConnected);
+  const duel = () => G.settings.mode === 'duell';
 
   function view() {
-    const open = G.phase === 'review' || G.phase === 'result';
-    const list = players();
-    for (const r of G.roster) {
-      const p = list.find((x) => x.id === r.id);
-      if (p) r.name = p.name;
-    }
+    const open = ['review', 'result', 'check'].includes(G.phase);
+    for (const r of G.roster) { const p = players().find((x) => x.id === r.id); if (p) r.name = String(p.name).slice(0, 24); }
+    const writing = G.phase === 'fill' || G.phase === 'collect';
     return {
-      gid: G.gid,
-      phase: G.phase,
-      settings: { cats: [...G.settings.cats], rounds: G.settings.rounds, seconds: G.settings.seconds },
-      round: G.round,
-      letter: G.phase === 'lobby' ? '' : G.letter,
-      left: Math.max(0, Math.round(G.left)),
-      stopBy: G.stopBy,
-      roster: G.roster.map((r) => ({ ...r, connected: isConnected(r.id) })),
+      gid: G.gid, phase: G.phase, settings: G.settings, round: G.round, rounds: roundsOf(G.settings), cats: G.cats, used: G.used,
+      letter: G.phase === 'lobby' || G.phase === 'draw' ? '' : G.letter, wheelBy: G.wheelBy, left: Math.max(0, Math.round(G.left)), stopBy: G.stopBy,
+      roster: G.roster.map(({ stats, ...r }) => ({
+        ...r, connected: isConnected(r.id),
+        filled: writing && r.inRound ? G.cats.filter((_, i) => isValid(G.answers[r.id]?.[i], G.letter)).length : 0,
+        done: G.phase === 'word' ? G.order.some((o) => o.id === r.id) : G.ready.includes(r.id),
+      })),
       // Answers leave the host only once everybody has stopped writing.
-      answers: open ? G.answers : null,
-      votes: open ? G.votes : null,
-      ready: open ? G.ready : null,
-      result: G.phase === 'result' ? G.result : null,
+      answers: open ? G.answers : null, order: open ? G.order : null, votes: open ? G.votes : null, laughs: open ? G.laughs : null,
+      ready: open ? G.ready : [], result: G.phase === 'result' || G.phase === 'final' ? G.result : null, awards: G.phase === 'final' ? G.awards : null,
     };
   }
 
@@ -331,186 +142,234 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
     S = view();
     render();
     dirty = true;
+    saveTable();
     if (flush) send();
   }
+  const saveTable = () => table.save(G);
 
-  function saveSettings() {
-    try {
-      localStorage.setItem(STORE, JSON.stringify(G.settings));
-    } catch {
-      // storage full or blocked
-    }
+  function change(patch) {
+    G.settings = cleanSettings({ ...G.settings, ...patch });
+    store.save(G.settings);
+    publish();
   }
 
-  const connectedCount = () => players().filter((p) => p.connected !== false).length;
-  const canStart = () => G.settings.cats.length >= MIN_CATS && (!online || connectedCount() >= 2);
+  const canStart = () => G.settings.cats.length >= (G.settings.mode === 'blitz' ? 3 : MIN_CATS) && (!online || connectedCount() >= 2);
 
   function startGame() {
-    if (G.phase !== 'lobby' || !canStart()) return;
-    saveSettings();
-    G.gid = Math.random().toString(36).slice(2, 10);
-    G.roster = [];
-    G.used = [];
-    G.round = 0;
+    if (!['lobby', 'final'].includes(G.phase) || !canStart()) return;
+    Object.assign(G, { gid: Math.random().toString(36).slice(2, 10), roster: [], used: [], round: 0, awards: null, lastCats: [] });
     bestAtStart = getBest() || 0;
     nextRound();
   }
 
   function drawLetter() {
-    let pool = [...LETTERS].filter((l) => !G.used.includes(l));
-    if (!pool.length) {
-      G.used = [];
-      pool = [...LETTERS];
-    }
+    const all = [...(G.settings.hard ? HARD : EASY)];
+    let pool = all.filter((l) => !G.used.includes(l));
+    if (!pool.length) { G.used = []; pool = all; }
     const letter = pool[Math.floor(Math.random() * pool.length)];
     G.used.push(letter);
     return letter;
   }
 
+  /** Categories of a round; in short modes a fresh hand, avoiding the last ones. */
+  function dealCats() {
+    const { cats, mode } = G.settings;
+    if (mode === 'klassisch') return cats.slice();
+    const n = mode === 'blitz' ? 3 : 1;
+    let pool = cats.filter((c) => !G.lastCats.includes(c));
+    if (pool.length < n) { G.lastCats = []; pool = cats; }
+    const hand = shuffle(pool).slice(0, n);
+    G.lastCats.push(...hand);
+    return hand;
+  }
+
   function nextRound() {
     G.round += 1;
-    G.letter = drawLetter();
     for (const r of G.roster) r.inRound = false;
     for (const p of players()) {
       if (p.connected === false) continue;
       let r = entry(p.id);
-      if (!r) G.roster.push((r = { id: p.id, name: p.name, total: 0, inRound: false }));
+      if (!r) G.roster.push((r = { id: p.id, name: p.name, total: 0, stats: newStats() }));
       r.inRound = true;
     }
-    G.answers = {};
-    for (const id of roundIds()) G.answers[id] = G.settings.cats.map(() => '');
-    G.final = {};
-    G.votes = {};
-    G.ready = [];
-    G.result = null;
-    G.stopBy = null;
-    G.stopLeft = 0;
+    Object.assign(G, { cats: dealCats(), final: {}, order: [], votes: {}, laughs: {}, ready: [], result: null, stopBy: null, stopLeft: 0, wheelBy: null });
+    G.answers = Object.fromEntries(roundIds().map((id) => [id, G.cats.map(() => '')]));
+    if (G.settings.mode === 'klassisch') {
+      // Everybody takes a turn at stopping the wheel.
+      const ids = roundIds();
+      G.wheelBy = ids[(G.round - 1) % ids.length];
+      G.letter = '';
+      G.phase = 'draw';
+      G.left = DRAW_MS;
+    } else {
+      G.letter = drawLetter();
+      G.phase = duel() ? 'show' : 'reveal';
+      G.left = duel() ? DUEL_READY_MS : REVEAL_MS - 700;
+    }
+    publish(true);
+  }
+
+  function stopWheel(id) {
+    if (G.phase !== 'draw' || (id && id !== G.wheelBy)) return;
+    G.letter = drawLetter();
     G.phase = 'reveal';
     G.left = REVEAL_MS;
     publish(true);
   }
 
-  function startFill() {
-    G.phase = 'fill';
-    G.left = G.settings.seconds * 1000;
+  function startWriting() {
+    G.phase = duel() ? 'word' : 'fill';
+    G.left = secondsOf(G.settings) * 1000;
     publish(true);
   }
 
-  const sheet = (raw) => G.settings.cats.map((_, i) => clean(Array.isArray(raw) ? raw[i] : '', MAX_ANSWER).trim());
+  const cleanSheet = (raw) => G.cats.map((_, i) => clean(Array.isArray(raw) ? raw[i] : '', MAX_ANSWER).trim());
+  const countFilled = (id) => G.cats.filter((_, i) => isValid(G.answers[id]?.[i], G.letter)).length;
 
   function applyDraft(id, values, final) {
     if ((G.phase !== 'fill' && G.phase !== 'collect') || !entry(id)?.inRound || G.final[id]) return;
-    if (Array.isArray(values)) G.answers[id] = sheet(values);
+    const before = countFilled(id);
+    if (Array.isArray(values)) G.answers[id] = cleanSheet(values);
     if (final) G.final[id] = true;
+    if (countFilled(id) !== before) publish(); // only the number goes out
     checkCollect();
   }
 
   function applyStop(id, values) {
-    if (G.phase !== 'fill' || G.stopBy || !entry(id)?.inRound || G.final[id]) return;
-    const answers = sheet(values);
+    if (G.phase !== 'fill' || G.stopBy || !entry(id)?.inRound || G.final[id] || (online && !G.settings.stop)) return;
+    const answers = cleanSheet(values);
     if (!answers.every((a) => isValid(a, G.letter))) return;
     G.answers[id] = answers;
     G.final[id] = true;
     G.stopBy = id;
     G.stopLeft = G.left;
-    G.left = online ? Math.min(G.left, STOP_MS) : 0;
-    if (online) publish(true);
-    else endWriting();
+    entry(id).stats.stops++;
+    if (!online) return endWriting();
+    G.left = Math.min(G.left, (G.settings.mode === 'blitz' ? 3 : G.settings.stop) * 1000);
+    publish(true);
   }
 
   function endWriting() {
     G.phase = 'collect';
     G.left = COLLECT_MS;
     if (entry(selfId)?.inRound && !G.final[selfId]) {
-      G.answers[selfId] = sheet(mine.values);
+      G.answers[selfId] = cleanSheet(mine.values);
       G.final[selfId] = true;
     }
     publish(true);
     checkCollect();
   }
 
-  function openReview() {
+  function checkCollect() {
+    if (G.phase !== 'collect' || !roundIds().every((id) => G.final[id] || !isConnected(id))) return;
     G.phase = 'review';
     G.left = 0;
     publish(true);
   }
 
-  function checkCollect() {
-    if (G.phase !== 'collect') return;
-    if (roundIds().every((id) => G.final[id] || !isConnected(id))) openReview();
+  /** Duel: the first valid word in, wins. Nobody may repeat a word that is already taken. */
+  function applyWord(id, raw) {
+    if (G.phase !== 'word' || !entry(id)?.inRound || G.order.some((o) => o.id === id)) return;
+    const word = clean(raw, MAX_ANSWER).trim();
+    const taken = G.order.find((o) => sameKey(G.answers[o.id][0]) === sameKey(word));
+    const err = !isValid(word, G.letter) ? `Das Wort muss mit ${G.letter} anfangen` : taken ? `„${word}“ hatte ${entry(taken.id).name} schon` : '';
+    if (err) {
+      if (id === selfId) { mine.err = err; sound?.hit?.(); render(); } else net.send('sl:err', { gid: G.gid, round: G.round, err }, id);
+      return;
+    }
+    const total = G.settings.duelSecs * 1000;
+    G.answers[id] = [word];
+    G.order.push({ id, ms: total - G.left, total });
+    publish(true);
+    checkWords();
+  }
+  function checkWords() {
+    if (G.phase === 'word' && roundIds().filter(isConnected).every((id) => G.order.some((o) => o.id === id))) endWords();
+  }
+  function endWords() {
+    G.phase = 'check';
+    G.left = G.order.length ? DUEL_CHECK_MS : 2600;
+    publish(true);
   }
 
-  function applyVote(voter, cat, author, doubt) {
-    if (G.phase !== 'review' || !entry(voter)?.inRound || !entry(author)?.inRound) return;
-    if (!Number.isInteger(cat) || cat < 0 || cat >= G.settings.cats.length) return;
-    if (online && voter === author) return;
-    if (!isValid(G.answers[author]?.[cat], G.letter)) return;
+  function applyVote(voter, cat, author, on, kind) {
+    if (!['review', 'check'].includes(G.phase) || !entry(voter)?.inRound || !entry(author)?.inRound) return;
+    if (!Number.isInteger(cat) || cat < 0 || cat >= G.cats.length || !isValid(G.answers[author]?.[cat], G.letter)) return;
+    const box = kind === 'laugh' ? G.laughs : G.votes;
+    if (kind === 'laugh' && voter === author) return;
     const key = `${cat}:${author}`;
-    const list = (G.votes[key] || []).filter((id) => id !== voter);
-    if (doubt) list.push(voter);
-    G.votes[key] = list;
+    const list = (box[key] || []).filter((id) => id !== voter);
+    if (on) list.push(voter);
+    box[key] = list;
     publish();
   }
 
   function applyReady(id, value) {
-    if (G.phase !== 'review' || !entry(id)?.inRound) return;
+    if (!['review', 'check'].includes(G.phase) || !entry(id)?.inRound) return;
     G.ready = G.ready.filter((x) => x !== id);
     if (value) G.ready.push(id);
     publish();
     checkReady();
   }
-
   function checkReady() {
-    if (G.phase !== 'review') return;
-    const waiting = roundIds().filter(isConnected);
+    if (!['review', 'check'].includes(G.phase)) return;
+    const waiting = voters();
     if (waiting.length && waiting.every((id) => G.ready.includes(id))) finishRound();
   }
 
   function finishRound() {
-    if (G.phase !== 'review') return;
+    if (G.phase !== 'review' && G.phase !== 'check') return;
     const ids = roundIds();
-    const points = scoreRound({
-      cats: G.settings.cats, letter: G.letter, ids, answers: G.answers,
-      votes: G.votes, voters: ids.filter(isConnected), solo: !online,
-    });
+    const isDuel = duel();
+    const vs = voters();
+    const duelPoints = isDuel ? scoreDuel({ order: G.order, votes: G.votes, voters: vs, solo: !online }) : null;
+    const points = isDuel ? Object.fromEntries(ids.map((id) => [id, [duelPoints[id] || 0]]))
+      : scoreRound({ cats: G.cats, letter: G.letter, ids, answers: G.answers, votes: G.votes, voters: vs });
     G.result = {};
     for (const id of ids) {
-      // Solo practice: a complete sheet earns 1 point per 5 seconds left on the clock
-      const bonus = !online && G.stopBy === id && points[id].every((p) => p > 0) ? Math.floor(G.stopLeft / 5000) : 0;
+      const r = entry(id);
+      // Practice alone: a complete sheet earns 1 point per 5 seconds left on the clock
+      const bonus = !online && !isDuel && G.stopBy === id && points[id].every((p) => p > 0) ? Math.floor(G.stopLeft / 5000) : 0;
       const sum = points[id].reduce((a, b) => a + b, 0) + bonus;
       G.result[id] = { points: points[id], sum, bonus };
-      entry(id).total += sum;
+      r.total += sum;
+      G.cats.forEach((cat, c) => {
+        const w = G.answers[id][c];
+        const p = points[id][c];
+        const st = r.stats;
+        if (!isValid(w, G.letter)) { st.empty++; return; }
+        if (verdict(G.votes, c, id, vs) === 'out') st.struck++;
+        else if (!isDuel && p === 20) st.alone++;
+        else if (!isDuel && p === 5) st.shared++;
+        if (p && w.length > st.long.length) st.long = w;
+        const n = (G.laughs[`${c}:${id}`] || []).length;
+        st.laughs += n;
+        if (n && n > (st.best?.n || 0)) st.best = { w, cat, n };
+      });
+      if (isDuel && online && points[id][0] === 3) r.stats.fast++;
     }
+    if (isDuel) return advance();
     G.phase = 'result';
     publish(true);
   }
 
   function advance() {
-    if (G.phase !== 'result') return;
-    if (G.round < G.settings.rounds) nextRound();
-    else {
-      G.phase = 'final';
-      publish(true);
-    }
-  }
-
-  function toLobby() {
-    G.phase = 'lobby';
-    G.round = 0;
-    G.roster = [];
-    G.stopBy = null;
-    G.left = 0;
+    if (!['result', 'check'].includes(G.phase)) return;
+    if (G.round < roundsOf(G.settings)) return nextRound();
+    G.phase = 'final';
+    G.awards = online ? awards(G.roster) : [];
     publish(true);
   }
 
-  /* ---------- this player's actions ---------- */
+  function toLobby() {
+    Object.assign(G, { phase: 'lobby', round: 0, roster: [], stopBy: null, left: 0, awards: null });
+    publish(true);
+  }
 
-  const toHost = (type, data) => {
-    const id = hostId();
-    if (id) net.send(type, data, id);
-  };
+  /* ---------------------------------------------------------------- this player's actions */
+
+  const toHost = (type, data) => { const id = hostId(); if (id) net.send(type, data, id); };
   const stamp = () => ({ gid: S.gid, round: S.round });
-
   const me = () => S?.roster.find((r) => r.id === selfId);
   const locked = () => mine.locked || S.phase !== 'fill' || S.stopBy === selfId;
 
@@ -520,484 +379,496 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
     // Nothing typed or restored yet (fresh reload): keep whatever the host already holds
     toHost('sl:draft', { ...stamp(), answers: mine.typed ? mine.values : null, final });
   }
-
   function lockSheet() {
     if (mine.locked) return;
     mine.locked = true;
     if (!isHost) sendSheet(true);
   }
-
   function onType(i, value) {
     if (locked()) return;
     mine.values[i] = value;
     mine.typed = true;
-    if (isHost) {
-      applyDraft(selfId, mine.values, false);
-    } else {
-      mine.dirty = true;
-    }
+    if (isHost) applyDraft(selfId, mine.values, false);
+    else mine.dirty = true;
     updateFill();
   }
-
-  const complete = () => S.settings.cats.every((_, i) => isValid(mine.values[i]?.trim(), S.letter));
+  const complete = () => S.cats.every((_, i) => isValid(mine.values[i]?.trim(), S.letter));
 
   function pressStop() {
     if (!S || S.phase !== 'fill' || S.stopBy || locked() || !complete()) return;
-    if (isHost) {
-      applyStop(selfId, mine.values);
-    } else if (performance.now() - mine.stopAt > 1200) {
+    if (isHost) applyStop(selfId, mine.values);
+    else if (performance.now() - mine.stopAt > 1200) {
       mine.stopAt = performance.now();
       toHost('sl:stop', { ...stamp(), answers: mine.values });
     }
   }
-
-  function vote(cat, author) {
-    const doubt = !(S.votes[`${cat}:${author}`] || []).includes(selfId);
-    sound?.click();
-    if (isHost) applyVote(selfId, cat, author, doubt);
-    else {
-      // Show it at once; the host's next state confirms it
-      const key = `${cat}:${author}`;
-      const list = (S.votes[key] || []).filter((id) => id !== selfId);
-      S.votes[key] = doubt ? [...list, selfId] : list;
-      toHost('sl:vote', { ...stamp(), cat, author, doubt });
-      render();
-    }
+  function vote(cat, author, kind) {
+    const box = kind === 'laugh' ? S.laughs : S.votes;
+    const key = `${cat}:${author}`;
+    const on = !(box[key] || []).includes(selfId);
+    sound?.[kind === 'laugh' && on ? 'score' : 'click']?.();
+    if (isHost) return applyVote(selfId, cat, author, on, kind);
+    // Show it at once; the host's next state confirms it
+    box[key] = on ? [...(box[key] || []), selfId] : box[key].filter((id) => id !== selfId);
+    toHost('sl:vote', { ...stamp(), cat, author, on, kind });
+    render();
+  }
+  function setReady(value) {
+    sound?.click?.();
+    if (isHost) return applyReady(selfId, value);
+    S.ready = value ? [...S.ready, selfId] : S.ready.filter((id) => id !== selfId);
+    toHost('sl:ready', { ...stamp(), value });
+    render();
   }
 
-  function toggleReady() {
-    const value = !S.ready.includes(selfId);
-    sound?.click();
-    if (isHost) applyReady(selfId, value);
-    else {
-      S.ready = value ? [...S.ready, selfId] : S.ready.filter((id) => id !== selfId);
-      toHost('sl:ready', { ...stamp(), value });
-      render();
-    }
-  }
+  /* ---------------------------------------------------------------- preparation */
 
-  /* ---------- screens ---------- */
-
-  const tile = (letter, extra = '') => h('div', { class: `sl-tile ${extra}`.trim() }, letter);
-  const button = (label, onclick, cls = '') => h('button', { type: 'button', class: `sl-btn ${cls}`.trim(), onclick }, label);
-  const heading = (label, side) => h('div', { class: 'sl-h' }, h('span', null, label), side);
-  const waitNote = (text) => h('p', { class: 'sl-note sl-wait' }, text);
   const nameOf = (id) => (online && id === selfId ? 'Du' : S.roster.find((r) => r.id === id)?.name || 'Jemand');
+  const colorOf = (id) => COLORS[Math.max(0, S.roster.findIndex((r) => r.id === id)) % COLORS.length];
 
-  function playerChips() {
-    const list = players();
-    return list.map((p) =>
-      h('span', { class: `sl-chip${p.id === selfId ? ' is-on' : ''}${p.connected === false ? ' is-off' : ''}` },
-        `${p.name}${p.isHost ? ' · Gastgeber' : ''}`));
+  function summary(s) {
+    const n = roundsOf(s);
+    return [MODES[s.mode][0], `${n} ${n === 1 ? 'Runde' : 'Runden'}`, secondsOf(s) % 60 ? `${secondsOf(s)} s` : `${secondsOf(s) / 60} min`, `${s.cats.length} Kategorien`].join(' · ');
   }
 
-  function updatePlayers() {
-    if (!ui.players) return;
-    const list = players();
-    const sig = JSON.stringify(list.map((p) => [p.id, p.name, p.connected, p.isHost]));
-    if (sig === ui.playersSig) return;
-    ui.playersSig = sig;
-    ui.players.replaceChildren(...playerChips());
-    setText(ui.playerCount, `${connectedCount()} von 12`);
+  function setCats(cats) { change({ cats }); }
+  function toggleCat(name) {
+    const { cats } = G.settings;
+    sound?.click?.();
+    if (cats.includes(name)) setCats(cats.filter((c) => c !== name));
+    else if (cats.length < MAX_CATS) setCats([...cats, name]);
+  }
+  const addInput = h('input', { type: 'text', maxlength: MAX_CAT, placeholder: 'Eigene Kategorie', 'aria-label': 'Eigene Kategorie', autocomplete: 'off', enterkeyhint: 'done' });
+  const addForm = h('form', { class: 'sl-add', onsubmit: (e) => {
+    e.preventDefault();
+    const name = clean(addInput.value, MAX_CAT).trim();
+    const { cats } = G.settings;
+    if (!name || cats.length >= MAX_CATS) return;
+    if (!cats.some((c) => sameKey(c) === sameKey(name))) setCats([...cats, ALL.find((c) => sameKey(c) === sameKey(name)) || name]);
+    addInput.value = '';
+    sound?.place?.();
+  } }, addInput, h('button', { type: 'submit', class: 'sl-btn', onpointerdown: (e) => e.preventDefault() }, 'Dazu'));
+
+  function catsSection(s) {
+    const own = s.cats.filter((c) => !ALL.includes(c));
+    const full = s.cats.length >= MAX_CATS;
+    const chip = (name) => {
+      const on = s.cats.includes(name);
+      return h('button', { type: 'button', 'aria-pressed': String(on), disabled: !on && full, 'data-k': `c:${name}`, onclick: () => toggleCat(name) }, on ? icon('check') : null, name);
+    };
+    return h('div', null,
+      own.length ? ui.block('Eure eigenen', '', h('div', { class: 'sl-chips' }, own.map(chip))) : null,
+      GROUPS.map(([, title, , list]) => ui.block(title, '', h('div', { class: 'sl-chips' }, list.map(chip)))));
   }
 
-  function playerSection() {
-    ui.playerCount = h('span', null);
-    ui.players = h('div', { class: 'sl-chips' });
-    const invite = button('Einladungslink teilen', () => {
-      root.dispatchEvent(new CustomEvent('spielzone:invite', { bubbles: true }));
-    });
-    return [heading('Mitspieler', ui.playerCount), ui.players, invite];
+  function packsSection(s) {
+    return ui.block('Pakete', `${s.cats.length} von höchstens ${MAX_CATS} gewählt`, h('div', { class: 'sl-packs' },
+      GROUPS.map(([id, title, text, list]) => h('button', {
+        type: 'button', class: 'sl-pick', 'data-k': `pack${id}`, 'aria-pressed': String(s.cats.length > 0 && s.cats.every((c) => list.includes(c))),
+        onclick: () => { sound?.card?.(); setCats(packCats(id, s.cats)); },
+      }, h('span', null, h('b', null, title), h('span', null, text)))),
+      h('button', { type: 'button', class: 'sl-pick is-mix', 'data-k': 'mix', onclick: () => { sound?.dice?.(); setCats(mixCats()); } }, icon('dice'), h('span', null, h('b', null, 'Würfeln'), h('span', null, 'Aus allem etwas')))));
   }
 
-  const changed = () => {
-    saveSettings();
-    publish();
-  };
+  function flowSection(s) {
+    const secs = (list) => list.map((t) => [t, t % 60 || t < 60 ? `${t} s` : `${t / 60} min`]);
+    const isDuel = s.mode === 'duell';
+    return ui.block('', '',
+      ui.row('Runden', '', isDuel ? ui.seg('dr', 'Runden', DUEL_ROUNDS.map((n) => [n, String(n)]), s.duelRounds, (duelRounds) => change({ duelRounds }))
+        : ui.seg('r', 'Runden', ROUNDS.map((n) => [n, String(n)]), s.rounds, (rounds) => change({ rounds }))),
+      ui.row('Zeit je Runde', '', isDuel ? ui.seg('dt', 'Zeit', secs(DUEL_TIMES), s.duelSecs, (duelSecs) => change({ duelSecs }))
+        : s.mode === 'blitz' ? ui.seg('bt', 'Zeit', secs(BLITZ_TIMES), s.blitz, (blitz) => change({ blitz }))
+          : ui.seg('t', 'Zeit', secs(TIMES), s.seconds, (seconds) => change({ seconds }))),
+      online && s.mode === 'klassisch' ? ui.row('Nach dem Stopp', 'So lange dürfen die anderen noch schreiben', ui.seg('st', 'Nach dem Stopp', STOPS.map((n) => [n, n ? `${n} s` : 'Kein Stopp']), s.stop, (stop) => change({ stop }))) : null,
+      ui.toggle('hard', 'Auch Q, X und Y', 'Für Leute, die Yak und Quito auf Lager haben', s.hard, (hard) => change({ hard })));
+  }
 
-  function addCategory() {
-    const name = clean(ui.custom.value, MAX_CAT_NAME).trim();
-    if (!name) return;
-    const cats = G.settings.cats;
-    const preset = PRESETS.find((p) => sameKey(p) === sameKey(name));
-    const known = cats.some((c) => sameKey(c) === sameKey(name));
-    if (!known && cats.length < MAX_CATS) {
-      cats.push(preset || name);
-      sound?.click();
+  function rulesSection(s) {
+    const rules = {
+      klassisch: [online ? 'Reihum stoppt jemand das Buchstabenrad.' : 'Du stoppst das Buchstabenrad.', 'Schreibt in jede Zeile ein Wort mit diesem Buchstaben. „Der Pate“ zählt für D und für P.', 'Wer alles ausgefüllt hat, ruft Stopp.',
+        '20 Punkte, wenn nur du etwas hast. 10 für ein eigenes Wort, 5 für ein doppeltes.'],
+      blitz: ['Jede Runde kommen drei andere Kategorien.', 'Nach dem ersten Stopp bleiben 3 Sekunden.', 'Gewertet wird wie bei Klassisch.'],
+      duell: ['Ihr seht eine Kategorie und einen Buchstaben. Schickt so schnell wie möglich ein Wort ab.', online ? 'Das erste Wort bringt 3 Punkte, das zweite 2, alle weiteren 1.' : 'Je schneller, desto mehr: 3, 2 oder 1 Punkt.', 'Was schon genannt wurde, ist weg.'],
+    }[s.mode];
+    if (online) rules.push('Beim Prüfen darf jeder zweifeln. Streicht mehr als die Hälfte der anderen, gibt es nichts. Zu zweit halbiert ein Zweifel die Punkte.');
+    return ui.block(MODES[s.mode][0], '', h('ol', { class: 'sl-rules' }, rules.map((r) => h('li', null, r))));
+  }
+
+  function renderSetup() {
+    const final = S?.phase === 'final';
+    const s = isHost ? G.settings : S?.settings;
+    sections(panelHead, [
+      { k: 't', sig: final, build: () => h('h2', null, final ? 'Schlussbericht' : 'Stadt Land Fluss') },
+      ...(online && !final ? [{ k: 'r', sig: roomCode(net), build: () => h('div', { class: 'sl-room' }, inGroup(net) ? 'Eure Gruppe' : 'Raum', h('b', null, roomCode(net))) }] : []),
+    ]);
+    if (!S) return sections(panelBody, [{ k: 'w', build: () => h('p', null, 'Der Atlas wird aufgeschlagen …') }]);
+    if (final) {
+      sections(panelTabs, []);
+      sections(panelBody, [{ k: 'f', sig: [S.gid, S.roster.map((r) => [r.id, r.name, r.total]), S.awards], build: finalView }]);
+      sections(panelFoot, isHost ? [{ k: 'a', build: () => btn('Nochmal', startGame, 'is-main') }, { k: 'b', build: () => btn('Einstellungen ändern', toLobby) }]
+        : [{ k: 'w', build: () => h('p', { class: 'sl-wait' }, 'Der Gastgeber startet das nächste Spiel.') }]);
+      return;
     }
-    if (known || cats.includes(preset || name)) ui.custom.value = '';
-    changed();
+    const tabList = isHost ? [['spiel', 'Spiel'], ['kategorien', 'Kategorien'], ['ablauf', 'Ablauf'], ['regeln', 'Regeln']] : [['spiel', 'Spiel'], ['regeln', 'Regeln']];
+    if (!tabList.some(([id]) => id === tab)) tab = 'spiel';
+    sections(panelTabs, [{ k: 't', sig: [tab, tabList], build: () => ui.tabs(tabList, tab, (id) => { tab = id; panelBody.scrollTop = 0; render(); }) }]);
+    const list = [];
+    if (tab === 'spiel') {
+      const ps = players().map((p) => ({ id: p.id, name: p.name, on: p.connected !== false }));
+      if (online) list.push({ k: 'who', sig: ps, build: () => ui.block('Am Tisch', `${connectedCount()} von 12`, h('div', { class: 'sl-chips' }, ps.map((p) => h('span', { class: `${p.id === selfId ? 'is-self' : ''}${p.on ? '' : ' is-off'}` }, p.id === selfId ? `${p.name} (Du)` : p.name)))) });
+      if (isHost) list.push({ k: 'mode', sig: s.mode, build: () => ui.block('Spielart', '', h('div', { class: 'sl-picks' }, Object.entries(MODES).map(([id, [name, text]]) =>
+        h('button', { type: 'button', class: 'sl-pick', 'aria-pressed': String(s.mode === id), 'data-k': `m${id}`, onclick: () => { sound?.click?.(); change({ mode: id }); } }, svg(MODE_ART[id], '0 0 51 47'), h('span', null, h('b', null, name), h('span', null, text)))))) });
+      list.push({ k: 'cats', sig: s.cats, build: () => ui.block('Kategorien', '', h('div', { class: 'sl-chips' }, s.cats.map((c) => h('span', null, c)))) });
+    } else if (tab === 'kategorien') list.push({ k: 'packs', sig: s.cats, build: () => packsSection(s) }, { k: 'own', build: () => ui.block('', '', addForm) }, { k: 'all', sig: s.cats, build: () => catsSection(s) });
+    else if (tab === 'ablauf') list.push({ k: 'flow', sig: { ...s, cats: 0 }, build: () => flowSection(s) });
+    else list.push({ k: 'rules', sig: s.mode, build: () => rulesSection(s) });
+    sections(panelBody, list);
+
+    const min = s.mode === 'blitz' ? 3 : MIN_CATS;
+    const text = online && connectedCount() < 2 ? 'Es fehlt noch jemand. Teile den Raum mit deinen Leuten.' : s.cats.length < min ? `Wählt mindestens ${min} Kategorien.`
+      : summary(s) + (online || !getBest() ? '' : ` · Rekord ${getBest().toLocaleString('de-DE')}`);
+    sections(panelFoot, [
+      { k: 'i', sig: text, build: () => h('p', null, text) },
+      isHost ? { k: 'go', sig: canStart(), build: () => btn('Stifte raus', () => { sound?.click?.(); startGame(); }, 'is-main', { disabled: !canStart(), 'data-k': 'start' }) }
+        : { k: 'w', build: () => h('p', { class: 'sl-wait' }, 'Der Gastgeber startet das Spiel.') },
+      ...(online && !inGroup(net) && connectedCount() < 12 ? [{ k: 'inv', build: () => btn('Leute einladen', () => root.dispatchEvent(new CustomEvent('spielzone:invite', { bubbles: true }))) }] : []),
+    ]);
   }
 
-  function toggleCategory(name) {
-    const cats = G.settings.cats;
-    const i = cats.indexOf(name);
-    if (i >= 0) cats.splice(i, 1);
-    else if (cats.length < MAX_CATS) cats.push(name);
-    sound?.click();
-    changed();
+  function finalView() {
+    const list = [...S.roster].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'de'));
+    const place = (r) => 1 + list.filter((x) => x.total > r.total).length;
+    const top = Math.max(1, list[0]?.total || 1);
+    const winners = list.filter((r) => place(r) === 1);
+    const total = me()?.total ?? 0;
+    const line = !online ? (total > bestAtStart ? `${total} Punkte, neuer Rekord!` : `${total} Punkte. Dein Rekord: ${Math.max(bestAtStart, total)}`)
+      : winners.length > 1 ? `Gleichstand: ${winners.map((r) => r.name).join(' und ')}` : winners[0]?.id === selfId ? 'Du baust die höchste Stadt!' : `${winners[0]?.name} baut die höchste Stadt.`;
+    const town = [];
+    list.slice(0, 6).forEach((r, i) => (i % 2 ? town.unshift(r) : town.push(r)));
+    return h('div', null, h('p', { style: 'font-weight:700;font-size:17px' }, line),
+      h('div', { class: 'sl-town', 'aria-hidden': 'true' }, town.map((r) => h('div', { class: 'sl-haus', style: `--c:${colorOf(r.id)};--h:${24 + Math.round((r.total / top) * 106)}px;--d:${place(r) * 0.12}s` },
+        h('span', null, r.name), h('i'), h('u')))),
+      h('ol', { class: 'sl-rank' }, list.map((r) => h('li', { class: online && r.id === selfId ? 'is-self' : '' }, h('b', { class: 'sl-num' }, `${place(r)}.`), h('span', null, online && r.id === selfId ? `${r.name} (Du)` : r.name), h('em'), h('b', { class: 'sl-num' }, r.total.toLocaleString('de-DE'))))),
+      S.awards?.length ? h('h3', { style: 'font-size:20px;margin-bottom:9px' }, 'Besondere Verdienste') : null,
+      (S.awards || []).map((a) => h('div', { class: 'sl-award' }, h('i', null, icon(a.title.startsWith('Lacher') ? 'laugh' : 'check')), h('div', null, h('b', null, `${a.title}: ${a.name}`), h('small', null, a.text)))));
+  }
+
+  /* ---------------------------------------------------------------- table */
+
+  const LETTERS = () => [...(S.settings.hard ? HARD : EASY)];
+  const headRow = (title, sub, letter = S.letter) => [letter ? h('div', { class: 'sl-tile' }, letter) : h('span'), h('div', null, h('h3', null, title), (refs.sub = h('p', null, sub))), (refs.time = h('div', { class: 'sl-time' }))];
+  const waitNote = (text) => h('p', { class: 'sl-ansage' }, text);
+
+  function wheel() {
+    const all = LETTERS();
+    const n = all.length;
+    const fills = ['#f7c22d', '#fff6dc', '#7cc4ee', '#fff6dc', '#f08a5d', '#fff6dc'];
+    const pt = (r, a) => `${(100 + Math.sin(a) * r).toFixed(2)} ${(100 - Math.cos(a) * r).toFixed(2)}`;
+    const w = (Math.PI * 2) / n;
+    const parts = all.map((l, i) => {
+      const gone = S.used.includes(l) && l !== S.letter;
+      const [x, y] = pt(81, i * w).split(' ');
+      return `<path d="M100 100L${pt(95, (i - 0.5) * w)}A95 95 0 0 1 ${pt(95, (i + 0.5) * w)}Z" fill="${gone ? '#c9d1bf' : i === n - 1 && n % 2 ? '#a9d97a' : fills[i % 6]}" stroke="#1c3315" stroke-width="1"/><text x="${x}" y="${y}" transform="rotate(${(i * 360) / n} ${x} ${y})" fill="${gone ? '#6d7864' : '#1c3315'}" ${gone ? 'text-decoration="line-through"' : ''}>${l}</text>`;
+    }).join('');
+    const globe = '<circle cx="100" cy="100" r="62" fill="#2f78c0" stroke="#1c3315" stroke-width="1.5"/><path d="M58 68c14-20 30-24 46-28 10 4 2 12-6 16s4 12-4 18-16 2-20 12 6 18-2 22-20-4-24-14 4-18 10-26ZM118 78c12-8 26-4 36 4 6 14 8 24 2 36-8 14-18 24-28 24s-6-16-14-22-16-10-12-22 8-14 16-20ZM74 132c8-4 20 0 24 10s-2 14-10 14c-10-4-22-16-14-24Z" fill="#a9d14a" stroke="#6f9c1f" stroke-width="1.5"/><ellipse cx="78" cy="66" rx="17" ry="9" fill="#fff" opacity=".25" transform="rotate(-38 78 66)"/>';
+    const el = svg(`<circle cx="100" cy="100" r="99" fill="#8a5a22"/><circle cx="100" cy="100" r="96.5" fill="#1c3315"/>${parts}${globe}`, 200, 'sl-wheel');
+    return el;
+  }
+  const pointer = () => { const el = svg('<path d="M12 3h22v30L23 59 12 33Z" fill="#f7b51c"/><path d="M12 33 23 59l11-26-5.5 4-5.5-4-5.5 4Z" fill="#f0d2a0"/><path d="M19.5 50.5 23 59l3.5-8.5Z" fill="#1c3315"/><path d="M12 3h22v7H12Z" fill="#e8879a"/><path d="M12 10h22v4H12Z" fill="#b9c2c9"/><path d="M19 14v20M27 14v20" stroke="#c8900a" stroke-width="2"/>', '0 0 46 62', 'sl-pointer'); return el; };
+
+  /** Turns the wheel. While drawing it runs freely; once the letter is known it rolls out on it. */
+  function spin() {
+    cancelAnimationFrame(raf);
+    let last = performance.now();
+    let from = null;
+    let tickAt = -1;
+    const n = LETTERS().length;
+    const el = refs.wheel;
+    const frame = (t) => {
+      if (destroyed || !el.isConnected) return;
+      const dt = Math.min(60, t - last);
+      last = t;
+      if (paused) { raf = requestAnimationFrame(frame); return; }
+      if (S.phase === 'draw') angle -= dt / 1250;
+      else if (S.phase === 'reveal') {
+        if (from === null) {
+          const goal = (n - LETTERS().indexOf(S.letter)) / n;
+          from = { a: angle, t, to: Math.floor(angle - 1.2 - goal) + goal };
+        }
+        const k = Math.min(1, (t - from.t) / (calm() ? 1 : SPIN_MS));
+        angle = from.a + (from.to - from.a) * (1 - (1 - k) ** 3);
+        if (k === 1 && !refs.stamped) { refs.stamped = true; stampLetter(); }
+      }
+      el.style.transform = `rotate(${angle * 360}deg)`;
+      const step = Math.floor(angle * n);
+      if (step !== tickAt) { if (tickAt !== -1) sound?.tone?.(520, 0.02, 'triangle', 0.025); tickAt = step; }
+      if (!refs.stamped) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+  }
+  function stampLetter() {
+    refs.box.append(h('div', { class: 'sl-stamp' }, S.letter));
+    sound?.powerup?.();
+    foot.replaceChildren(waitNote([h('b', null, `Alles mit ${S.letter}!`), S.settings.mode === 'blitz' ? ` ${S.cats.join(', ')}` : ' Gleich geht es los.']));
   }
 
   const build = {
-    connect() {
-      body.append(h('div', { class: 'sl-center' }, h('p', { class: 'sl-note' }, 'Verbinde mit dem Gastgeber …')));
-    },
-
-    setup() {
-      ui.custom = h('input', {
-        type: 'text', maxlength: MAX_CAT_NAME, placeholder: 'Eigene Kategorie', 'aria-label': 'Eigene Kategorie',
-        autocomplete: 'off', enterkeyhint: 'done',
-        onkeydown: (e) => {
-          if (e.key === 'Enter' && !e.isComposing) {
-            e.preventDefault();
-            addCategory();
-          }
-        },
-      });
-      const add = button('Hinzufügen', addCategory);
-      add.addEventListener('mousedown', (e) => e.preventDefault());
-      ui.catCount = h('span', null);
-      ui.chips = h('div', { class: 'sl-chips' });
-      ui.rounds = h('span', { class: 'sl-num' });
-      ui.less = button('−', () => { if (G.settings.rounds > 1) { G.settings.rounds--; sound?.click(); changed(); } });
-      ui.less.setAttribute('aria-label', 'Weniger Runden');
-      ui.more = button('+', () => { if (G.settings.rounds < MAX_ROUNDS) { G.settings.rounds++; sound?.click(); changed(); } });
-      ui.more.setAttribute('aria-label', 'Mehr Runden');
-      ui.times = TIMES.map((t) => button(clockText(t * 1000), () => { G.settings.seconds = t; sound?.click(); changed(); }));
-      body.append(
-        ...(online
-          ? playerSection()
-          : [h('p', { class: 'sl-note' }, `Solo gegen die Uhr. Rekord: ${(getBest() || 0).toLocaleString('de-DE')}`)]),
-        heading('Kategorien', ui.catCount), ui.chips,
-        h('div', { class: 'sl-add' }, ui.custom, add),
-        h('div', { class: 'sl-opts' },
-          h('div', null, heading('Runden'), h('div', { class: 'sl-seg' }, ui.less, ui.rounds, ui.more)),
-          h('div', null, heading('Zeit je Runde'), h('div', { class: 'sl-seg' }, ui.times))),
-      );
-      ui.start = button('Spiel starten', startGame, 'sl-primary');
-      foot.append(ui.start);
-    },
-
-    lobby() {
-      ui.cats = h('div', { class: 'sl-chips' });
-      ui.info = h('p', { class: 'sl-note' });
-      body.append(...playerSection(), heading('Kategorien'), ui.cats, heading('Spiel'), ui.info);
-      foot.append(waitNote('Warte, bis der Gastgeber startet'));
-    },
-
-    reveal() {
-      ui.tile = tile('?', 'is-big');
-      ui.caption = h('p', { class: 'sl-note', role: 'status' });
-      body.append(h('div', { class: 'sl-center' },
-        h('div', { class: 'sl-bar-title' }, `Runde ${S.round} von ${S.settings.rounds}`), ui.tile, ui.caption));
-      ui.spinAt = 0;
-    },
-
-    fillHead() {
-      ui.clock = h('div', { class: 'sl-clock' });
-      ui.progress = h('p', { class: 'sl-note' });
-      ui.bar = h('i');
-      ui.track = h('div', { class: 'sl-track' }, ui.bar);
-      ui.alert = h('div', { class: 'sl-alert hidden', role: 'alert' });
-      head.append(
-        h('div', { class: 'sl-bar' }, tile(S.letter, 'is-set'),
-          h('div', { class: 'sl-bar-main' }, h('div', { class: 'sl-bar-title' }, `Runde ${S.round}/${S.settings.rounds}`), ui.progress),
-          ui.clock),
-        ui.track, ui.alert);
+    wheel() {
+      head.replaceChildren(...headRow(`Runde ${S.round} von ${S.rounds}`, 'Der Buchstabe wird gezogen', ''));
+      sheet.className = 'sl-sheet is-bare';
+      refs.wheel = wheel();
+      refs.box = h('div', { class: 'sl-wheelbox' }, refs.wheel, pointer());
+      sheet.replaceChildren(refs.box);
+      spin();
     },
 
     fill() {
-      build.fillHead();
-      const cats = S.settings.cats;
-      ui.inputs = [];
-      ui.fields = [];
-      const grid = h('div', { class: 'sl-fields' });
-      cats.forEach((cat, i) => {
+      head.replaceChildren(...headRow(`Runde ${S.round} von ${S.rounds}`, ''));
+      sheet.className = 'sl-sheet is-lined';
+      refs.inputs = [];
+      refs.fields = [];
+      const { cats } = S;
+      const grid = h('div', { class: `sl-fields${cats.length < 7 ? ' is-few' : ''}` }, cats.map((cat, i) => {
         const input = h('input', {
           type: 'text', maxlength: MAX_ANSWER, placeholder: `${S.letter} …`, 'aria-label': cat, name: `sl-feld-${i}`,
-          autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false',
-          enterkeyhint: i === cats.length - 1 ? 'done' : 'next',
+          autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: i === cats.length - 1 ? 'done' : 'next',
           oninput: (e) => onType(i, e.target.value),
           onkeydown: (e) => {
             if (e.key !== 'Enter' || e.isComposing) return;
             e.preventDefault();
-            const open = [...cats.keys()].map((k) => (i + 1 + k) % cats.length)
-              .find((k) => !isValid(mine.values[k]?.trim(), S.letter));
-            if (i < cats.length - 1) ui.inputs[i + 1].focus({ preventScroll: true });
-            else if (open != null) ui.inputs[open].focus({ preventScroll: true });
-            else if (!coarse) ui.stop.focus();
+            const open = [...cats.keys()].map((k) => (i + 1 + k) % cats.length).find((k) => !isValid(mine.values[k]?.trim(), S.letter));
+            if (open != null) refs.inputs[open].focus({ preventScroll: true });
+            else if (!touch) refs.stop?.focus();
+            else e.target.blur();
           },
         });
         input.value = mine.values[i] || '';
-        const mark = h('span', { class: 'sl-mark' });
-        const field = h('label', { class: 'sl-field' }, h('div', { class: 'sl-label' }, h('span', null, cat), mark), input);
-        ui.inputs.push(input);
-        ui.fields.push({ field, mark });
-        grid.append(field);
-      });
-      body.append(grid);
-      ui.stop = button('Stopp!', pressStop, 'sl-primary');
-      foot.append(ui.stop);
-      if (!coarse) ui.inputs[0]?.focus({ preventScroll: true });
+        const mark = h('em');
+        const field = h('label', { class: 'sl-field' }, h('span', null, cat, mark), input);
+        refs.inputs.push(input);
+        refs.fields.push({ field, mark, state: '' });
+        return field;
+      }));
+      refs.alert = h('div', { class: 'sl-alert', role: 'alert', hidden: true });
+      sheet.replaceChildren(refs.alert, grid);
+      refs.stop = btn('Stopp!', pressStop, 'is-stop');
+      foot.replaceChildren(refs.stop);
+      if (!touch) refs.inputs[0]?.focus({ preventScroll: true });
     },
 
     watch() {
-      build.fillHead();
-      body.append(h('div', { class: 'sl-center' },
-        h('p', { class: 'sl-note' }, 'Du schaust in dieser Runde zu und bist ab der nächsten dabei.')));
+      head.replaceChildren(...headRow(`Runde ${S.round} von ${S.rounds}`, 'Du schaust zu'));
+      sheet.className = 'sl-sheet is-bare';
+      sheet.replaceChildren(waitNote('Die anderen schreiben gerade. Ab der nächsten Runde bist du dabei.'));
+      foot.replaceChildren();
     },
 
     review() {
-      const player = !!me()?.inRound;
-      head.append(h('div', { class: 'sl-bar' }, tile(S.letter, 'is-set'),
-        h('div', { class: 'sl-bar-main' },
-          h('div', { class: 'sl-bar-title' }, `Prüfen · Runde ${S.round}/${S.settings.rounds}`),
-          h('p', { class: 'sl-note' },
-            !online ? 'Ehrlich bleiben: tippe an, was nicht gilt.'
-              : player ? 'Zweifelhafte Antworten antippen. Die Mehrheit der anderen entscheidet.'
-                : 'Du schaust in dieser Runde zu.'))));
-      ui.rows = [];
-      const ids = S.roster.filter((r) => r.inRound).map((r) => r.id);
-      S.settings.cats.forEach((cat, c) => {
-        const rows = h('div', { class: 'sl-rows' });
-        for (const id of ids) {
-          const word = S.answers[id]?.[c] || '';
-          const valid = isValid(word, S.letter);
-          const votable = valid && player && (!online || id !== selfId);
-          const tag = h('span', { class: 'sl-tag' });
-          const pts = h('span', { class: 'sl-pts' });
-          const row = h(votable ? 'button' : 'div',
-            { class: `sl-row${valid ? '' : ' is-none'}`, type: votable ? 'button' : null, onclick: votable ? () => vote(c, id) : null },
-            h('span', null,
-              online ? h('span', { class: 'sl-who' }, nameOf(id)) : null,
-              h('span', { class: 'sl-word' }, word || '—')),
-            tag, pts);
-          ui.rows.push({ row, tag, pts, c, id, valid, votable, word });
-          rows.append(row);
-        }
-        body.append(h('div', { class: 'sl-group' }, heading(cat), rows));
-      });
-      ui.ready = null;
-      ui.force = null;
-      if (player) {
-        ui.ready = button('Fertig', toggleReady, 'sl-primary');
-        foot.append(ui.ready);
-      }
-      if (online && isHost) {
-        ui.force = button('Jetzt werten', finishRound);
-        foot.append(ui.force);
-      } else if (!player) {
-        foot.append(waitNote('Die anderen prüfen gerade'));
-      }
-    },
-
-    ranking(showRound) {
-      const list = [...S.roster].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'de'));
-      return list.map((r) => {
-        const place = 1 + list.filter((x) => x.total > r.total).length;
-        const add = showRound && S.result?.[r.id] ? `+${S.result[r.id].sum}` : r.connected === false ? 'weg' : '';
-        return h('div', { class: `sl-rank${r.id === selfId ? ' is-me' : ''}${place === 1 && !showRound ? ' is-first' : ''}` },
-          h('span', { class: 'sl-note' }, `${place}.`),
-          h('span', { class: 'sl-name' }, online && r.id === selfId ? `${r.name} (du)` : r.name),
-          h('span', { class: 'sl-tag' }, add),
-          h('b', null, r.total.toLocaleString('de-DE')));
-      });
+      head.replaceChildren(...headRow('Prüfen', ''));
+      sheet.className = 'sl-sheet';
+      page = 0;
+      foot.replaceChildren();
     },
 
     result() {
-      const ids = S.roster.filter((r) => r.inRound).map((r) => r.id);
       const own = S.result?.[selfId];
-      head.append(h('div', { class: 'sl-bar' }, tile(S.letter, 'is-set'),
-        h('div', { class: 'sl-bar-main' },
-          h('div', { class: 'sl-bar-title' }, `Runde ${S.round}/${S.settings.rounds} gewertet`),
-          h('p', { class: 'sl-note' }, own ? `${own.sum} Punkte für dich` : 'Du hast zugeschaut'))));
-      body.append(...build.ranking(true));
-      if (own?.bonus) body.append(h('p', { class: 'sl-note' }, `Darin ${own.bonus} Zeitbonus für das volle Blatt.`));
-      S.settings.cats.forEach((cat, c) => {
-        body.append(h('div', { class: 'sl-group' }, heading(cat), h('div', { class: 'sl-rows' }, ids.map((id) => {
-          const word = S.answers[id]?.[c] || '';
-          const p = S.result?.[id]?.points[c] || 0;
-          const struck = !p && isValid(word, S.letter);
-          return h('div', { class: `sl-row${struck ? ' is-struck' : ''}${p ? '' : ' is-none'}` },
-            h('span', null,
-              online ? h('span', { class: 'sl-who' }, nameOf(id)) : null,
-              h('span', { class: 'sl-word' }, word || '—')),
-            h('span', { class: 'sl-tag' }, struck ? 'gestrichen' : ''),
-            h('span', { class: 'sl-pts' }, String(p)));
-        }))));
-      });
-      if (isHost) foot.append(button(S.round < S.settings.rounds ? 'Nächste Runde' : 'Zum Endstand', advance, 'sl-primary'));
-      else foot.append(waitNote('Warte auf den Gastgeber'));
+      head.replaceChildren(...headRow(`Runde ${S.round} von ${S.rounds}`, own ? `${own.sum} Punkte für dich${own.bonus ? `, davon ${own.bonus} fürs Tempo` : ''}` : 'Du hast zugeschaut'));
+      sheet.className = 'sl-sheet';
+      const list = [...S.roster].sort((a, b) => b.total - a.total);
+      sheet.replaceChildren(h('div', { class: 'sl-pad' },
+        online ? h('ol', { class: 'sl-rank' }, list.map((r) => h('li', { class: r.id === selfId ? 'is-self' : '' }, h('b', { class: 'sl-num' }, `${1 + list.filter((x) => x.total > r.total).length}.`), h('span', null, r.id === selfId ? `${r.name} (Du)` : r.name), h('em', null, S.result[r.id] ? `+${S.result[r.id].sum}` : ''), h('b', { class: 'sl-num' }, String(r.total))))) : null,
+        own ? h('table', { class: 'sl-tabelle' }, h('caption', { style: 'padding:0 0 6px' }, 'Dein Blatt'), h('tbody', null, S.cats.map((cat, c) => h('tr', null, h('th', null, cat), h('td', null, S.answers[selfId][c] || 'leer'), h('td', { class: 'z sl-num' }, String(own.points[c])))))) : null));
+      foot.replaceChildren(isHost ? btn(S.round < S.rounds ? 'Nächste Runde' : 'Zum Schlussbericht', () => { sound?.click?.(); advance(); }, 'is-main') : waitNote('Der Gastgeber blättert gleich um.'));
     },
 
-    final() {
-      const total = me()?.total ?? 0;
-      let line = '';
-      if (!online) line = total > bestAtStart ? 'Neuer Rekord!' : `Rekord: ${Math.max(bestAtStart, total).toLocaleString('de-DE')}`;
-      else {
-        const top = Math.max(0, ...S.roster.map((r) => r.total));
-        const winners = S.roster.filter((r) => r.total === top);
-        line = winners.length === 1
-          ? winners[0].id === selfId ? 'Du hast gewonnen!' : `${winners[0].name} gewinnt`
-          : `Gleichstand: ${winners.map((r) => r.name).join(', ')}`;
-      }
-      head.append(h('div', { class: 'sl-bar-title' }, 'Endstand'), h('p', { class: 'sl-note' }, line));
-      body.append(...build.ranking(false));
-      if (isHost) foot.append(button('Neues Spiel', toLobby, 'sl-primary'));
-      else foot.append(waitNote('Warte auf den Gastgeber'));
+    word() {
+      head.replaceChildren(...headRow(`Duell ${S.round} von ${S.rounds}`, '', ''));
+      sheet.className = 'sl-sheet is-bare';
+      refs.info = h('p', { hidden: true });
+      sheet.replaceChildren(h('div', { class: 'sl-duel' }, h('div', { class: 'sl-tile' }, S.letter), h('h2', null, S.cats[0]), refs.info));
+      const input = h('input', { type: 'text', maxlength: MAX_ANSWER, 'aria-label': S.cats[0], placeholder: `${S.letter} …`, autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', oninput: () => { mine.err = ''; refs.err.hidden = true; } });
+      refs.word = input;
+      refs.err = h('p', { class: 'sl-err', role: 'alert', hidden: true });
+      refs.form = h('form', { class: 'sl-say', onsubmit: (e) => {
+        e.preventDefault();
+        const word = input.value.trim();
+        if (!word || S.phase !== 'word') return;
+        if (!isValid(word, S.letter)) { mine.err = `Das Wort muss mit ${S.letter} anfangen`; sound?.hit?.(); return render(); }
+        if (isHost) applyWord(selfId, word);
+        else { mine.word = word; toHost('sl:word', { ...stamp(), word }); }
+      } }, input, h('button', { type: 'submit', 'aria-label': 'Abschicken', onpointerdown: (e) => e.preventDefault() }, icon('check')));
+      foot.replaceChildren(...(me()?.inRound ? [refs.err, refs.form] : [waitNote('Du schaust zu und bist gleich dabei.')]));
+      input.focus({ preventScroll: true }); // the field is there before the clock starts, so the keyboard is up in time
     },
   };
 
-  /* ---------- updates of the visible screen ---------- */
-
-  function updateClock() {
-    if (!S) return;
-    const left = isHost ? G.left : Math.max(0, deadline - performance.now());
-    if (S.phase === 'reveal' && ui.tile) {
-      const elapsed = REVEAL_MS - left;
-      const spinning = elapsed < SPIN_MS;
-      if (spinning) {
-        if (elapsed - ui.spinAt > 90 + elapsed / 8 || !ui.spinAt) {
-          ui.spinAt = Math.max(1, elapsed);
-          setText(ui.tile, LETTERS[Math.floor(Math.random() * LETTERS.length)]);
-          sound?.tone(700, 0.025, 'triangle', 0.03);
-        }
-      } else if (!ui.tile.classList.contains('is-set')) {
-        setText(ui.tile, S.letter);
-        ui.tile.classList.add('is-set');
-        sound?.powerup();
-      }
-      setText(ui.caption, spinning ? 'Buchstabe wird gezogen …' : `Alles mit ${S.letter}. Gleich geht's los.`);
-    }
-    if ((S.phase !== 'fill' && S.phase !== 'collect') || !ui.clock) return;
-    const shown = S.phase === 'collect' ? 0 : left;
-    const low = shown <= 10000 || !!S.stopBy;
-    setText(ui.clock, clockText(shown));
-    ui.clock.classList.toggle('is-low', low);
-    ui.track.classList.toggle('is-low', low);
-    ui.bar.style.width = `${Math.min(100, (shown / (S.settings.seconds * 1000)) * 100)}%`;
-    const second = Math.ceil(shown / 1000);
-    if (second !== lastSecond) {
-      lastSecond = second;
-      if (second > 0 && second <= 5) sound?.tone(880, 0.04, 'triangle', 0.05);
-    }
-    ui.alert.classList.toggle('hidden', !S.stopBy && S.phase !== 'collect');
-    if (S.phase === 'collect') setText(ui.alert, 'Stifte weg! Antworten werden eingesammelt …');
-    else if (S.stopBy) {
-      setText(ui.alert, `${S.stopBy === selfId ? 'Du rufst' : `${nameOf(S.stopBy)} ruft`} Stopp! Noch ${second} s`);
-    }
+  function answersList(c, isDuel) {
+    const ids = isDuel ? S.order.map((o) => o.id) : S.roster.filter((r) => r.inRound).map((r) => r.id);
+    const vs = S.roster.filter((r) => r.inRound && r.connected !== false).map((r) => r.id);
+    const player = Boolean(me()?.inRound);
+    const points = isDuel ? scoreDuel({ order: S.order, votes: S.votes, voters: vs, solo: !online })
+      : scoreRound({ cats: S.cats, letter: S.letter, ids: S.roster.filter((r) => r.inRound).map((r) => r.id), answers: S.answers, votes: S.votes, voters: vs });
+    const row = (id, i) => {
+      const word = S.answers[id]?.[c] || '';
+      const valid = isValid(word, S.letter);
+      const v = valid ? verdict(S.votes, c, id, vs) : 'none';
+      const p = isDuel ? points[id] ?? 0 : points[id][c];
+      const key = `${c}:${id}`;
+      const doubts = (S.votes[key] || []).filter((x) => vs.includes(x) && x !== id).length;
+      const laughs = (S.laughs[key] || []).length;
+      const own = id === selfId;
+      const state = v === 'out' ? 'gestrichen' : v === 'half' ? 'zählt nur halb' : !valid && word ? `beginnt nicht mit ${S.letter}` : doubts ? `${doubts} ${doubts === 1 ? 'zweifelt' : 'zweifeln'}` : laughs && own ? `${laughs} ${laughs === 1 ? 'Lacher' : 'Lacher'}` : '';
+      return {
+        k: id, sig: [c, word, v, p, doubts, laughs, (S.votes[key] || []).includes(selfId), (S.laughs[key] || []).includes(selfId), nameOf(id)],
+        build: () => {
+          const li = h('li', { class: v === 'out' ? 'is-out' : v === 'none' ? 'is-none' : '', style: `--d:${i * 0.05}s` },
+            h('div', null, h('small', null, online ? nameOf(id) : '', online && state ? ' · ' : '', state), h('b', { class: 'w' }, word || 'leer')),
+            h('span', { class: `p is-${p}` }, String(p)));
+          if (valid && player) {
+            const doubted = (S.votes[key] || []).includes(selfId);
+            li.append(h('div', { class: 'v' },
+              h('button', { type: 'button', class: 'd', 'aria-pressed': String(doubted), 'data-k': `d${id}`, onclick: () => vote(c, id, 'doubt') }, icon(own ? 'no' : 'doubt'), own ? 'Selbst streichen' : 'Zweifel'),
+              own ? null : h('button', { type: 'button', class: 'l', 'aria-pressed': String((S.laughs[key] || []).includes(selfId)), 'data-k': `l${id}`, onclick: () => vote(c, id, 'laugh') }, icon('laugh'), laughs ? `Lacher ${laughs}` : 'Lacher')));
+          }
+          return li;
+        },
+      };
+    };
+    return ids.map(row);
   }
-
-  function updateFill() {
-    if (!ui.inputs || screen.split(':')[0] !== 'fill') return;
-    const off = locked();
-    let filled = 0;
-    ui.inputs.forEach((input, i) => {
-      const value = (mine.values[i] || '').trim();
-      const ok = isValid(value, S.letter);
-      const bad = !ok && value.length > 0 && !isValid(`${value}a`, S.letter);
-      if (ok) filled++;
-      const { field, mark } = ui.fields[i];
-      field.classList.toggle('is-ok', ok);
-      field.classList.toggle('is-bad', bad);
-      setText(mark, ok ? 'passt' : bad ? `nicht mit ${S.letter}` : '');
-      if (input.disabled !== off) input.disabled = off;
-    });
-    const total = S.settings.cats.length;
-    setText(ui.progress, `${filled} von ${total} ausgefüllt`);
-    const ready = filled === total && !off && !S.stopBy;
-    ui.stop.disabled = !ready;
-    setText(ui.stop, ready ? 'Stopp!'
-      : S.stopBy === selfId ? 'Du hast Stopp gerufen'
-        : off ? 'Abgegeben'
-          : S.stopBy ? 'Schnell zu Ende schreiben!' : `Stopp! · noch ${total - filled} ${total - filled === 1 ? 'Feld' : 'Felder'}`);
+  /** Entry animations run once per page, not after every vote. */
+  function fillAnswers(ul, rows, key) {
+    const fresh = ul.dataset.page !== key;
+    if (fresh) { ul.replaceChildren(); ul.dataset.page = key; sheet.scrollTop = 0; }
+    sections(ul, rows);
+    if (!fresh) for (const li of ul.children) li.style.animation = 'none';
   }
 
   const update = {
-    setup() {
-      updatePlayers();
-      const { cats, rounds, seconds } = G.settings;
-      const sig = cats.join('\n');
-      if (sig !== ui.catSig) {
-        ui.catSig = sig;
-        const focused = ui.chips.contains(document.activeElement) ? document.activeElement.dataset.cat : null;
-        ui.chips.replaceChildren(...[...PRESETS, ...cats.filter((c) => !PRESETS.includes(c))].map((name) => {
-          const custom = !PRESETS.includes(name);
-          return h('button', {
-            type: 'button', class: 'sl-chip', 'aria-pressed': String(cats.includes(name)), 'data-cat': name,
-            'aria-label': custom ? `${name} entfernen` : name, onclick: () => toggleCategory(name),
-          }, custom ? `${name}  ×` : name);
-        }));
-        if (focused) [...ui.chips.children].find((c) => c.dataset.cat === focused)?.focus({ preventScroll: true });
-      }
-      setText(ui.catCount, `${cats.length} gewählt, höchstens ${MAX_CATS}`);
-      setText(ui.rounds, String(rounds));
-      ui.less.disabled = rounds <= 1;
-      ui.more.disabled = rounds >= MAX_ROUNDS;
-      ui.times.forEach((b, i) => b.setAttribute('aria-pressed', String(TIMES[i] === seconds)));
-      ui.start.disabled = !canStart();
-      setText(ui.start, cats.length < MIN_CATS ? `Mindestens ${MIN_CATS} Kategorien`
-        : online && connectedCount() < 2 ? 'Teile den Link: warte auf Mitspieler' : 'Spiel starten');
+    wheel() {
+      const mineTurn = S.wheelBy === selfId;
+      if (refs.stamped) return;
+      if (S.phase === 'draw') {
+        sections(foot, [mineTurn ? { k: 'stop', build: () => btn('Stopp!', () => { sound?.place?.(); if (isHost) stopWheel(selfId); else toHost('sl:wheel', stamp()); }, 'is-stop') }
+          : { k: 'w', sig: nameOf(S.wheelBy), build: () => waitNote(`${nameOf(S.wheelBy)} stoppt das Rad.`) }]);
+        setText(refs.sub, mineTurn ? 'Halte das Rad an, wann du willst' : 'Gleich steht der Buchstabe fest');
+      } else sections(foot, [{ k: 'r', build: () => waitNote('Es rollt aus …') }]);
     },
-
-    lobby() {
-      updatePlayers();
-      const { cats, rounds, seconds } = S.settings;
-      const sig = cats.join('\n');
-      if (sig !== ui.catSig) {
-        ui.catSig = sig;
-        ui.cats.replaceChildren(...cats.map((c) => h('span', { class: 'sl-chip' }, c)));
-      }
-      setText(ui.info, `${rounds} ${rounds === 1 ? 'Runde' : 'Runden'} · ${clockText(seconds * 1000)} je Runde`);
-    },
-
-    fill() {
-      updateFill();
-      updateClock();
-    },
-
-    watch: updateClock,
-    reveal: updateClock,
-
+    fill() { updateFill(); updateClock(); },
+    watch: () => updateClock(),
     review() {
-      const ids = S.roster.filter((r) => r.inRound).map((r) => r.id);
-      const voters = S.roster.filter((r) => r.inRound && r.connected !== false).map((r) => r.id);
-      const points = scoreRound({
-        cats: S.settings.cats, letter: S.letter, ids, answers: S.answers, votes: S.votes, voters, solo: !online,
-      });
-      for (const { row, tag, pts, c, id, valid, votable, word } of ui.rows) {
-        const list = S.votes[`${c}:${id}`] || [];
-        const struck = valid && isStruck(S.votes, c, id, voters, !online);
-        const doubted = list.includes(selfId);
-        row.classList.toggle('is-struck', struck);
-        if (votable) row.setAttribute('aria-pressed', String(doubted));
-        let text = '';
-        if (!valid) text = word ? 'zählt nicht' : '';
-        else if (!online) text = struck ? 'gestrichen' : '';
-        else {
-          const n = list.filter((v) => voters.includes(v)).length;
-          if (n) text = `${n} ${n === 1 ? 'zweifelt' : 'zweifeln'}`;
-          else if (votable) text = 'anzweifeln?';
-        }
-        setText(tag, text);
-        setText(pts, String(points[id][c]));
+      const isDuel = S.phase === 'check';
+      const n = S.cats.length;
+      page = Math.min(page, n - 1);
+      const player = Boolean(me()?.inRound);
+      const done = S.roster.filter((r) => r.inRound && r.connected !== false);
+      const readyN = done.filter((r) => S.ready.includes(r.id)).length;
+      const isReady = S.ready.includes(selfId);
+      setText(refs.sub, !online ? 'Ehrlich bleiben: streich, was nicht gilt' : player ? 'Tippe auf Zweifel, wenn etwas nicht gilt' : 'Du schaust zu');
+      if (!refs.list) {
+        refs.cat = h('div', { class: 'sl-cat' });
+        refs.dots = h('div', { class: 'sl-dots' });
+        refs.list = h('ul', { class: 'sl-answers' });
+        sheet.replaceChildren(refs.cat, refs.dots, refs.list);
       }
-      if (ui.ready) {
-        const done = voters.filter((id) => S.ready.includes(id)).length;
-        const isDone = S.ready.includes(selfId);
-        setText(ui.ready, !online ? 'Auswerten' : isDone ? `Warte auf die anderen (${done}/${voters.length})` : `Fertig (${done}/${voters.length})`);
-        ui.ready.classList.toggle('sl-primary', !isDone);
-        ui.ready.style.flex = '1';
+      sections(refs.cat, [{ k: 'c', sig: page, build: () => h('h2', null, S.cats[page]) }, { k: 'n', sig: page, build: () => h('small', null, n > 1 ? `${page + 1} von ${n}` : '') }]);
+      sections(refs.dots, n > 1 ? S.cats.map((_, i) => ({ k: i, sig: i <= page, build: () => h('i', { class: i <= page ? 'on' : '' }) })) : []);
+      const rows = answersList(page, isDuel);
+      fillAnswers(refs.list, rows.length ? rows : [{ k: 'no', build: () => h('li', { class: 'is-none' }, h('b', { class: 'w' }, 'Niemandem fiel etwas ein.')) }], `${S.round}:${page}`);
+      const last = page === n - 1;
+      const go = (d) => { page += d; sound?.card?.(); render(); };
+      const nextLabel = !last ? 'Weiter' : !online ? 'Auswerten' : isReady ? `Warte auf die anderen, ${readyN} von ${done.length}` : `Fertig geprüft, ${readyN} von ${done.length}`;
+      sections(foot, [
+        { k: 'nav', sig: [page, nextLabel, player, isReady], build: () => h('div', { class: page ? 'sl-nav' : '', style: page ? '' : 'display:grid' },
+          page ? btn('Zurück', () => go(-1)) : null,
+          !last || player ? btn(nextLabel, () => (last ? setReady(!isReady) : go(1)), isReady && last ? '' : 'is-main', { 'data-k': 'next' }) : waitNote('Die anderen prüfen noch.')) },
+        ...(online && isHost && last && !isDuel && isReady ? [{ k: 'force', build: () => btn('Jetzt werten', finishRound) }] : []),
+      ]);
+    },
+    word() {
+      const own = S.roster.find((r) => r.id === selfId)?.done;
+      const n = S.roster.filter((r) => r.done).length;
+      setText(refs.sub, S.phase === 'show' ? 'Achtung, fertig …' : 'Los!');
+      refs.info.hidden = S.phase === 'show' || (!n && !own);
+      refs.info.className = own ? 'is-good' : '';
+      setText(refs.info, own ? 'Dein Wort steht!' : n === 1 ? 'Eine Person hat schon etwas' : `${n} haben schon etwas`);
+      if (refs.form) {
+        refs.form.hidden = Boolean(own);
+        refs.form.querySelector('button').disabled = S.phase === 'show';
+        refs.err.hidden = !mine.err || Boolean(own);
+        setText(refs.err, mine.err);
       }
+      if (own && !refs.sent) { refs.sent = true; sound?.score?.(); }
+      updateClock();
     },
   };
 
+  function updateFill() {
+    if (!refs.inputs) return;
+    const off = locked();
+    let filled = 0;
+    refs.inputs.forEach((input, i) => {
+      const value = (mine.values[i] || '').trim();
+      const ok = isValid(value, S.letter);
+      const bad = !ok && value.length > 0 && !isValid(`${value}a`, S.letter) && !/^(d|de|der|di|die|da|das|e|ei|ein|eine)$/i.test(value);
+      if (ok) filled++;
+      const f = refs.fields[i];
+      const state = ok ? 'is-ok' : bad ? 'is-bad' : '';
+      if (f.state !== state) {
+        f.state = state;
+        f.field.className = `sl-field ${state}`;
+        f.mark.replaceChildren(...(ok ? [icon('check')] : bad ? [`nicht mit ${S.letter}`] : []));
+      }
+      if (input.disabled !== off) input.disabled = off;
+    });
+    const total = S.cats.length;
+    const noStop = online && !S.settings.stop && S.settings.mode === 'klassisch';
+    const ready = filled === total && !off && !S.stopBy && !noStop;
+    setText(refs.sub, `${filled} von ${total} ausgefüllt`);
+    refs.stop.disabled = !ready;
+    setText(refs.stop, ready ? 'Stopp!' : S.stopBy === selfId ? 'Du hast Stopp gerufen' : off ? 'Abgegeben' : S.stopBy ? 'Schnell noch zu Ende schreiben!' : noStop ? (filled === total ? 'Alles voll, prüf nochmal' : `Noch ${total - filled} offen`)
+      : `Noch ${total - filled} ${total - filled === 1 ? 'Feld' : 'Felder'} bis zum Stopp`);
+  }
+
+  function updateClock() {
+    if (!S || !refs.time) return;
+    const shown = S.phase === 'collect' ? 0 : isHost ? G.left : Math.max(0, deadline - performance.now());
+    const on = ['fill', 'collect', 'word'].includes(S.phase) || (S.phase === 'check' && online);
+    setText(refs.time, on ? (S.phase === 'fill' || S.phase === 'collect' ? clock(shown) : String(Math.ceil(shown / 1000))) : '');
+    const low = on && S.phase !== 'check' && (shown <= (S.phase === 'word' ? 5000 : 10000) || Boolean(S.stopBy));
+    refs.time.classList.toggle('is-low', low);
+    const second = Math.ceil(shown / 1000);
+    if (second !== lastSecond) {
+      lastSecond = second;
+      if (on && S.phase !== 'check' && second > 0 && second <= 5) sound?.tone?.(880, 0.05, 'triangle', 0.05);
+    }
+    if (refs.alert) {
+      refs.alert.hidden = !S.stopBy && S.phase !== 'collect';
+      if (S.phase === 'collect') setText(refs.alert, 'Stifte weg!');
+      else if (S.stopBy) setText(refs.alert, `${S.stopBy === selfId ? 'Du rufst' : `${nameOf(S.stopBy)} ruft`} Stopp! Noch ${second} s`);
+    }
+  }
+
+  function renderPeople() {
+    const lead = Math.max(1, ...S.roster.map((r) => r.total));
+    const writing = ['fill', 'collect'].includes(S.phase);
+    people.hidden = !online;
+    if (!online) return;
+    sections(people, S.roster.map((r) => {
+      const marks = writing ? r.filled : S.phase === 'word' || S.phase === 'review' || S.phase === 'check' ? (r.done || S.ready.includes(r.id) ? 1 : 0) : -1;
+      const n = writing ? S.cats.length : 1;
+      return { k: r.id, sig: [r.name, r.total, r.connected, marks, n, r.total === lead], build: () => h('li', { style: `--c:${colorOf(r.id)}`, class: `${r.id === selfId ? 'is-self' : ''}${r.connected ? '' : ' is-off'}${r.total === lead ? ' is-lead' : ''}`, title: r.connected ? r.name : `${r.name}, getrennt` },
+        h('span', { class: 'n' }, r.name), h('b', { class: 'sl-num' }, String(r.total)), h('span', { class: 'm' }, marks < 0 ? null : Array.from({ length: n }, (_, i) => h('i', { class: i < marks ? 'on' : '' })))) };
+    }));
+  }
+
   function screenKey() {
-    if (!S) return 'connect';
+    if (!S || S.phase === 'lobby' || S.phase === 'final') return `setup:${S?.phase}:${S?.gid ?? ''}`;
     const id = `${S.gid}:${S.round}`;
-    if (S.phase === 'lobby') return isHost ? 'setup' : 'lobby';
+    if (S.phase === 'draw' || S.phase === 'reveal') return `wheel:${id}`;
     if (S.phase === 'fill' || S.phase === 'collect') return `${me()?.inRound ? 'fill' : 'watch'}:${id}`;
-    if (S.phase === 'final') return `final:${S.gid}`;
+    if (S.phase === 'show' || S.phase === 'word') return `word:${id}`;
+    if (S.phase === 'review' || S.phase === 'check') return `review:${id}`;
     return `${S.phase}:${id}`;
   }
 
@@ -1005,68 +876,55 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
     if (destroyed) return;
     const key = screenKey();
     const kind = key.split(':')[0];
-    if (S && S.round) {
-      const sheetKey = `${S.gid}:${S.round}`;
-      if (mine.key !== sheetKey) {
-        mine = { key: sheetKey, values: S.settings.cats.map(() => ''), locked: false, typed: false, dirty: false, sentAt: 0, stopAt: -1e9 };
-      }
-    }
-    if (key !== screen) {
+    if (S?.round && mine.key !== `${S.gid}:${S.round}`) mine = blank(`${S.gid}:${S.round}`, S.cats.length);
+    const fresh = key !== screen;
+    if (fresh) {
       screen = key;
-      ui = {};
-      head.replaceChildren();
-      body.replaceChildren();
-      foot.replaceChildren();
-      body.scrollTop = 0;
-      build[kind]();
-      fitViewport();
-      // A new game starts the score display over
-      if (kind === 'reveal') onScore(me()?.total || 0);
-      if (kind === 'result') {
-        sound?.score();
-        if (me()?.inRound) onScore(me().total);
-      }
-      if (kind === 'final') {
-        sound?.powerup();
+      refs = {};
+      cancelAnimationFrame(raf);
+      setup.hidden = kind !== 'setup';
+      play.hidden = kind === 'setup';
+      sheet.scrollTop = 0;
+      if (kind !== 'setup') { foot.replaceChildren(); build[kind](); }
+      else panelBody.scrollTop = 0;
+      if (kind === 'wheel' || kind === 'word') onScore(me()?.total || 0);
+      if (kind === 'review') sound?.card?.();
+      if (kind === 'result') { sound?.score?.(); if (me()) onScore(me().total); }
+      if (S?.phase === 'final') {
+        sound?.powerup?.();
         if (me()) onScore(me().total);
+        confetti(root, COLORS, 'sl-konf');
       }
     }
-    if (S && S.stopBy && ui.stopSeen !== S.stopBy && (kind === 'fill' || kind === 'watch')) {
-      ui.stopSeen = S.stopBy;
-      sound?.hit();
-    }
+    if (kind === 'setup') return renderSetup();
+    if (S.stopBy && refs.stopSeen !== S.stopBy && ['fill', 'watch'].includes(kind)) { refs.stopSeen = S.stopBy; sound?.hit?.(); }
+    renderPeople();
     update[kind]?.();
-    updateGone();
   }
 
-  function updateGone() {
-    const gone = online && !isHost && players().find((p) => p.isHost)?.connected === false;
-    const existing = head.parentNode.querySelector('.sl-gone');
-    if (gone && !existing) head.parentNode.prepend(h('p', { class: 'sl-gone' }, 'Der Gastgeber ist gerade nicht verbunden. Warte kurz …'));
-    else if (!gone && existing) existing.remove();
-  }
+  /* ---------------------------------------------------------------- network */
 
-  /* ---------- network ---------- */
-
-  const offs = [];
   const matches = (d) => d && typeof d === 'object' && d.gid === G.gid && d.round === G.round;
-
   if (online && isHost) {
-    offs.push(
-      net.on('sl:sync', (_, from) => {
-        const data = view();
-        if (G.answers[from] && (G.phase === 'fill' || G.phase === 'collect')) {
-          data.mine = { values: G.answers[from], final: !!G.final[from] };
-        }
-        net.send('sl:state', data, from);
-      }),
-      net.on('sl:draft', (d, from) => { if (matches(d)) applyDraft(from, d.answers, d.final === true); }),
-      net.on('sl:stop', (d, from) => { if (matches(d)) applyStop(from, d.answers); }),
-      net.on('sl:vote', (d, from) => { if (matches(d)) applyVote(from, d.cat, d.author, d.doubt === true); }),
-      net.on('sl:ready', (d, from) => { if (matches(d)) applyReady(from, d.value === true); }),
-    );
+    const on = (type, fn) => offs.push(net.on(type, (d, from) => { if (matches(d)) fn(d, from); }));
+    offs.push(net.on('sl:sync', (_, from) => {
+      const data = view();
+      if (G.answers[from] && ['fill', 'collect'].includes(G.phase)) data.mine = { values: G.answers[from], final: Boolean(G.final[from]) };
+      net.send('sl:state', data, from);
+    }));
+    on('sl:draft', (d, from) => applyDraft(from, d.answers, d.final === true));
+    on('sl:stop', (d, from) => applyStop(from, d.answers));
+    on('sl:wheel', (_, from) => stopWheel(from));
+    on('sl:word', (d, from) => applyWord(from, d.word));
+    on('sl:vote', (d, from) => applyVote(from, d.cat, d.author, d.on === true, d.kind));
+    on('sl:ready', (d, from) => applyReady(from, d.value === true));
   } else if (online) {
-    offs.push(net.on('sl:state', (d, from) => {
+    offs.push(net.on('sl:err', (d, from) => {
+      if (from !== hostId() || d?.gid !== S?.gid || d.round !== S.round) return;
+      mine.err = String(d.err).slice(0, 80);
+      sound?.hit?.();
+      render();
+    }), net.on('sl:state', (d, from) => {
       if (from !== hostId() || !d || typeof d !== 'object' || !d.settings || !Array.isArray(d.roster)) return;
       lastStateAt = performance.now();
       deadline = lastStateAt + (Number(d.left) || 0);
@@ -1074,57 +932,48 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
       S = state;
       render();
       // After a reload the host hands back what was already written
-      if (restored && Array.isArray(restored.values) && (S.phase === 'fill' || S.phase === 'collect')
-        && mine.values.every((v) => !v)) {
-        mine.values = S.settings.cats.map((_, i) => clean(restored.values[i], MAX_ANSWER));
-        mine.typed = true;
-        if (restored.final) mine.locked = true;
-        ui.inputs?.forEach((input, i) => { input.value = mine.values[i]; });
-        render();
-      }
+      if (restored && Array.isArray(restored.values) && ['fill', 'collect'].includes(S.phase) && mine.values.every((v) => !v)) restoreMine(restored);
       if (S.phase === 'collect' && me()?.inRound && S.stopBy !== selfId) lockSheet();
     }));
   }
-
-  if (online) {
-    offs.push(net.onPlayers(() => {
-      if (isHost) {
-        publish();
-        checkCollect();
-        checkReady();
-      } else {
-        render();
-        // net drops sends while reconnecting; this fires again after a rejoin, so hand the sheet in once more
-        if ((S?.phase === 'fill' || S?.phase === 'collect') && mine.typed) {
-          if (mine.locked) sendSheet(true);
-          else mine.dirty = true;
-        }
-      }
-    }));
+  function restoreMine({ values, final }) {
+    mine.values = S.cats.map((_, i) => clean(values[i], MAX_ANSWER));
+    mine.typed = true;
+    if (final) mine.locked = true;
+    refs.inputs?.forEach((input, i) => { input.value = mine.values[i]; });
+    render();
   }
 
-  /* ---------- clock ---------- */
-
-  function tick() {
-    if (destroyed) return;
-    const now = performance.now();
-    const dt = now - lastTick;
-    lastTick = now;
-    if (paused) return;
-    if (typing() || root.classList.contains('is-kb')) onViewport();
-
+  if (online) offs.push(net.onPlayers(() => {
     if (isHost) {
-      if (G.phase === 'reveal' || G.phase === 'fill' || G.phase === 'collect') {
+      publish();
+      checkCollect();
+      checkWords();
+      checkReady();
+    } else {
+      render();
+      // net drops sends while reconnecting; this fires again after a rejoin, so hand the sheet in once more
+      if (['fill', 'collect'].includes(S?.phase) && mine.typed) {
+        if (mine.locked) sendSheet(true);
+        else mine.dirty = true;
+      }
+    }
+  }));
+
+  /* ---------------------------------------------------------------- clock, layout */
+
+  function tick(dt) {
+    if (online) goneEl.hidden = isHost || players().find((p) => p.isHost)?.connected !== false;
+    if (paused) return;
+    const now = performance.now();
+    if (isHost) {
+      if (['draw', 'reveal', 'fill', 'collect', 'show', 'word', 'check'].includes(G.phase) && !(G.phase === 'check' && !online)) {
         G.left -= dt;
-        if (G.left <= 0) {
-          if (G.phase === 'reveal') startFill();
-          else if (G.phase === 'fill') endWriting();
-          else openReview();
-        }
+        if (G.left <= 0) ({ draw: () => stopWheel(), reveal: startWriting, fill: endWriting, collect: () => { G.phase = 'review'; G.left = 0; publish(true); }, show: startWriting, word: endWords, check: finishRound })[G.phase]();
       }
       if (online) {
         // Heartbeat: repairs missed messages and keeps the guests' clocks in step
-        if (now - lastSent > 3000) dirty = true;
+        if (now - lastSent > 3000) { dirty = true; saveTable(); }
         if (dirty && now - lastSent > 300) send();
       }
     } else {
@@ -1133,36 +982,38 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
         toHost('sl:sync', {});
       }
       if (S?.phase === 'fill' && me()?.inRound) {
-        if (now >= deadline && S.stopBy !== selfId) {
-          lockSheet();
-          updateFill();
-        } else if (mine.dirty && now - mine.sentAt > 700) {
-          sendSheet(false);
-        }
+        if (now >= deadline && S.stopBy !== selfId) { lockSheet(); updateFill(); } else if (mine.dirty && now - mine.sentAt > 700) sendSheet(false);
       }
     }
     updateClock();
   }
 
-  // Timers in a worker keep running while the host's tab is in the background.
-  let ticker = null;
-  let interval = 0;
-  try {
-    const url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),100)'], { type: 'text/javascript' }));
-    ticker = new Worker(url);
-    ticker.onmessage = tick;
-    ticker.onerror = () => {
-      ticker.terminate();
-      ticker = null;
-      if (!destroyed && !interval) interval = setInterval(tick, 100);
-    };
-    URL.revokeObjectURL(url);
-  } catch {
-    interval = setInterval(tick, 100);
+  const kb = keyboard(container, root, null);
+  function layout() {
+    const w = container.clientWidth;
+    const hgt = container.clientHeight;
+    if (!w || kb.isOpen() || (touch && kb.field())) return;
+    const flat = hgt < 520 && w >= 600;
+    root.classList.toggle('is-flat', flat);
+    root.classList.toggle('is-tall', !flat && w < 760);
   }
+  const observer = new ResizeObserver(() => { layout(); kb.fit(); });
+  observer.observe(container);
+  const onLeave = () => { if (isHost && G.round) saveTable(); };
+  const onVisible = () => { if (!document.hidden && online && !isHost) toHost('sl:sync', {}); };
+  window.addEventListener('pagehide', onLeave);
+  document.addEventListener('visibilitychange', onVisible);
+  offs.push(() => observer.disconnect(), kb.destroy, ticker(tick, 100), () => window.removeEventListener('pagehide', onLeave), () => document.removeEventListener('visibilitychange', onVisible));
 
-  if (isHost) publish(true);
-  else {
+  layout();
+  if (isHost) {
+    const saved = online && table.load();
+    if (saved) {
+      Object.assign(G, saved, { settings: cleanSettings(saved.settings) });
+      publish(true);
+      if (['fill', 'collect'].includes(G.phase) && G.answers[selfId]) restoreMine({ values: G.answers[selfId], final: Boolean(G.final[selfId]) });
+    } else publish(true);
+  } else {
     render();
     lastSyncAt = performance.now();
     toHost('sl:sync', {});
@@ -1177,20 +1028,19 @@ export function mountStadtLand(container, { onScore = () => {}, getBest = () => 
       toLobby();
     },
     setPaused(value) {
-      if (online) return;
-      tick(); // book the time up to this moment
+      if (online || destroyed) return;
       paused = Boolean(value);
       if (paused && root.contains(document.activeElement)) document.activeElement.blur();
       root.inert = paused;
     },
     destroy() {
+      if (destroyed) return;
       destroyed = true;
-      ticker?.terminate();
-      clearInterval(interval);
+      cancelAnimationFrame(raf);
       offs.forEach((off) => off?.());
-      vv?.removeEventListener('resize', onViewport);
-      vv?.removeEventListener('scroll', onViewport);
+      table.clear();
       root.remove();
     },
+    debug: () => ({ G, S, mine, page }),
   };
 }

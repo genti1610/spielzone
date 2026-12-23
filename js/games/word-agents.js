@@ -1,538 +1,227 @@
-// Wortagenten: two teams, a grid of German nouns, one clue giver per team who sees the secret key.
+// Wortagenten: a table of cardboard word cards and one clue giver per team who sees the secret key.
 // Online the host owns the whole state and sends each player only what that player may see.
-// Offline it is pass-and-play on one device with a covered key view.
-import { isTouch } from './engine.js';
+// Offline it is pass-and-play on one device; a closed folder covers the table while the phone changes hands.
+import { CSS, ICON, KIND_ICON } from './wortagenten/style.js';
+import { LEVELS, THEMES, poolOf, packName } from './wortagenten/words.js';
+import {
+  AGENT, DUO_MINUTES, DUO_PENALTY, NEUTRAL, SIDE_NAMES, SIZES, TEAM_NAMES, TIMERS, TRAP, TRAPS, UNLIMITED,
+  canReveal, cleanSettings, clueError, duoLeft, endTurn, giveClue, guesserOf, keyOf, newGame, other, remainingOf, reveal, timeUp,
+} from './wortagenten/rules.js';
+import {
+  calm, clock, confetti, controls, grain, h, hostTable, inGroup, keyboard, roomCode, sections, setText, settingsStore, shuffle, svg, ticker,
+} from './party/kit.js';
 
-// ---------------------------------------------------------------- word list (own selection)
-const PACK_WORDS = {
-  natur: `Adler Affe Ameise Amsel Bach Bär Baum Berg Biber Biene Birke Blatt Blitz Blume Blüte Boden Bucht Busch
-    Dachs Delfin Distel Donner Dorn Drache Düne Eber Efeu Eiche Eidechse Eis Eisberg Elch Elefant Ente Erde Esel
-    Eule Falke Farn Feder Feld Fels Fichte Fisch Flamme Fledermaus Fliege Flosse Fluss Forelle Frosch Frost Fuchs
-    Gans Gebirge Geier Gipfel Giraffe Gletscher Gras Grille Gurke Hafer Hagel Hai Hecht Heide Hirsch Höhle
-    Horn Huhn Hummel Hund Igel Insel Käfer Kaktus Kamel Katze Kiefer Klee Klippe Knospe Komet Koralle Krabbe
-    Kralle Kranich Krater Kröte Krokodil Küken Küste Lachs Laub Lawine Löwe Luchs Made Mammut Maus Meer
-    Möwe Mond Moor Moos Motte Mücke Muschel Nebel Nest Orkan Otter Palme Panda Panther Pfau Pferd Pfote Pilz
-    Pinguin Qualle Quelle Rabe Ranke Raupe Regen Reh Rinde Robbe Rose Rüssel Sand Schaf Schatten Schlamm
-    Schlange Schnabel Schnecke Schnee Schwan Schwanz Schwein See Sonne Specht Spinne Stamm Steppe Stern Stier
-    Storch Strand Strauch Sturm Sumpf Tal Tanne Tau Teich Tiger Tulpe Ufer Uhu Vulkan Wal Wald Weide Welle
-    Wiese Wind Wolf Wolke Wüste Wurm Wurzel Zebra Ziege Zweig`,
-  alltag: `Anker Anzug Armband Axt Bad Ball Band Batterie Becher Besen Bett Beutel Bild Birne Bleistift Bohrer
-    Brett Brief Brille Brosche Buch Bügel Bürste Couch Dach Decke Deckel Diele Docht Dose Draht Eimer
-    Fackel Faden Fahne Fass Feile Fenster Filter Flasche Föhn Gabel Garn Gitter Glas Glocke Gürtel Hahn Haken
-    Halm Hammer Handschuh Harke Haube Hebel Heft Hemd Herd Hose Hut Jacke Kabel Kachel Käfig Kamin Kamm Kanne
-    Kappe Karte Kasten Kerze Kessel Kette Kiste Kissen Klammer Klingel Knopf Knoten Koffer Kompass Korb Korken
-    Krawatte Kreide Krone Kübel Kugel Lampe Laterne Leiter Lineal Löffel Lupe Mantel Maske Matratze Messer
-    Münze Mütze Nadel Nagel Netz Ofen Ordner Paket Pfanne Pfeife Pflaster Pinsel Plakat Puppe Rahmen Rasierer
-    Regal Riegel Ring Rock Rucksack Sack Säge Schal Schale Schere Schirm Schlauch Schleife Schlüssel Schnalle
-    Schrank Schraube Schublade Schuh Schüssel Schwamm Seife Seil Sessel Sieb Siegel Socke Spiegel Spiel Spritze
-    Stab Stecker Stempel Stiefel Stift Stock Stuhl Tafel Tapete Tasche Tasse Teller Teppich Tisch Topf Truhe
-    Tuch Tür Uhr Vase Vorhang Waage Wand Wanne Wecker Weste Wippe Würfel Zahn Zange Zaun Zelt Zettel Zügel
-    Zylinder`,
-  essen: `Ananas Apfel Aprikose Aroma Auflauf Bäcker Banane Basilikum Beere Besteck Bier Biss Blech Bohne
-    Bonbon Braten Brei Brezel Brot Brühe Butter Dattel Dill Dotter Durst Ei Eintopf Erbse Erdbeere Essig
-    Feige Fett Fladen Fleisch Frucht Füllung Gabe Gelee Gericht Gewürz Glasur Grill Grütze Gulasch Hähnchen
-    Hefe Himbeere Honig Hopfen Hunger Imbiss Ingwer Joghurt Kaffee Kakao Kalb Kantine Karotte Käse Keks Kellner
-    Kern Kirsche Kiwi Knödel Kohl Kokos Korn Kräuter Krapfen Krümel Kruste Kuchen Kümmel Kürbis Küche Lakritze
-    Lauch Lebkuchen Limette Linse Mais Malz Mandel Mango Marmelade Mehl Melone Menü Milch Minze Möhre Mohn Most
-    Müsli Nudel Nuss Obst Öl Olive Orange Paprika Pastete Pfeffer Pfirsich Pflaume Pizza Pommes Praline Pudding
-    Quark Quitte Radieschen Rahm Reis Rettich Rezept Rinde Roggen Rosine Rübe Saft Sahne Salat Salz Schinken
-    Schnitzel Semmel Senf Sirup Sorbet Spargel Speck Speise Spieß Spinat Sprudel Suppe Tafelrunde Teig Tee
-    Tomate Torte Traube Trüffel Vanille Waffel Wein Weizen Wirt Wurst Zimt Zitrone Zucker Zunge Zwiebel`,
-  orte: `Abgrund Acker Allee Altar Ampel Aquarium Arena Aufzug Auto Autobahn Bahnhof Balkon Bank Basar Bauernhof
-    Boot Brücke Brunnen Bühne Bunker Burg Büro Bus Deich Denkmal Dom Dorf Fabrik Fähre Fahrrad Farm Flagge
-    Floß Flughafen Flugzeug Forum Fracht Friedhof Galerie Gang Garage Garten Gasse Gefängnis Gleis Grab Grenze
-    Gruft Hafen Halle Haus Heim Hof Hotel Hütte Iglu Jacht Kabine Kai Kanal Kanu Kapelle Karussell Kaserne Kasse
-    Keller Kino Kiosk Kirche Kloster Kneipe Kran Kreuzung Kuppel Kurve Kutsche Labor Laden Lager Land Leuchtturm
-    Loge Markt Mast Mauer Mine Mühle Museum Oase Oper Palast Park Pfad Pflug Pier Platz Pool Post Rakete Rampe
-    Rathaus Rennbahn Rinne Ruine Saal Schacht Schalter Scheune Schiff Schleuse Schlitten Schloss Schranke Schule
-    Segel Seilbahn Stadion Stadt Stall Station Steg Straße Tankstelle Taxi Tempel Theater Thron Tor Traktor
-    Treppe Tresor Tunnel Turm Ufo Universität Villa Waggon Wagen Weg Werft Werkstatt Wigwam Zeche Zelle Zirkus
-    Zoll Zoo Zug`,
-  welt: `Abenteuer Agent Alarm Alibi Ampere Angel Antenne Anwalt Arzt Atom Auktion Bassgeige Beweis Bogen
-    Bote Bremse Buchstabe Bund Chor Code Daten Detektiv Diamant Diplom Dirigent Dieb Echo Eid Elfe Engel
-    Erbe Fabel Falle Farbe Fehler Ferien Fest Feuer Figur Film Finale Flöte Formel Foto Frage Funk Gast Gedicht
-    Geige Geist Geld Gesetz Gitarre Gold Harfe Held Hexe Idee Insekt Jäger Joker Jubel Kaiser Kapitän Karneval
-    Kette Komödie Klang Klavier König Koch Kraft Kreis Krieg Kunst Kupfer Kurs Lanze Laser Leim Licht Lied
-    List Los Lotse Magie Magnet Maler Märchen Marke Maschine Matrose Meister Melodie Metall Minute Mode Motor
-    Musik Narbe Narr Nixe Note Null Orden Orgel Pass Pause Pfand Pfeil Pilot Pirat Plan Pokal Preis Prinz
-    Probe Punkt Puls Puzzle Quiz Radar Rätsel Raub Rauch Rekord Richter Riese Ritter Roboter Rolle Roman Ruder
-    Sage Satz Schach Schatz Scheibe Schild Schrift Schuld Schwert Signal Silber Skizze Sprung Spur Stahl
-    Stimme Strom Stunde Tanz Taucher Tinte Titel Ton Traum Trick Trommel Trompete Turnier Urlaub Vertrag Virus
-    Wache Waffe Wahl Wappen Welt Wette Witz Wissen Wunder Zahl Zauber Zeichen Zeit Zeuge Ziel Zins Zirkel Zoff
-    Zufall Zukunft Zwerg`,
-};
-
-const PACKS = {};
-for (const [name, text] of Object.entries(PACK_WORDS)) PACKS[name] = [...new Set(text.split(/\s+/).filter(Boolean))];
-PACKS.all = [...new Set(Object.values(PACKS).flat())];
-
-const PACK_LABELS = { all: 'Alles', natur: 'Natur', alltag: 'Dinge', essen: 'Essen', orte: 'Orte', welt: 'Ideen' };
-const SIZES = { 16: [4, 4], 20: [5, 4], 25: [5, 5], 30: [5, 6] };
-const SIZE_LABELS = { 16: '4×4', 20: '5×4', 25: '5×5', 30: '5×6' };
-const TRAPS = [1, 2, 3];
-const TIMERS = [0, 60, 90, 120, 180];
-const TEAM_NAMES = ['Bernstein', 'Kobalt'];
-const NEUTRAL = 2;
-const TRAP = 3;
-const UNLIMITED = -1;
-const STORE_KEY = 'spielzone_wortagenten';
 const ABSENT_MS = 20000;
 const FLUSH_MS = 320; // 11 guests * 3 flushes per second stays under the relay limit
+const COVER_ART = 'assets/covers/word-agents.webp';
+const numText = (n) => (n === UNLIMITED ? '∞' : String(n));
 
-// ---------------------------------------------------------------- rules (pure)
-const other = (team) => 1 - team;
-
-function shuffle(list) {
-  const a = list.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function cleanSettings(raw) {
-  const s = raw && typeof raw === 'object' ? raw : {};
-  return {
-    size: SIZES[s.size] ? Number(s.size) : 25,
-    traps: TRAPS.includes(s.traps) ? s.traps : 1,
-    timer: TIMERS.includes(s.timer) ? s.timer : 0,
-    pack: Object.hasOwn(PACKS, s.pack) ? s.pack : 'all',
-  };
-}
-
-function newGame(settings, startTeam, coop, used) {
-  const count = settings.size;
-  const [cols, rows] = SIZES[count];
-  const pool = PACKS[settings.pack];
-  let fresh = pool.filter((w) => !used.has(w));
-  if (fresh.length < count) {
-    used.clear();
-    fresh = pool;
-  }
-  const words = shuffle(fresh).slice(0, count);
-  words.forEach((w) => used.add(w));
-  const first = Math.floor(count / 3) + 1;
-  const key = [];
-  for (let i = 0; i < first; i++) key.push(startTeam);
-  for (let i = 0; i < first - 1; i++) key.push(other(startTeam));
-  for (let i = 0; i < settings.traps; i++) key.push(TRAP);
-  while (key.length < count) key.push(NEUTRAL);
-  return {
-    cols, rows, words,
-    key: shuffle(key),
-    shown: words.map(() => false),
-    phase: 'clue',
-    team: startTeam,
-    step: 1,
-    clue: null,
-    guessed: 0,
-    allowed: 0,
-    log: [],
-    winner: null,
-    reason: '',
-    coop,
-    home: startTeam, // in co-op the only team with people
-    note: '',
-    last: null,
-  };
-}
-
-const norm = (s) => s.toLocaleLowerCase('de-DE').replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 'ss');
-
-/** Returns an error text, or null when the word may be used as a clue. */
-function clueError(word, words, shown) {
-  if (word.length < 2) return 'Der Hinweis ist zu kurz';
-  if (word.length > 24) return 'Der Hinweis ist zu lang';
-  if (!/^\p{L}+(-\p{L}+)*$/u.test(word)) return 'Nur ein Wort, ohne Leerzeichen und Ziffern';
-  const c = norm(word);
-  for (let i = 0; i < words.length; i++) {
-    if (shown[i]) continue;
-    const b = norm(words[i]);
-    const [short, long] = c.length <= b.length ? [c, b] : [b, c];
-    if (short === long || (short.length >= 3 && (long.startsWith(short) || long.endsWith(short)))) {
-      return `Zu nah am Brettwort „${words[i]}“`;
-    }
-  }
-  return null;
-}
-
-const remainingOf = (g, team) => g.key.reduce((n, k, i) => n + (k === team && !g.shown[i] ? 1 : 0), 0);
-
-function finish(g, winner, reason) {
-  g.phase = 'over';
-  g.winner = winner;
-  g.reason = reason;
-  g.step++;
-  return true;
-}
-
-function checkCleared(g) {
-  // The team whose turn it is wins a tie that cannot happen with single reveals.
-  for (const t of [g.team, other(g.team)]) if (remainingOf(g, t) === 0) return finish(g, t, 'all');
-  return false;
-}
-
-function endTurn(g, note) {
-  g.note = note;
-  g.clue = null;
-  g.guessed = 0;
-  g.allowed = 0;
-  if (g.coop) {
-    // The automatic opponent turns over one of its own cards after every turn.
-    const rival = other(g.team);
-    const open = g.key.map((k, i) => (k === rival && !g.shown[i] ? i : -1)).filter((i) => i >= 0);
-    if (open.length) {
-      const i = open[Math.floor(Math.random() * open.length)];
-      g.shown[i] = true;
-      g.note = `${note} · Die Automatik deckt „${g.words[i]}“ auf`;
-      g.log.push({ team: rival, auto: true, word: '', num: 0, picks: [{ w: g.words[i], k: rival }] });
-    }
-    if (checkCleared(g)) return;
-  } else {
-    g.team = other(g.team);
-  }
-  g.phase = 'clue';
-  g.step++;
-}
-
-function giveClue(g, word, num) {
-  g.clue = { word, num };
-  g.allowed = num > 0 ? num + 1 : 99;
-  g.guessed = 0;
-  g.phase = 'guess';
-  g.step++;
-  g.note = '';
-  g.log.push({ team: g.team, word, num, picks: [] });
-}
-
-function reveal(g, i, who) {
-  const k = g.key[i];
-  g.shown[i] = true;
-  g.guessed++;
-  g.last = { i, k, team: g.team };
-  g.log[g.log.length - 1]?.picks.push({ w: g.words[i], k });
-  const what = k === g.team ? 'Treffer' : k === NEUTRAL ? 'neutral' : k === TRAP ? 'die Falle' : 'Gegnerkarte';
-  const note = `${who ? `${who}: ` : ''}„${g.words[i]}“ ist ${what}`;
-  g.note = note;
-  if (k === TRAP) {
-    finish(g, other(g.team), 'trap');
-    return;
-  }
-  if (checkCleared(g)) return;
-  if (k !== g.team) endTurn(g, note);
-  else if (g.guessed >= g.allowed) endTurn(g, `${note} · Alle Versuche genutzt`);
-}
-
-// ---------------------------------------------------------------- styles
-const CSS = `
-.wa{position:relative;width:100%;height:100%;overflow:hidden;color:#eef0f5;font-family:var(--font,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:13px;line-height:18px;text-align:left}
-.wa *{box-sizing:border-box}
-.wa [hidden]{display:none!important}
-.wa button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-.wa button:disabled{cursor:default}
-.wa button:focus-visible,.wa input:focus-visible{outline:2px solid #56c2f0;outline-offset:2px}
-.wa-btn{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid rgba(238,240,245,.08);background:#20232a;box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 2px 0 #090a0d;font-weight:500}
-.wa-btn:active:not(:disabled){transform:translateY(2px);box-shadow:none}
-.wa-btn.is-primary{background:#56c2f0;color:#07131a!important;border-color:transparent;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 0 #090a0d}
-.wa-btn:disabled{opacity:.4}
-@media (hover:hover){.wa-btn:hover:not(:disabled){background:#262a33;border-color:rgba(238,240,245,.15)}.wa-btn.is-primary:hover:not(:disabled){background:#6bcbf3}.wa-card.is-live:hover{background:#2b303a;border-color:rgba(238,240,245,.28)}}
-
-.wa-t0{--team:#e6a532;--team-ink:#191104}
-.wa-t1{--team:#3f7bd8;--team-ink:#fff}
-.wa-t2{--team:#b9b2a2;--team-ink:#17150f}
-.wa-t3{--team:#de4f58;--team-ink:#fff}
-.wa-mark{display:inline-block;flex:none;width:9px;height:9px;background:var(--team)}
-.wa-t0>.wa-mark,.wa-mark.wa-t0{border-radius:50%}
-.wa-t1>.wa-mark,.wa-mark.wa-t1{transform:rotate(45deg);border-radius:1px}
-.wa-t2>.wa-mark,.wa-mark.wa-t2{height:3px;border-radius:1px}
-.wa-t3>.wa-mark,.wa-mark.wa-t3{width:11px;height:11px;clip-path:polygon(18% 0,50% 32%,82% 0,100% 18%,68% 50%,100% 82%,82% 100%,50% 68%,18% 100%,0 82%,32% 50%,0 18%)}
-
-.wa-game{display:grid;width:100%;height:100%;overflow:auto;touch-action:pan-y;padding:4px 2px;gap:6px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto auto minmax(40px,1fr);grid-template-areas:"head" "status" "board" "actions" "log";max-width:560px;margin:0 auto}
-.wa-head{grid-area:head;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.3fr);gap:6px;align-items:stretch}
-.wa-score{display:flex;align-items:center;gap:6px;min-width:0;padding:4px 8px;border-radius:8px;background:#17191e;border:1px solid rgba(238,240,245,.08)}
-.wa-score.is-turn{border-color:var(--team);background:color-mix(in srgb,var(--team) 16%,#17191e)}
-.wa-score.wa-t1{flex-direction:row-reverse}
-.wa-score-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:#a1a6b3}
-.wa-score.wa-t1 .wa-score-name{text-align:right}
-.wa-score b{font:600 18px/24px var(--mono,ui-monospace,Menlo,monospace)}
-.wa-you{display:flex;flex-direction:column;justify-content:center;min-width:0;text-align:center;font-size:11px;line-height:14px;color:#a1a6b3;overflow:hidden}
-.wa-status{grid-area:status;min-width:0;text-align:center}
-.wa-phase{display:flex;justify-content:center;align-items:center;gap:8px;font-size:12px;color:#a1a6b3}
-.wa-time{font:600 13px/18px var(--mono,ui-monospace,Menlo,monospace);color:#eef0f5;font-variant-numeric:tabular-nums}
-.wa-time.is-low{color:#e5484d}
-.wa-clue-show{display:flex;justify-content:center;align-items:baseline;gap:10px;min-height:28px;font-size:21px;line-height:28px;font-weight:600;overflow-wrap:anywhere}
-.wa-clue-show b{font-family:var(--mono,ui-monospace,Menlo,monospace);color:var(--team)}
-.wa-clue-show small{font-size:14px;font-weight:500;color:#eef0f5}
-.wa-note{font-size:11px;line-height:14px;color:#858b9a;min-height:14px;overflow-wrap:anywhere}
-
-.wa-board{grid-area:board;display:grid;gap:4px;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-auto-rows:clamp(44px,9.6cqh,68px);align-content:start;min-width:0}
-.wa .wa-card{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;padding:1px;border-radius:8px;border:1px solid rgba(238,240,245,.1);background:#22262e;box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 2px 0 #07080a;font-weight:600;font-size:13px;line-height:1.15;text-align:center;cursor:default;transition:background-color 140ms,border-color 140ms,transform 90ms}
-.wa .wa-card.is-live{cursor:pointer}
-.wa-card-word{display:block;max-width:100%;hyphens:auto;white-space:nowrap;overflow:hidden;overflow-wrap:anywhere;letter-spacing:-.01em}
-.wa .wa-card .wa-mark{position:absolute;top:4px;left:4px;width:7px;height:7px}
-.wa .wa-card .wa-mark.wa-t2{height:3px}
-.wa .wa-card.is-key{background:color-mix(in srgb,var(--team) 30%,#17191e);border:2px solid var(--team)}
-.wa .wa-card.is-key.wa-t2{background:#2a2a28;border:1px solid #6d695f}
-.wa .wa-card.is-key.wa-t3{background:repeating-linear-gradient(135deg,#0b0c0e 0 6px,#3a1418 6px 12px);border:2px solid #de4f58}
-.wa .wa-card.is-shown{background:var(--team);color:var(--team-ink);border-color:transparent;box-shadow:inset 0 2px 4px rgba(0,0,0,.35);transform:translateY(2px);animation:wa-turn 260ms cubic-bezier(.22,1,.36,1)}
-.wa .wa-card.is-shown.wa-t3{background:repeating-linear-gradient(135deg,#0b0c0e 0 6px,#8c252c 6px 12px);color:#fff}
-.wa .wa-card.is-shown .wa-mark{background:var(--team-ink)}
-.wa .wa-card.is-shown.is-dim{opacity:.38;animation:none}
-.wa .wa-card.is-sel{border:2px solid #56c2f0;background:color-mix(in srgb,#56c2f0 20%,#22262e);transform:translateY(-2px)}
-.wa-pins{position:absolute;right:3px;bottom:2px;display:flex;gap:2px;pointer-events:none}
-.wa-pin{min-width:13px;height:13px;padding:0 2px;border-radius:7px;background:#56c2f0;color:#07131a;font:700 9px/13px system-ui,sans-serif;text-align:center}
-@keyframes wa-turn{from{transform:rotateX(80deg)}to{transform:translateY(2px)}}
-
-.wa-actions{grid-area:actions;display:flex;flex-direction:column;gap:6px;min-width:0}
-.wa-form{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px}
-.wa-form>.is-primary{grid-column:2/-1}
-.wa-form>.wa-hide{grid-row:1;grid-column:3}
-.wa-form.has-hide>.wa-input{grid-column:1/3}
-.wa-input{grid-row:1;grid-column:1/-1;width:100%;min-width:0;height:40px;padding:0 12px;border-radius:8px;border:1px solid rgba(238,240,245,.15);background:#0b0c0e;color:#eef0f5;font:600 16px system-ui,-apple-system,sans-serif;text-align:center;-webkit-user-select:text;user-select:text}
-.wa-num{display:flex;align-items:center;gap:4px}
-.wa-num .wa-btn{width:40px;padding:0;font-size:18px}
-.wa-num output{width:30px;text-align:center;font:600 20px/24px var(--mono,ui-monospace,Menlo,monospace)}
-.wa-row{display:flex;flex-wrap:wrap;gap:6px}
-.wa-row>.wa-btn{flex:1 1 120px;min-width:0;padding:2px 8px;line-height:16px;overflow-wrap:anywhere}
-.wa-hint{text-align:center;font-size:12px;color:#858b9a}
-.wa-error{text-align:center;font-size:12px;color:#eab238}
-.wa-result{text-align:center}
-.wa-result strong{display:block;font-size:20px;line-height:26px;font-weight:600;color:var(--team)}
-
-.wa-log{grid-area:log;min-height:0;overflow:auto;touch-action:pan-y;border-radius:8px;background:#0b0c0e;border:1px solid rgba(238,240,245,.08)}
-.wa-log ol{list-style:none;margin:0;padding:0}
-.wa-log li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:6px 8px;border-bottom:1px solid rgba(238,240,245,.06)}
-.wa-log-clue{font-weight:600;overflow-wrap:anywhere}
-.wa-chip{padding:0 6px;border-radius:4px;background:var(--team);color:var(--team-ink);font-size:11px;line-height:16px}
-.wa-chip.wa-t3{background:#8c252c}
-.wa-log-empty{padding:8px;text-align:center;font-size:12px;color:#858b9a}
-
-.wa-panel{width:100%;height:100%;overflow:auto;touch-action:pan-y;padding:8px}
-.wa-sheet{display:flex;flex-direction:column;gap:12px;max-width:480px;margin:0 auto;padding:16px;border-radius:16px;background:#17191e;border:1px solid rgba(238,240,245,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 16px 40px -12px rgba(0,0,0,.85)}
-.wa-title{margin:0;font-size:20px;line-height:26px;font-weight:600}
-.wa-sub{margin:0;color:#a1a6b3}
-.wa-rules{margin:0;padding-left:18px;font-size:12px;line-height:17px;color:#a1a6b3}
-.wa-label{font-size:11px;line-height:14px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#858b9a;margin-bottom:4px}
-.wa-seg{display:flex;gap:2px;padding:3px;border-radius:10px;background:#0b0c0e;border:1px solid rgba(238,240,245,.08)}
-.wa-seg button{flex:1;min-width:0;min-height:40px;padding:0 2px;border:1px solid transparent;border-radius:7px;background:none;color:#858b9a;font-size:12px}
-.wa-seg button[aria-pressed="true"]{background:#20232a;color:#eef0f5;border-color:rgba(238,240,245,.15)}
-.wa-teams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.wa-team{display:flex;flex-direction:column;gap:6px;min-width:0;padding:8px;border-radius:8px;background:#0b0c0e;border:1px solid color-mix(in srgb,var(--team) 45%,transparent)}
-.wa-team h3{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:600}
-.wa-team .wa-btn{width:100%;padding:0 6px}
-.wa-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.wa-name.is-off{color:#858b9a;text-decoration:line-through}
-.wa-name.is-self{color:#56c2f0;font-weight:600}
-.wa-cover{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:auto;padding:16px;background:#0b0c0e}
-.wa-cover .wa-sheet{width:min(360px,100%);text-align:center;margin:auto}
-.wa-cover .wa-mark{width:28px;height:28px;margin:4px auto}
-
-@container (min-aspect-ratio: 1/1){
-  .wa-game{max-width:1120px;gap:8px 12px;grid-template-columns:minmax(0,1fr) clamp(220px,28cqw,300px);grid-template-rows:auto auto auto minmax(0,1fr);grid-template-areas:"board head" "board status" "board actions" "board log";align-content:center}
-  .wa-board{height:100%;grid-auto-rows:minmax(44px,1fr);grid-template-rows:repeat(var(--rows),minmax(44px,110px));align-content:center;gap:6px}
-  .wa-head{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .wa-you{grid-column:1/-1;grid-row:2}
-  .wa-score.wa-t1{grid-column:2;grid-row:1}
-  .wa-log{min-height:48px}
-}
-@media (prefers-reduced-motion:reduce){.wa .wa-card{animation:none!important;transition:none}}
-`;
-
-// ---------------------------------------------------------------- DOM helpers
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function button(label, className, onClick) {
-  const b = el('button', className || 'wa-btn', label);
-  b.type = 'button';
-  if (onClick) b.addEventListener('click', onClick);
-  return b;
-}
-
-const mark = (kind) => el('span', `wa-mark wa-t${kind}`);
-const fmtTime = (ms) => {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
-
-// ---------------------------------------------------------------- game
 export function mountWordAgents(container, { onScore, getBest, sound, net } = {}) {
   const online = Boolean(net);
-  const touch = isTouch();
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const store = settingsStore('spielzone_wortagenten');
+  const table = hostTable(net, 'wortagenten');
   const offs = [];
   const timeouts = new Set();
   const used = new Set();
   let dead = false;
   let paused = false;
 
-  let settings = cleanSettings(loadSettings());
-  let game = null; // authoritative state (host or offline)
+  // Authority (offline and host)
+  let settings = cleanSettings(store.load());
+  let game = null;
   let seats = new Map(); // id -> { team, role: 'chief' | 'guess' }
   let sawKey = new Set();
   let marks = new Map(); // id -> card index
-  let left = 0; // ms left in the running phase
+  let left = 0; // ms left: per turn, in duo for the whole round
   let absentLeft = ABSENT_MS;
   let offlineScreen = 'setup'; // setup | cover | game | result
+  let tally = [0, 0]; // teams: rounds won; duo: solved, played
+  let arranged = false; // somebody picked seats by hand
+  let known = new Set(); // people who have been seated once
+  let lastFlush = 0;
+  let flushTimer = 0;
+  const lastSync = new Map();
 
+  // This screen
   let view = null;
   let selected = -1;
   let selectedAt = 0;
   let pendingUntil = 0;
-  let clueNum = 1;
-  let deadline = 0; // local display deadline
-  let lastTick = Date.now();
-  let lastFlush = 0;
-  let flushTimer = 0;
+  let clueNum = 2;
+  let deadline = 0;
   let syncWait = 0;
-  let seen = { step: 0, open: 0, round: null };
+  let seen = { step: 0, open: 0, round: null, tried: 0 };
   let lastScore = -1;
+  let tab = 'spiel';
+  let keyOpen = false; // the clue giver turns the key card over on purpose
+  let logUp = false;
   let formStep = '';
-  const lastSync = new Map();
+  let error = '';
+  let armed = false; // "Runde abbrechen" asks twice
 
   const later = (fn, ms) => {
-    const id = setTimeout(() => {
-      timeouts.delete(id);
-      if (!dead) fn();
-    }, ms);
+    const id = setTimeout(() => { timeouts.delete(id); if (!dead) fn(); }, ms);
     timeouts.add(id);
     return id;
   };
 
-  // ---------- skeleton
-  const root = el('div', 'wa');
-  root.lang = 'de';
-  root.appendChild(el('style', '', CSS));
-  const panel = el('div', 'wa-panel');
-  const gameEl = el('div', 'wa-game');
-  const cover = el('div', 'wa-cover');
-  const head = el('div', 'wa-head');
-  const status = el('div', 'wa-status');
-  status.setAttribute('aria-live', 'polite');
-  const board = el('div', 'wa-board');
-  const actions = el('div', 'wa-actions');
-  const logBox = el('div', 'wa-log');
-  gameEl.append(head, status, board, actions, logBox);
+  // ---------------------------------------------------------------- skeleton
+  const ui = controls('wa', sound);
+  const { btn } = ui;
+  const sym = (kind, cls = '') => {
+    const el = h('span', { class: `wa-sym wa-t${kind} ${cls}`.trim() });
+    el.append(svg(ICON[KIND_ICON[kind]]));
+    return el;
+  };
+  const symIn = (kind) => { const el = h('span', { class: 'wa-sym' }); el.append(svg(ICON[KIND_ICON[kind]])); return el; };
 
-  const phaseLine = el('div', 'wa-phase');
-  const phaseText = el('span');
-  const timeText = el('span', 'wa-time');
-  phaseLine.append(phaseText, timeText);
-  const clueLine = el('div', 'wa-clue-show');
-  const noteLine = el('div', 'wa-note');
-  status.append(phaseLine, clueLine, noteLine);
+  const root = h('div', { class: 'wa', lang: 'de' });
+  root.style.setProperty('--korn', grain(170, 17, 130));
+  const iris = h('i');
+  const hero = h('div', { class: 'wa-hero', 'aria-hidden': 'true' }, h('img', { src: COVER_ART, alt: '' }), h('div', { class: 'wa-iris' }, iris));
+  const headRow = h('header');
+  const tabRow = h('div');
+  const scroll = h('div', { class: 'wa-scroll' });
+  const foot = h('div', { class: 'wa-foot' });
+  const setup = h('div', { class: 'wa-setup' }, hero, h('div', { class: 'wa-panel' }, headRow, tabRow, scroll, foot));
+  const head = h('div', { class: 'wa-head' });
+  const slip = h('div', { class: 'wa-slip', 'aria-live': 'polite' });
+  const timeEl = h('span', { class: 'wa-time' });
+  const board = h('div', { class: 'wa-board' });
+  const mapTab = h('span', { class: 'wa-tab' });
+  const map = h('div', { class: 'wa-map' }, mapTab, board);
+  const actions = h('div', { class: 'wa-act' });
+  const logBox = h('div', { class: 'wa-log' });
+  const play = h('div', { class: 'wa-play' }, head, slip, map, actions, logBox);
+  const cover = h('div', { class: 'wa-cover' });
+  const gone = h('div', { class: 'wa-gone', hidden: true }, 'Der Gastgeber ist kurz weg. Euer Stand bleibt erhalten.');
+  root.append(h('style', null, CSS), setup, play, cover, gone);
+  container.appendChild(root);
 
-  const form = el('form', 'wa-form');
-  form.noValidate = true;
-  const input = el('input', 'wa-input');
-  input.type = 'text';
-  input.maxLength = 24;
-  input.placeholder = 'Hinweiswort';
-  input.setAttribute('aria-label', 'Hinweiswort');
-  input.autocomplete = 'off';
-  input.enterKeyHint = 'send';
-  const numBox = el('div', 'wa-num');
-  const numOut = el('output');
+  const input = h('input', {
+    type: 'text', maxlength: 24, placeholder: 'Dein Hinweis', 'aria-label': 'Hinweiswort', autocomplete: 'off',
+    autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'send', 'data-k': 'clue',
+  });
+  const numOut = h('output', null, '2');
   const stepNum = (d) => {
     const order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, UNLIMITED];
     clueNum = order[(order.indexOf(clueNum) + d + order.length) % order.length];
-    numOut.textContent = clueNum === UNLIMITED ? '∞' : String(clueNum);
+    setText(numOut, numText(clueNum));
     sound?.click?.();
   };
-  const minus = button('−', 'wa-btn', () => stepNum(-1));
-  const plus = button('+', 'wa-btn', () => stepNum(1));
-  minus.setAttribute('aria-label', 'Zahl verringern');
-  plus.setAttribute('aria-label', 'Zahl erhöhen');
-  numOut.textContent = '1';
-  numBox.append(minus, numOut, plus);
-  const sendClue = el('button', 'wa-btn is-primary', 'Hinweis geben');
-  sendClue.type = 'submit';
-  form.append(input, numBox, sendClue);
-  if (!online) {
-    // Pass-and-play: the key view can be covered again at any time.
-    form.classList.add('has-hide');
-    form.appendChild(button('Verbergen', 'wa-btn wa-hide', () => {
-      offlineScreen = 'cover';
-      publish();
-    }));
-  }
-  const extra = el('div', 'wa-actions');
-  const errorLine = el('div', 'wa-error');
-  errorLine.setAttribute('role', 'alert');
-  actions.append(form, errorLine, extra);
+  const keep = { onpointerdown: (e) => e.preventDefault() }; // a tap must not close the keyboard first
+  const form = h('form', { class: 'wa-form', novalidate: true, onsubmit: submitClue },
+    input,
+    h('div', { class: 'wa-num' },
+      h('button', { type: 'button', 'aria-label': 'Zahl verringern', onclick: () => stepNum(-1), ...keep }, '−'), numOut,
+      h('button', { type: 'button', 'aria-label': 'Zahl erhöhen', onclick: () => stepNum(1), ...keep }, '+')),
+    h('button', { type: 'submit', class: 'wa-btn is-main', style: 'grid-column:1/-1', ...keep }, 'Hinweis geben'));
+  const formBox = h('div', null, form);
 
-  form.addEventListener('submit', (e) => {
+  function submitClue(e) {
     e.preventDefault();
     if (!view?.canClue) return;
     const word = input.value.trim();
-    const problem = clueError(word, view.g.words, view.g.shown);
-    if (problem) {
-      errorLine.textContent = problem;
+    error = clueError(word, view.g.words, view.g.shown) || '';
+    if (error) {
       sound?.hit?.();
+      renderActions(view);
       return;
     }
-    errorLine.textContent = '';
     input.blur();
     act('wa:clue', { word, num: clueNum, step: view.g.step });
+  }
+
+  // The detective follows the pointer; without one he looks around by himself.
+  let lookTimer = 0;
+  const look = (x, y) => {
+    iris.style.setProperty('--ex', `${Math.max(-1, Math.min(1, x)) * 17}%`);
+    iris.style.setProperty('--ey', `${Math.max(-1, Math.min(1, y)) * 14}%`);
+  };
+  setup.addEventListener('pointermove', (e) => {
+    const r = iris.getBoundingClientRect();
+    look((e.clientX - r.left) / 260, (e.clientY - r.top) / 260);
   });
+  const glance = () => {
+    if (!setup.hidden && touch && !calm()) look(Math.random() * 2 - 1, Math.random() * 1.4 - 0.4);
+    lookTimer = later(glance, 1500 + Math.random() * 1800);
+  };
+  glance();
 
-  root.append(panel, gameEl, cover);
-  container.appendChild(root);
-
-  // ---------- settings storage
-  function loadSettings() {
-    try {
-      return JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    } catch {
-      return null;
-    }
-  }
-
-  function changeSettings(patch) {
-    settings = cleanSettings({ ...settings, ...patch });
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(settings));
-    } catch { /* private mode */ }
-    sound?.click?.();
-    publish();
-  }
-
-  // ---------- authority (offline and host)
+  // ---------------------------------------------------------------- authority
   const roster = () => (online ? net.players() : []);
   const isPresent = (p) => Boolean(p) && p.connected !== false;
   const nameOf = (id) => String(roster().find((p) => p.id === id)?.name ?? '').slice(0, 24);
+  const duo = () => (game ? game.mode : settings.mode) === 'duo';
+  const members = (team, role) => roster().filter((p) => {
+    const s = seats.get(p.id);
+    return s && s.team === team && (!role || s.role === role) && isPresent(p);
+  });
 
-  function teamMembers(team, role) {
-    return roster().filter((p) => {
-      const s = seats.get(p.id);
-      return s && s.team === team && s.role === role && isPresent(p);
-    });
+  function changeSettings(patch) {
+    const mode = settings.mode;
+    settings = cleanSettings({ ...settings, ...patch });
+    store.save(settings);
+    if (settings.mode !== mode && online) { arranged = false; tally = [0, 0]; autoSeats(); }
+    publish();
   }
 
   function startCheck() {
-    const ready = [0, 1].map((t) => teamMembers(t, 'chief').length > 0 && teamMembers(t, 'guess').length > 0);
-    const empty = [0, 1].map((t) => teamMembers(t, 'chief').length + teamMembers(t, 'guess').length === 0);
+    if (settings.mode === 'duo') return { ok: members(0).length > 0 && members(1).length > 0, coop: false, start: null };
+    const ready = [0, 1].map((t) => members(t, 'chief').length > 0 && members(t, 'guess').length > 0);
+    const empty = [0, 1].map((t) => members(t).length === 0);
     if (ready[0] && ready[1]) return { ok: true, coop: false, start: null };
-    for (const t of [0, 1]) {
-      if (ready[t] && empty[other(t)]) return { ok: true, coop: true, start: t };
-    }
+    for (const t of [0, 1]) if (ready[t] && empty[other(t)]) return { ok: true, coop: true, start: t };
     return { ok: false, coop: false, start: null };
   }
 
-  function newRound() {
+  /** Everybody has a useful seat from the start; nobody has to click before the round can begin. */
+  function autoSeats(ids = roster().filter(isPresent).map((p) => p.id)) {
+    seats = new Map();
+    // With two or three people everyone plays on one team against the automatic opponent.
+    const sides = settings.mode === 'duo' || ids.length >= 4 ? 2 : 1;
+    ids.forEach((id, i) => {
+      seats.set(id, { team: i % sides, role: settings.mode !== 'duo' && i < sides ? 'chief' : 'guess' });
+      known.add(id);
+    });
+  }
+
+  function seatNewcomers() {
+    const fresh = roster().filter((p) => isPresent(p) && !known.has(p.id));
+    if (!fresh.length) return;
+    if (!arranged) return autoSeats(roster().filter(isPresent).map((p) => p.id));
+    for (const p of fresh) {
+      known.add(p.id);
+      const team = members(0).length <= members(1).length ? 0 : 1;
+      seats.set(p.id, { team, role: settings.mode !== 'duo' && !members(team, 'chief').length ? 'chief' : 'guess' });
+    }
+  }
+
+  function mixTeams() {
+    arranged = true;
+    autoSeats(shuffle(roster().filter(isPresent).map((p) => p.id)));
+    sound?.dice?.();
+    publish();
+  }
+
+  function rotateChiefs() {
+    for (const t of [0, 1]) {
+      const team = roster().filter((p) => isPresent(p) && seats.get(p.id)?.team === t);
+      const at = team.findIndex((p) => seats.get(p.id).role === 'chief');
+      if (team.length < 2 || at < 0) continue;
+      seats.get(team[at].id).role = 'guess';
+      seats.get(team[(at + 1) % team.length].id).role = 'chief';
+    }
+  }
+
+  function newRound(rotate = false) {
     let coop = false;
     let start = Math.random() < 0.5 ? 0 : 1;
     if (online) {
+      if (rotate && settings.rotate && settings.mode === 'teams') rotateChiefs();
       const check = startCheck();
-      if (!check.ok) {
-        game = null;
-        publish();
-        return;
-      }
+      if (!check.ok) return toLobby();
       coop = check.coop;
       if (coop) start = check.start;
     }
@@ -541,6 +230,7 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     marks = new Map();
     sawKey = new Set();
     offlineScreen = 'cover';
+    left = settings.minutes * 60000;
     startPhaseClock();
     noteKeyHolders();
     publish();
@@ -550,45 +240,56 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     game = null;
     marks = new Map();
     offlineScreen = 'setup';
+    if (online) seatNewcomers();
     publish();
   }
 
   function startPhaseClock() {
-    left = settings.timer * 1000;
+    if (!duo()) left = settings.timer * 1000;
     absentLeft = ABSENT_MS;
   }
 
   function noteKeyHolders() {
-    for (const [id, s] of seats) if (s.role === 'chief') sawKey.add(id);
+    for (const [id, s] of seats) if (s.role === 'chief' || duo()) sawKey.add(id);
+    if (settings.watchKey) for (const p of roster()) if (!seats.has(p.id)) sawKey.add(p.id);
   }
 
   function afterMove(stepBefore) {
-    if (game.step !== stepBefore) {
-      marks = new Map();
-      startPhaseClock();
+    if (game.step === stepBefore) return;
+    marks = new Map();
+    startPhaseClock();
+    if (game.phase === 'over') {
+      if (duo()) tally = [tally[0] + (game.won ? 1 : 0), tally[1] + 1];
+      else tally[game.winner]++;
     }
   }
 
-  function takeSeat(id, team, role) {
+  function takeSeat(id, team, wanted) {
     if (team === null) {
       if (!game) seats.delete(id);
+      arranged = true;
       return;
     }
-    if (team !== 0 && team !== 1) return;
+    const role = duo() ? 'guess' : wanted;
     if (role !== 'chief' && role !== 'guess') return;
     const current = seats.get(id);
-    const holder = [...seats].find(([other_, s]) => other_ !== id && s.team === team && s.role === 'chief');
-    if (role === 'chief' && holder) {
-      if (isPresent(roster().find((p) => p.id === holder[0]))) return;
-      seats.delete(holder[0]);
-    }
-    if (game && game.phase !== 'over') {
-      // Mid-round: only fill a vacant clue giver seat, or let a newcomer guess who never saw the key.
+    const holder = [...seats].find(([o, s]) => o !== id && s.team === team && s.role === 'chief');
+    const running = game && game.phase !== 'over';
+    if (running) {
+      // Mid-round: only fill a vacant clue giver seat, or let a newcomer in who never saw a key.
       if (game.coop && team !== game.home) return;
-      if (role === 'guess' && (current || sawKey.has(id))) return;
+      if (role === 'guess' && (current || sawKey.has(id) || !settings.joinIn)) return;
       if (role === 'chief' && current && current.team !== team) return;
     }
+    if (role === 'chief' && holder) {
+      if (isPresent(roster().find((p) => p.id === holder[0]))) {
+        if (running) return;
+        seats.get(holder[0]).role = 'guess'; // before the round the two simply swap
+      } else seats.delete(holder[0]);
+    }
     seats.set(id, { team, role });
+    known.add(id);
+    arranged = true;
     if (game) {
       noteKeyHolders();
       marks.delete(id);
@@ -599,8 +300,10 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
   function seatOf(id) {
     if (online) return seats.get(id) || { team: null, role: 'watch' };
     if (!game || offlineScreen !== 'game') return { team: null, role: 'watch' };
-    return { team: game.team, role: game.phase === 'clue' ? 'chief' : 'guess' };
+    return game.phase === 'clue' ? { team: game.team, role: 'chief' } : { team: guesserOf(game), role: 'guess' };
   }
+  const mayClue = (seat) => game.phase === 'clue' && seat.team === game.team && (seat.role === 'chief' || duo());
+  const mayGuess = (seat) => game.phase === 'guess' && seat.team === guesserOf(game) && (seat.role === 'guess');
 
   /** Every intent, local or remote, is validated here. */
   function handle(fromId, type, data) {
@@ -613,39 +316,35 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     }
     if (!game || game.phase === 'over' || d.step !== game.step) return;
     const seat = seatOf(fromId);
-    if (seat.team !== game.team) return;
     const before = game.step;
 
-    if (type === 'wa:clue' && game.phase === 'clue' && seat.role === 'chief') {
+    if (type === 'wa:clue' && mayClue(seat)) {
       const word = String(d.word ?? '').trim();
       const num = Number.isInteger(d.num) && d.num >= UNLIMITED && d.num <= 9 ? d.num : null;
       const problem = num === null ? 'Ungültige Zahl' : clueError(word, game.words, game.shown);
       if (problem) {
         if (online && fromId !== net.selfId) net.send('wa:err', { msg: problem }, fromId);
-        else errorLine.textContent = problem;
+        else { error = problem; publish(); }
         return;
       }
       giveClue(game, word, num);
       afterMove(before);
       if (!online) offlineScreen = 'cover';
-    } else if (type === 'wa:tap' && game.phase === 'guess' && seat.role === 'guess') {
-      const i = d.i;
-      if (!Number.isInteger(i) || i < 0 || i >= game.words.length || game.shown[i]) return;
-      reveal(game, i, online ? nameOf(fromId) : '');
+    } else if (type === 'wa:tap' && mayGuess(seat)) {
+      if (!canReveal(game, d.i)) return;
+      const kind = reveal(game, d.i, online ? nameOf(fromId) : '');
+      if (duo() && kind === NEUTRAL) left = Math.max(1, left - DUO_PENALTY);
       marks = new Map();
       afterMove(before);
-      if (!online && game.step !== before && game.phase !== 'over') offlineScreen = 'result';
-    } else if (type === 'wa:pass' && game.phase === 'guess' && seat.role === 'guess' && game.guessed > 0) {
-      endTurn(game, `${online ? `${nameOf(fromId)} beendet den Zug` : 'Zug beendet'}`);
+      if (!online && game.step !== before) offlineScreen = game.phase === 'over' ? 'game' : 'result';
+    } else if (type === 'wa:pass' && mayGuess(seat) && game.guessed > 0) {
+      endTurn(game, online ? `${nameOf(fromId)} beendet den Zug` : 'Zug beendet');
       afterMove(before);
       if (!online) offlineScreen = game.phase === 'over' ? 'game' : 'cover';
-    } else if (type === 'wa:mark' && online && game.phase === 'guess' && seat.role === 'guess') {
-      const i = d.i;
-      if (Number.isInteger(i) && i >= 0 && i < game.words.length && !game.shown[i]) marks.set(fromId, i);
+    } else if (type === 'wa:mark' && online && mayGuess(seat)) {
+      if (canReveal(game, d.i)) marks.set(fromId, d.i);
       else marks.delete(fromId);
-    } else {
-      return;
-    }
+    } else return;
     publish();
   }
 
@@ -657,62 +356,64 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     publish();
   }
 
-  // ---------- views
-  function publicGame(withKey) {
+  // ---------------------------------------------------------------- views
+  function publicGame(withKey, side) {
     if (!game) return null;
-    const all = withKey || game.phase === 'over';
+    const over = game.phase === 'over';
+    const isDuo = duo();
+    const key = game.words.map((_, i) => {
+      if (isDuo) {
+        const pair = [game.keys[0][i], game.keys[1][i]];
+        if (over || game.shown[i]) return pair.includes(AGENT) && !(game.shown[i] && game.last?.i === i && game.last.k === TRAP) ? AGENT : pair.includes(TRAP) ? TRAP : NEUTRAL;
+        return withKey ? game.keys[side][i] : null;
+      }
+      return withKey || over || game.shown[i] ? game.key[i] : null;
+    });
     return {
-      round: game.round, cols: game.cols, rows: game.rows, words: game.words, shown: game.shown.slice(),
-      key: game.key.map((k, i) => (all || game.shown[i] ? k : null)),
-      phase: game.phase, team: game.team, step: game.step, clue: game.clue,
-      guessed: game.guessed, allowed: game.allowed, log: game.log.slice(-40), winner: game.winner,
-      reason: game.reason, coop: game.coop, home: game.home, note: game.note, last: game.last,
-      rest: [remainingOf(game, 0), remainingOf(game, 1)],
+      mode: game.mode, round: game.round, cols: game.cols, rows: game.rows, words: game.words, shown: game.shown.slice(), key,
+      tried: game.tried, phase: game.phase, team: game.team, step: game.step, clue: game.clue, guessed: game.guessed,
+      allowed: game.allowed, log: game.log.slice(-40), winner: game.winner, won: game.won, reason: game.reason, coop: game.coop,
+      home: game.home, note: game.note, last: game.last, rest: [remainingOf(game, 0), remainingOf(game, 1)],
+      open: isDuo ? duoLeft(game) : 0,
     };
+  }
+
+  function duoStands() {
+    return online && duo() && game && game.phase !== 'over' && !members(game.phase === 'clue' ? game.team : other(game.team)).length;
   }
 
   function viewFor(id) {
     const seat = seatOf(id);
-    const isHost = !online || id === net.selfId;
-    const playing = game && game.phase !== 'over';
-    const withKey = playing
-      ? (online ? seat.role === 'chief' : offlineScreen === 'game' && game.phase === 'clue')
-      : false;
-    const g = publicGame(withKey);
-    const mine = playing && seat.team === game.team;
-    const running = playing && settings.timer > 0 && (online || offlineScreen === 'game');
+    const playing = Boolean(game) && game.phase !== 'over';
+    const isDuo = duo();
+    let withKey = false;
+    if (playing) {
+      if (!online) withKey = offlineScreen === 'game' && game.phase === 'clue';
+      else if (isDuo) withKey = seat.team !== null;
+      else withKey = seat.role === 'chief' || (seat.role === 'watch' && settings.watchKey);
+    }
+    const timed = playing && (isDuo || settings.timer > 0) && (online || offlineScreen === 'game');
     const v = {
-      screen: online ? (game ? 'game' : 'lobby') : (!game ? 'setup' : offlineScreen === 'cover' ? 'cover' : 'game'),
+      screen: online ? (game ? 'game' : 'lobby') : !game ? 'setup' : offlineScreen === 'cover' ? 'cover' : 'game',
       result: !online && offlineScreen === 'result' && playing,
-      settings,
-      g,
-      you: seat,
-      host: isHost,
-      hasKey: withKey,
-      canClue: Boolean(mine && game.phase === 'clue' && seat.role === 'chief'),
-      canGuess: Boolean(mine && game.phase === 'guess' && seat.role === 'guess'),
-      remaining: running ? Math.max(0, left) : null,
-      pins: [],
-      vacant: [false, false],
-      canJoin: false,
+      settings, tally, you: seat, host: !online || id === net.selfId, hasKey: withKey,
+      g: publicGame(withKey, seat.team ?? 0),
+      canClue: playing && mayClue(seat), canGuess: playing && mayGuess(seat),
+      remaining: timed ? Math.max(0, left) : null,
+      stands: Boolean(duoStands()),
+      pins: [], vacant: [false, false], canJoin: false,
     };
     if (!online) return v;
-    const players = roster();
-    v.players = players.slice(0, 12).map((p) => ({
-      id: p.id,
-      name: String(p.name ?? '').slice(0, 24),
-      host: Boolean(p.isHost),
-      connected: isPresent(p),
-      team: seats.get(p.id)?.team ?? null,
-      role: seats.get(p.id)?.role ?? 'watch',
+    v.players = roster().slice(0, 12).map((p) => ({
+      id: p.id, name: String(p.name ?? '').slice(0, 24), host: Boolean(p.isHost), connected: isPresent(p),
+      team: seats.get(p.id)?.team ?? null, role: seats.get(p.id)?.role ?? 'watch',
     }));
     v.check = startCheck();
-    if (game) {
-      v.vacant = [0, 1].map((t) => teamMembers(t, 'chief').length === 0 && !(game.coop && t !== game.home));
-      v.canJoin = !seats.has(id) && !sawKey.has(id);
-      if (seat.team === game.team) {
-        v.pins = [...marks].filter(([who]) => who !== id)
-          .map(([who, i]) => ({ i, letter: nameOf(who).slice(0, 1).toUpperCase() || '?' }));
+    if (playing) {
+      v.vacant = [0, 1].map((t) => !isDuo && !members(t, 'chief').length && !(game.coop && t !== game.home));
+      v.canJoin = !seats.has(id) && !sawKey.has(id) && settings.joinIn;
+      if (seat.team === guesserOf(game)) {
+        v.pins = [...marks].filter(([who]) => who !== id).map(([who, i]) => ({ i, letter: nameOf(who).slice(0, 1).toUpperCase() || '?' }));
       }
     }
     return v;
@@ -721,367 +422,432 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
   function flush() {
     flushTimer = 0;
     lastFlush = Date.now();
-    for (const p of roster()) {
-      if (p.id !== net.selfId && isPresent(p)) net.send('wa:view', viewFor(p.id), p.id);
-    }
+    for (const p of roster()) if (p.id !== net.selfId && isPresent(p)) net.send('wa:view', viewFor(p.id), p.id);
   }
 
   /** Called after every authoritative change. */
   function publish() {
-    if (dead) return;
-    if (online && !net.isHost) return;
+    if (dead || (online && !net.isHost)) return;
     show(viewFor(online ? net.selfId : 'local'));
+    saveTable();
     if (!online || flushTimer) return;
     const wait = FLUSH_MS - (Date.now() - lastFlush);
     if (wait <= 0) flush();
     else flushTimer = later(flush, wait);
   }
 
-  // ---------- intents from the local UI
+  const saveTable = () => table.save({
+    settings, game, seats: [...seats], sawKey: [...sawKey], left, tally, arranged, known: [...known], used: [...used].slice(-600),
+  });
+  function restoreTable() {
+    const t = table.load();
+    if (!t) return;
+    settings = cleanSettings(t.settings);
+    game = t.game;
+    seats = new Map(t.seats);
+    sawKey = new Set(t.sawKey);
+    known = new Set(t.known);
+    ({ left, tally, arranged } = t);
+    t.used.forEach((w) => used.add(w));
+  }
+
   function act(type, data) {
     if (dead || paused) return;
     if (!online) handle('local', type, data);
     else if (net.isHost) handle(net.selfId, type, data);
-    else net.send(type, data, roster().find((p) => p.isHost)?.id);
+    else {
+      const host = roster().find((p) => p.isHost)?.id;
+      if (host) net.send(type, data, host);
+    }
   }
 
-  // ---------- rendering
+  // ---------------------------------------------------------------- rendering
   function show(next) {
     if (dead) return;
-    if (view?.g?.shown.filter(Boolean).length !== next.g?.shown.filter(Boolean).length) pendingUntil = 0;
-    const fresh = !view || view.screen !== next.screen || view.g?.round !== next.g?.round || view.g?.step !== next.g?.step;
+    const before = view;
+    const newRoundHere = before?.g?.round !== next.g?.round;
+    const fresh = !before || before.screen !== next.screen || newRoundHere || before.g?.step !== next.g?.step;
+    if (before?.g?.shown.filter(Boolean).length !== next.g?.shown.filter(Boolean).length) pendingUntil = 0;
     view = next;
     deadline = next.remaining === null ? 0 : Date.now() + next.remaining;
+    if (newRoundHere) { keyOpen = !online; logUp = false; }
+    if (!online && next.g?.phase === 'clue') keyOpen = true;
     if (fresh) {
       selected = -1;
       pendingUntil = 0;
-      errorLine.textContent = '';
-    } else if (next.g?.shown[selected]) {
-      selected = -1; // a teammate revealed it first
-    }
-    playSounds(next);
-    reportScore(next);
+      error = '';
+      armed = false;
+    } else if (selected >= 0 && !cardFree(next, selected)) selected = -1;
 
-    panel.hidden = !(next.screen === 'setup' || next.screen === 'lobby');
-    gameEl.hidden = next.screen !== 'game';
+    const inSetup = next.screen === 'setup' || next.screen === 'lobby';
+    setup.hidden = !inSetup;
+    play.hidden = next.screen !== 'game';
     cover.hidden = next.screen !== 'cover';
-    if (!panel.hidden) renderPanel(next);
+    if (inSetup) renderSetup(next);
     if (!cover.hidden) renderCover(next);
     else cover.replaceChildren();
-    if (!gameEl.hidden) renderGame(next);
-    else board.replaceChildren();
+    if (!play.hidden) renderGame(next);
+    else if (!inSetup) board.replaceChildren();
+    playEvents(next, before);
+    reportScore(next);
   }
 
-  function playSounds(v) {
+  const cardFree = (v, i) => !v.g.shown[i] && !(v.g.tried && v.g.tried[v.g.team][i]);
+
+  /** Sounds and short scenes for what changed since the last view. */
+  function playEvents(v, before) {
     const g = v.g;
     if (!g) {
-      seen = { step: 0, open: 0, round: null };
+      seen = { step: 0, open: 0, round: null, tried: 0 };
       return;
     }
     const open = g.shown.filter(Boolean).length;
+    const tried = g.tried ? g.tried.flat().filter(Boolean).length : 0;
     if (seen.round === g.round) {
-      if (g.phase === 'over' && seen.step !== g.step) {
-        if (g.reason === 'trap' || (online && v.you.team !== null && v.you.team !== g.winner)) sound?.gameover?.();
-        else sound?.powerup?.();
-      } else if (open > seen.open && g.last) {
-        if (g.last.k === g.last.team) sound?.score?.();
-        else sound?.hit?.();
-      } else if (g.phase === 'guess' && seen.step !== g.step) {
-        sound?.place?.();
+      const turned = open > seen.open || tried > seen.tried;
+      if (turned && g.last) {
+        sound?.card?.();
+        later(() => {
+          if (g.last.hit) sound?.score?.();
+          else if (g.last.k === TRAP) { sound?.gameover?.(); replay(map, 'is-shake'); }
+          else sound?.hit?.();
+        }, 380);
+        if (tried > seen.tried) {
+          const badge = h('div', { class: 'wa-zeit', 'aria-hidden': 'true' }, `−${DUO_PENALTY / 1000} s`);
+          root.append(badge);
+          later(() => badge.remove(), 1400);
+        }
       }
+      if (seen.step !== g.step) {
+        if (g.phase === 'over') later(() => celebrate(v), turned ? 950 : 100);
+        else if (g.phase === 'guess') sound?.place?.();
+        else if (online && before?.g?.phase !== 'clue') later(() => callOut(v), turned ? 850 : 100);
+      }
+    } else if (g.phase === 'clue' && g.step === 1 && !play.hidden) {
+      sound?.dice?.();
+      callOut(v);
     }
-    seen = { step: g.step, open, round: g.round };
+    seen = { step: g.step, open, round: g.round, tried };
+  }
+
+  const replay = (el, cls) => {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  };
+
+  function callOut(v) {
+    const g = v.g;
+    if (view !== v && view?.g?.step !== g.step) return;
+    root.querySelector('.wa-ruf')?.remove();
+    const mine = v.canClue ? 'Du gibst den Hinweis' : '';
+    const el = h('div', { class: `wa-ruf wa-t${g.team}`, 'aria-hidden': 'true' }, symIn(g.team),
+      h('span', null, g.mode === 'duo' ? `${SIDE_NAMES[g.team]} gibt` : `${TEAM_NAMES[g.team]} ist dran`, mine ? h('small', null, mine) : null));
+    root.append(el);
+    later(() => el.remove(), 1500);
+  }
+
+  const wonHere = (v) => (v.g.mode === 'duo' ? v.g.won : v.g.coop ? v.g.winner === v.g.home : !online || v.you.team === null || v.you.team === v.g.winner);
+
+  function celebrate(v) {
+    if (view?.g?.round !== v.g.round || view.g.phase !== 'over') return;
+    if (!wonHere(v)) { if (v.g.reason !== 'trap') sound?.gameover?.(); return; }
+    sound?.powerup?.();
+    confetti(root, ['#f7ecd7', '#3d679c', '#ffcf70', '#7fa3cf', '#e06a45'], 'wa-konf');
   }
 
   function reportScore(v) {
     const g = v.g;
     let score = 0;
     if (g) {
-      for (let i = 0; i < g.words.length; i++) {
-        if (!g.shown[i]) continue;
-        if (online ? g.key[i] === v.you.team : g.key[i] === 0 || g.key[i] === 1) score++;
-      }
+      g.words.forEach((_, i) => {
+        if (!g.shown[i]) return;
+        const k = g.key[i];
+        if (g.mode === 'duo' ? k === AGENT : online ? k === v.you.team : k === 0 || k === 1) score++;
+      });
     }
-    if (score !== lastScore) {
-      lastScore = score;
-      onScore?.(score);
-    }
+    if (score !== lastScore) onScore?.((lastScore = score));
   }
 
-  function segmented(label, options, value, key) {
-    const wrap = el('div');
-    wrap.appendChild(el('div', 'wa-label', label));
-    const rail = el('div', 'wa-seg');
-    rail.setAttribute('role', 'group');
-    rail.setAttribute('aria-label', label);
-    for (const [val, text] of options) {
-      const b = button(text, '', () => changeSettings({ [key]: val }));
-      b.setAttribute('aria-pressed', String(val === value));
-      b.dataset.set = `${key}:${val}`;
-      rail.appendChild(b);
-    }
-    wrap.appendChild(rail);
-    return wrap;
-  }
+  // ---------- preparation
+  const redraw = () => view && renderSetup(view);
 
-  function settingsBlock(v) {
-    const s = v.settings;
-    const timeLabel = (t) => (t ? `${t} s` : 'Aus');
-    if (!v.host) {
-      return [el('p', 'wa-sub',
-        `Brett ${SIZE_LABELS[s.size]} · Fallen ${s.traps} · Zeit ${timeLabel(s.timer)} · Wörter: ${PACK_LABELS[s.pack]}`)];
-    }
-    return [
-      segmented('Brett', Object.keys(SIZES).map((n) => [Number(n), SIZE_LABELS[n]]), s.size, 'size'),
-      segmented('Fallen', TRAPS.map((n) => [n, String(n)]), s.traps, 'traps'),
-      segmented('Zeit pro Phase', TIMERS.map((t) => [t, timeLabel(t)]), s.timer, 'timer'),
-      segmented('Wörter', Object.keys(PACK_LABELS).map((p) => [p, PACK_LABELS[p]]), s.pack, 'pack'),
-    ];
-  }
-
-  function rulesBlock() {
-    const list = el('ul', 'wa-rules');
-    list.append(
-      el('li', '', 'Nur die Hinweisgeber sehen, welches Wort zu wem gehört.'),
-      el('li', '', 'Hinweis: ein Wort und eine Zahl. Das Team darf bis zu Zahl + 1 Karten aufdecken.'),
-      el('li', '', 'Eigene Karte: weiterraten. Sonst ist der Zug vorbei. Die Falle verliert sofort.'),
-      el('li', '', touch ? 'Antippen wählt ein Wort, nochmal antippen deckt es auf.' : 'Ein Klick wählt ein Wort, ein zweiter deckt es auf.'),
-    );
-    return list;
-  }
-
-  function playerName(p) {
+  function whoChip(p) {
     const self = p.id === net.selfId;
-    return el('span', `wa-name${self ? ' is-self' : ''}${p.connected ? '' : ' is-off'}`, self ? `${p.name} (du)` : p.name);
+    return h('div', { class: `wa-who${self ? ' is-self' : ''}${p.connected ? '' : ' is-off'}` }, h('span', null, self ? `${p.name} (Du)` : p.name));
   }
 
-  function renderPanel(v) {
-    const scroll = panel.scrollTop;
-    const focusKey = panel.contains(document.activeElement) ? document.activeElement.dataset.set : null;
-    const sheet = el('div', 'wa-sheet');
-    sheet.append(el('h2', 'wa-title', 'Wortagenten'),
-      el('p', 'wa-sub', 'Zwei Teams suchen ihre Wörter mit Hinweisen aus nur einem Wort.'));
-
-    if (v.screen === 'lobby') {
-      const teams = el('div', 'wa-teams');
-      for (const t of [0, 1]) {
-        const box = el('section', `wa-team wa-t${t}`);
-        const title = el('h3');
-        title.append(mark(t), el('span', '', TEAM_NAMES[t]));
-        box.appendChild(title);
-        const chief = v.players.find((p) => p.team === t && p.role === 'chief');
-        box.appendChild(el('div', 'wa-label', 'Hinweisgeber'));
-        if (chief) box.appendChild(playerName(chief));
-        if (!chief || !chief.connected) {
-          const b = button('Übernehmen', 'wa-btn', () => act('wa:seat', { team: t, role: 'chief' }));
-          b.dataset.set = `chief:${t}`;
-          box.appendChild(b);
+  function teamsSection(v) {
+    const isDuo = v.settings.mode === 'duo';
+    const box = (t) => {
+      const chief = v.players.find((p) => p.team === t && p.role === 'chief');
+      const guessers = v.players.filter((p) => p.team === t && p.role === 'guess');
+      const self = v.players.find((p) => p.id === net.selfId);
+      const el = h('div', { class: `wa-team wa-t${t}` },
+        h('h3', null, symIn(t), isDuo ? SIDE_NAMES[t] : `Team ${TEAM_NAMES[t]}`));
+      if (!isDuo) {
+        el.append(h('small', null, 'Hinweisgeber'));
+        if (chief) el.append(whoChip(chief));
+        if (chief?.id !== net.selfId) {
+          el.append(btn(chief ? 'Ich gebe Hinweise' : 'Übernehmen', () => act('wa:seat', { team: t, role: 'chief' }), '', { 'data-k': `chief${t}` }));
         }
-        box.appendChild(el('div', 'wa-label', 'Rater'));
-        const guessers = v.players.filter((p) => p.team === t && p.role === 'guess');
-        guessers.forEach((p) => box.appendChild(playerName(p)));
-        if (!guessers.some((p) => p.id === net.selfId)) {
-          const b = button('Mitraten', 'wa-btn', () => act('wa:seat', { team: t, role: 'guess' }));
-          b.dataset.set = `guess:${t}`;
-          box.appendChild(b);
-        }
-        teams.appendChild(box);
+        el.append(h('small', null, 'Rät'));
       }
-      sheet.appendChild(teams);
-
-      const idle = v.players.filter((p) => p.team === null);
-      if (idle.length) {
-        const line = el('p', 'wa-sub', 'Zuschauer: ');
-        idle.forEach((p, i) => {
-          if (i) line.append(', ');
-          line.appendChild(playerName(p));
-        });
-        sheet.appendChild(line);
+      guessers.forEach((p) => el.append(whoChip(p)));
+      if (!(self?.team === t && self.role === 'guess')) {
+        el.append(btn(isDuo ? 'Hierher' : 'Ich rate mit', () => act('wa:seat', { team: t, role: 'guess' }), '', { 'data-k': `guess${t}` }));
       }
-      if (v.players.some((p) => p.id === net.selfId && p.team !== null)) {
-        sheet.appendChild(button('Nur zuschauen', 'wa-btn', () => act('wa:seat', { team: null })));
-      }
-    }
-
-    sheet.append(...settingsBlock(v), rulesBlock());
-
-    if (!online) {
-      const go = button('Spiel starten', 'wa-btn is-primary', () => {
-        sound?.click?.();
-        newRound();
-      });
-      go.dataset.set = 'start';
-      sheet.appendChild(go);
-    } else if (v.host) {
-      if (v.check.coop) {
-        sheet.appendChild(el('p', 'wa-hint', 'Koop: Die Automatik spielt das andere Team und deckt nach jedem Zug eine Karte auf.'));
-      } else if (!v.check.ok) {
-        sheet.appendChild(el('p', 'wa-hint', 'Jedes Team braucht einen Hinweisgeber und mindestens einen Rater. Für Koop genügt ein volles Team.'));
-      }
-      const row = el('div', 'wa-row');
-      const mix = button('Teams mischen', 'wa-btn', mixTeams);
-      mix.dataset.set = 'mix';
-      const go = button(v.check.coop ? 'Koop starten' : 'Spiel starten', 'wa-btn is-primary', () => {
-        sound?.click?.();
-        newRound();
-      });
-      go.dataset.set = 'start';
-      go.disabled = !v.check.ok;
-      row.append(mix, go);
-      sheet.appendChild(row);
-    } else {
-      sheet.appendChild(el('p', 'wa-hint', 'Der Gastgeber startet die Runde.'));
-    }
-    if (online && net.code) {
-      const invite = button('Einladungslink teilen', 'wa-btn', () => {
-        root.dispatchEvent(new CustomEvent('spielzone:invite', { bubbles: true }));
-      });
-      invite.dataset.set = 'invite';
-      sheet.append(el('p', 'wa-hint', `Raum ${(net.inviteCode ?? net.code)}`), invite);
-    }
-
-    panel.replaceChildren(sheet);
-    panel.scrollTop = scroll;
-    if (focusKey) panel.querySelector(`[data-set="${focusKey}"]`)?.focus({ preventScroll: true });
+      return el;
+    };
+    const idle = v.players.filter((p) => p.team === null).map((p) => (p.id === net.selfId ? 'Du' : p.name));
+    const seated = v.players.some((p) => p.id === net.selfId && p.team !== null);
+    return ui.block(isDuo ? 'Zwei Seiten' : 'Teams', '',
+      h('div', { class: 'wa-teams' }, box(0), box(1)),
+      idle.length ? h('p', { class: 'wa-line' }, `Schauen zu: ${idle.join(', ')}`) : null,
+      h('div', { class: 'wa-chips', style: 'margin-top:10px' },
+        v.host ? h('button', { type: 'button', onclick: mixTeams, 'data-k': 'mix' }, 'Neu mischen') : null,
+        seated ? h('button', { type: 'button', onclick: () => act('wa:seat', { team: null }), 'data-k': 'watch' }, 'Nur zuschauen') : null));
   }
 
-  function mixTeams() {
-    const ids = shuffle(roster().filter(isPresent).map((p) => p.id));
-    seats = new Map();
-    // With two or three players everyone plays on one team against the automatic opponent.
-    const teamCount = ids.length < 4 ? 1 : 2;
-    ids.forEach((id, i) => {
-      seats.set(id, { team: i % teamCount, role: i < teamCount ? 'chief' : 'guess' });
-    });
-    sound?.card?.();
-    publish();
+  function modeSection(s) {
+    const card = (mode, title, text) => h('button', {
+      type: 'button', class: 'wa-pick', 'aria-pressed': String(s.mode === mode), 'data-k': `mode${mode}`,
+      onclick: () => { sound?.click?.(); changeSettings({ mode }); },
+    }, h('b', null, title), h('span', null, text));
+    return ui.block('Spielart', '', h('div', { class: 'wa-modes' },
+      card('teams', 'Rot gegen Blau', online ? 'Zwei Teams. Zu zweit oder dritt gegen die Automatik.' : 'Zwei Teams an einem Gerät'),
+      card('duo', 'Gemeinsam', 'Zu zweit gegen die Uhr. Jede Seite kennt andere Wörter.')));
   }
 
+  function wordsSection(s) {
+    const flip = (id) => {
+      sound?.click?.();
+      const next = s.packs.includes(id) ? s.packs.filter((p) => p !== id) : [...s.packs, id];
+      if (next.length) changeSettings({ packs: next });
+    };
+    const mark = (id) => (s.packs.includes(id) ? svg(ICON.check) : null);
+    return h('div', null,
+      ui.block('Schwierigkeit', `${poolOf(s.packs).length} Wörter im Stapel`, h('div', { class: 'wa-modes', style: 'grid-template-columns:1fr' },
+        LEVELS.map(([id, name, text]) => h('button', {
+          type: 'button', class: 'wa-pick', style: 'min-height:56px', 'aria-pressed': String(s.packs.includes(id)), 'data-k': `p${id}`, onclick: () => flip(id),
+        }, h('b', null, name), h('span', null, text))))),
+      ui.block('Themen dazu', '', h('div', { class: 'wa-chips' }, THEMES.map(([id, name]) =>
+        h('button', { type: 'button', 'aria-pressed': String(s.packs.includes(id)), 'data-k': `p${id}`, onclick: () => flip(id) }, mark(id), name)))));
+  }
+
+  function flowSection(s) {
+    const isDuo = s.mode === 'duo';
+    return ui.block('', '',
+      ui.row('Karten', '', ui.seg('size', 'Karten', Object.entries(SIZES).map(([n]) => [Number(n), n]), s.size, (size) => changeSettings({ size }))),
+      ui.row('Fallen', isDuo ? 'auf jeder Seite' : 'Wer sie aufdeckt, verliert', ui.seg('traps', 'Fallen', TRAPS.map((n) => [n, String(n)]), s.traps, (traps) => changeSettings({ traps }))),
+      isDuo
+        ? ui.row('Gesamtzeit', 'Ein Passant kostet 20 Sekunden', ui.seg('min', 'Gesamtzeit', DUO_MINUTES.map((n) => [n, `${n} min`]), s.minutes, (minutes) => changeSettings({ minutes })))
+        : ui.row('Zeit je Zug', 'für Hinweis und fürs Raten', ui.seg('timer', 'Zeit je Zug', TIMERS.map((t) => [t, t ? `${t} s` : 'Ohne']), s.timer, (timer) => changeSettings({ timer }))),
+      online && !isDuo ? ui.toggle('rotate', 'Hinweisgeber wechseln', 'Nach jeder Runde ist jemand anderes dran', s.rotate, (rotate) => changeSettings({ rotate })) : null,
+      online ? ui.toggle('join', 'Zuschauer dürfen einsteigen', 'Auch mitten in der Runde, wenn sie keinen Schlüssel kennen', s.joinIn, (joinIn) => changeSettings({ joinIn })) : null,
+      online && !isDuo ? ui.toggle('watchKey', 'Zuschauer sehen den Schlüssel', 'Dann dürfen sie nicht mehr mitraten', s.watchKey, (watchKey) => changeSettings({ watchKey })) : null);
+  }
+
+  function rulesSection(s) {
+    const isDuo = s.mode === 'duo';
+    const rules = isDuo
+      ? ['Beide Seiten haben eine eigene Schlüsselkarte. Die Agenten der einen kennt nur sie.',
+        'Reihum gibt eine Seite einen Hinweis aus einem Wort und einer Zahl. Die andere rät.',
+        'Treffer bleiben offen. Ein Passant beendet den Zug und kostet 20 Sekunden.',
+        'Findet alle Agenten, bevor die Zeit um ist. Eine Falle beendet die Runde.']
+      : ['Nur die Hinweisgeber sehen, welche Karte zu wem gehört.',
+        'Ein Hinweis besteht aus einem Wort und einer Zahl. Die Zahl sagt, wie viele Karten gemeint sind.',
+        'Das Team darf eine Karte mehr aufdecken, als die Zahl sagt. Bei 0 und ∞ beliebig viele.',
+        'Eigene Karte: weiterraten. Passant oder Gegner: Zug vorbei. Falle: sofort verloren.'];
+    const legend = isDuo ? [[AGENT, 'Agent, den ihr finden müsst'], [NEUTRAL, 'Passant'], [TRAP, 'Falle']]
+      : [[0, 'Agent von Rot'], [1, 'Agent von Blau'], [NEUTRAL, 'Passant'], [TRAP, 'Falle']];
+    return ui.block('So geht es', '', h('ol', { class: 'wa-rules' }, rules.map((r) => h('li', null, r))),
+      h('div', { class: 'wa-legend' }, legend.flatMap(([k, t]) => [sym(k), h('span', null, t)])));
+  }
+
+  const summary = (s) => [
+    s.mode === 'duo' ? 'Gemeinsam' : 'Rot gegen Blau', `${s.size} Karten`, s.packs.map(packName).join(', '),
+    s.mode === 'duo' ? `${s.minutes} Minuten` : s.timer ? `${s.timer} s je Zug` : 'ohne Uhr',
+  ].join(' · ');
+
+  function renderSetup(v) {
+    const s = v.settings;
+    const lobby = v.screen === 'lobby';
+    sections(headRow, [
+      { k: 't', build: () => h('h2', null, 'Wortagenten') },
+      ...(lobby ? [{
+        k: 'r', sig: roomCode(net), build: () => h('div', { class: 'wa-room' }, inGroup(net) ? 'Eure Gruppe' : 'Raum', h('b', null, roomCode(net))),
+      }] : []),
+    ]);
+    const tabList = v.host
+      ? [['spiel', lobby ? 'Teams' : 'Spiel'], ['woerter', 'Wörter'], ['ablauf', 'Ablauf'], ['regeln', 'Regeln']]
+      : [['spiel', 'Teams'], ['regeln', 'Regeln']];
+    if (!tabList.some(([id]) => id === tab)) tab = 'spiel';
+    sections(tabRow, [{ k: 'tabs', sig: [tab, tabList], build: () => ui.tabs(tabList, tab, (id) => { tab = id; scroll.scrollTop = 0; redraw(); }) }]);
+
+    const list = [];
+    if (tab === 'spiel') {
+      if (v.host) list.push({ k: 'mode', sig: s.mode, build: () => modeSection(s) });
+      if (lobby) list.push({ k: 'teams', sig: [v.players, s.mode, v.host], build: () => teamsSection(v) });
+      else {
+        list.push({ k: 'level', sig: s.packs, build: () => ui.block('Wörter', '', ui.seg('lvl', 'Wörter', LEVELS.map(([id, n]) => [id, n]), s.packs.length === 1 ? s.packs[0] : '', (id) => changeSettings({ packs: [id] })), h('p', { class: 'wa-line' }, `Im Stapel: ${s.packs.map(packName).join(', ')}`)) });
+        list.push({ k: 'kurz', sig: s.mode, build: () => ui.block('An einem Gerät', '', h('p', null, s.mode === 'duo' ? 'Ihr sitzt euch gegenüber und gebt das Gerät nach jedem Hinweis weiter. Die Uhr läuft nur, wenn die Karten zu sehen sind.' : 'Ihr gebt das Gerät reihum weiter. Eine geschlossene Akte verdeckt den Schlüssel, bis die richtige Person bereit ist.')) });
+      }
+    } else if (tab === 'woerter') list.push({ k: 'words', sig: s.packs, build: () => wordsSection(s) });
+    else if (tab === 'ablauf') list.push({ k: 'flow', sig: s, build: () => flowSection(s) });
+    else list.push({ k: 'rules', sig: s.mode, build: () => rulesSection(s) });
+    sections(scroll, list);
+
+    const check = v.check;
+    const invite = lobby && !inGroup(net) && v.players.length < 12;
+    sections(foot, [
+      { k: 'info', sig: [s, check, v.players?.length], build: () => h('p', null,
+        lobby && v.host && !check.ok ? (v.players.length < 2 ? 'Es fehlt noch jemand. Teile den Raum mit deinen Leuten.'
+          : s.mode === 'duo' ? 'Auf jeder Seite muss jemand sitzen.' : 'Jedes Team braucht einen Hinweisgeber und jemanden, der rät.')
+          : lobby && check.coop ? `${summary(s)} · gegen die Automatik` : summary(s)) },
+      ...(v.host ? [{ k: 'go', sig: [lobby && !check.ok, s.mode], build: () => btn('Akte öffnen', () => { sound?.click?.(); newRound(); }, 'is-main', { disabled: lobby && !check.ok, 'data-k': 'start' }) }]
+        : [{ k: 'wait', build: () => h('div', { class: 'wa-msg', style: 'background:#ffe3b0' }, 'Der Gastgeber startet die Runde.') }]),
+      ...(invite ? [{ k: 'inv', build: () => btn('Leute einladen', () => root.dispatchEvent(new CustomEvent('spielzone:invite', { bubbles: true })), '', { 'data-k': 'invite' }) }] : []),
+    ]);
+  }
+
+  // ---------- handing over
   function renderCover(v) {
     const g = v.g;
     const chief = g.phase === 'clue';
-    const sheet = el('div', `wa-sheet wa-t${g.team}`);
-    const big = mark(g.team);
-    sheet.append(big,
-      el('h2', 'wa-title', chief ? `Hinweisgeber ${TEAM_NAMES[g.team]}` : `Rateteam ${TEAM_NAMES[g.team]}`),
-      el('p', 'wa-sub', chief
-        ? 'Nimm das Gerät. Die anderen schauen jetzt weg.'
-        : `Hinweis: ${g.clue.word} · ${g.clue.num === UNLIMITED ? '∞' : g.clue.num}`));
-    if (g.note) sheet.appendChild(el('p', 'wa-hint', g.note));
-    sheet.appendChild(button(chief ? 'Schlüssel ansehen' : 'Zum Ratebrett', 'wa-btn is-primary', () => {
-      sound?.click?.();
-      offlineScreen = 'game';
-      publish();
-    }));
-    sheet.appendChild(button('Einstellungen', 'wa-btn', toLobby));
-    cover.replaceChildren(sheet);
+    const isDuo = g.mode === 'duo';
+    const team = chief ? g.team : guesserOf(game);
+    const who = isDuo ? SIDE_NAMES[team] : `Team ${TEAM_NAMES[team]}`;
+    cover.replaceChildren(h('div', { class: `wa-t${team}` },
+      chief ? h('div', { class: 'wa-stamp' }, 'Streng geheim') : null, symIn(team),
+      h('h2', null, chief ? `${who}: Hinweis geben` : `${who}: raten`),
+      chief ? h('p', null, isDuo ? 'Gib das Gerät weiter. Die andere Seite schaut weg.' : 'Der Hinweisgeber nimmt das Gerät. Alle anderen schauen weg.')
+        : h('div', { class: 'hint' }, `${g.clue.word} · ${numText(g.clue.num)}`),
+      g.note ? h('p', null, g.note) : null,
+      btn(chief ? 'Akte öffnen' : 'Karten ansehen', () => { sound?.card?.(); offlineScreen = 'game'; publish(); }, 'is-main'),
+      btn(armed ? 'Wirklich beenden?' : 'Runde beenden', () => { if (armed) { armed = false; toLobby(); } else { armed = true; renderCover(v); } }, 'is-quiet')));
   }
 
+  // ---------- table
   function renderGame(v) {
-    const g = v.g;
     renderHead(v);
-    renderStatus(v);
+    renderSlip(v);
     renderBoard(v);
     renderActions(v);
-    renderLog(g);
+    renderLog(v.g);
     requestAnimationFrame(fitWords);
   }
 
   function renderHead(v) {
     const g = v.g;
-    const boxes = [0, 1].map((t) => {
-      const box = el('div', `wa-score wa-t${t}${g.phase !== 'over' && g.team === t ? ' is-turn' : ''}`);
+    const sign = (t) => {
+      const isDuo = g.mode === 'duo';
       const auto = g.coop && t !== g.home;
-      box.append(mark(t), el('span', 'wa-score-name', auto ? 'Automatik' : TEAM_NAMES[t]), el('b', '', String(g.rest[t])));
-      box.title = `Team ${TEAM_NAMES[t]}: noch ${g.rest[t]} Wörter`;
-      return box;
-    });
-    const you = el('div', 'wa-you');
-    if (!online) {
-      you.append(el('span', '', 'Ein Gerät'));
-    } else if (v.you.role === 'watch') {
-      you.append(el('span', '', 'Du schaust zu'));
-    } else {
-      you.append(el('span', '', v.you.role === 'chief' ? 'Du: Hinweisgeber' : 'Du: Rater'),
-        el('span', '', `Team ${TEAM_NAMES[v.you.team]}`));
-    }
-    head.replaceChildren(boxes[0], you, boxes[1]);
+      const mine = online && v.you.team === t;
+      const name = isDuo ? SIDE_NAMES[t] : auto ? 'Automatik' : TEAM_NAMES[t];
+      const sub = mine ? (isDuo ? 'Deine Seite' : v.you.role === 'chief' ? 'Du: Hinweise' : 'Du rätst') : isDuo ? 'offene Agenten' : tally[0] + tally[1] || v.tally[0] + v.tally[1] ? `${v.tally[t]} gewonnen` : 'noch offen';
+      return h('div', { class: `wa-sign wa-t${t}${g.phase !== 'over' ? (g.team === t ? ' is-turn' : ' is-wait') : ''}`, title: `${name}: noch ${g.rest[t]} Wörter` },
+        symIn(t), h('span', null, name, h('small', null, sub)), h('b', null, String(g.rest[t])));
+    };
+    sections(head, [{ k: 'a', sig: [g.rest[0], g.team, g.phase, v.you, v.tally, g.mode], build: () => sign(0) }, { k: 'b', sig: [g.rest[1], g.team, g.phase, v.you, v.tally, g.mode], build: () => sign(1) }]);
   }
 
-  function renderStatus(v) {
+  function renderSlip(v) {
     const g = v.g;
-    status.className = `wa-status wa-t${g.phase === 'over' ? g.winner : g.team}`;
-    clueLine.replaceChildren();
-    if (g.phase === 'over') {
-      phaseText.textContent = 'Runde vorbei';
-    } else if (v.result) {
-      phaseText.textContent = 'Zugwechsel';
-    } else if (g.phase === 'clue') {
-      phaseText.textContent = v.canClue ? 'Gib deinem Team einen Hinweis' : `${TEAM_NAMES[g.team]} wartet auf den Hinweis`;
-    } else {
-      const open = g.allowed >= 99 ? 'beliebig viele Versuche' : `noch ${g.allowed - g.guessed} ${g.allowed - g.guessed === 1 ? 'Versuch' : 'Versuche'}`;
-      phaseText.textContent = `${TEAM_NAMES[g.team]} rät · ${open}`;
-      clueLine.append(el('span', '', g.clue.word), el('b', '', g.clue.num === UNLIMITED ? '∞' : String(g.clue.num)));
+    const isDuo = g.mode === 'duo';
+    const name = isDuo ? SIDE_NAMES[g.team] : TEAM_NAMES[g.team];
+    const guesser = isDuo ? SIDE_NAMES[other(g.team)] : TEAM_NAMES[g.team];
+    slip.className = `wa-slip wa-t${g.phase === 'over' ? NEUTRAL : g.team}`;
+    let line;
+    if (g.phase === 'over') line = isDuo ? `${v.tally[0]} von ${v.tally[1]} Akten gelöst` : `Stand ${TEAM_NAMES[0]} ${v.tally[0]} : ${v.tally[1]} ${TEAM_NAMES[1]}`;
+    else if (v.stands) line = 'Es fehlt jemand. Die Uhr steht.';
+    else if (g.phase === 'clue') line = v.canClue ? (isDuo ? 'Die andere Seite wartet auf dich' : 'Dein Team wartet auf dich') : `${name} überlegt einen Hinweis`;
+    else {
+      const n = g.allowed - g.guessed;
+      line = isDuo ? `${guesser} rät · noch ${g.open} Agenten` : `${guesser} rät · ${g.allowed >= 99 ? 'beliebig viele Karten' : `noch ${n} ${n === 1 ? 'Karte' : 'Karten'}`}`;
     }
-    noteLine.textContent = g.note;
+    const word = g.phase === 'over' ? 'Akte geschlossen' : g.clue ? g.clue.word : v.canClue ? 'Dein Hinweis?' : 'Moment …';
+    sections(slip, [
+      { k: 'p', sig: line, build: () => h('p', null, h('span', null, line), timeEl) },
+      { k: 'w', sig: [word, g.clue, g.phase], build: () => h('div', { class: `wa-word${g.clue ? ' is-new' : ''}` }, h('span', null, word), g.clue && g.phase !== 'over' ? h('i', null, numText(g.clue.num)) : null) },
+      ...(g.note ? [{ k: 'n', sig: g.note, build: () => h('span', { class: 'wa-note' }, g.note) }] : []),
+      { k: 'l', build: () => h('button', { type: 'button', class: 'wa-logbtn', 'aria-label': 'Bisherige Hinweise', onclick: () => { logUp = !logUp; sound?.click?.(); logBox.classList.toggle('is-up', logUp); } }, svg(ICON.list)) },
+    ]);
     updateTime();
   }
 
   function updateTime() {
-    if (!deadline || !view?.g || view.g.phase === 'over') {
-      timeText.textContent = '';
-      return;
-    }
-    const ms = paused ? view.remaining : deadline - Date.now();
-    timeText.textContent = fmtTime(ms);
-    timeText.classList.toggle('is-low', ms < 11000);
+    if (!deadline || !view?.g || view.g.phase === 'over') return setText(timeEl, '');
+    const ms = paused || view.stands ? view.remaining : deadline - Date.now();
+    setText(timeEl, clock(ms));
+    const low = ms < 11000;
+    if (low && !timeEl.classList.contains('is-low')) sound?.tone?.(880, 0.06, 'triangle', 0.05);
+    timeEl.classList.toggle('is-low', low);
   }
 
   function renderBoard(v) {
     const g = v.g;
+    const over = g.phase === 'over';
+    const secret = v.hasKey && !over && keyOpen;
     board.style.setProperty('--cols', g.cols);
     board.style.setProperty('--rows', g.rows);
-    if (board.dataset.round !== g.round || board.children.length !== g.words.length) {
+    map.classList.toggle('is-secret', secret);
+    setText(mapTab, over ? 'Akte geschlossen' : secret ? 'Geheim, nur für dich' : g.mode === 'duo' ? 'Gemeinsame Akte' : 'Akte Wortagenten');
+    const newBoard = board.dataset.round !== g.round || board.children.length !== g.words.length;
+    if (newBoard) {
       board.dataset.round = g.round;
-      board.replaceChildren(...g.words.map((word, i) => {
-        const card = button('', 'wa-card', () => tapCard(i));
-        card.append(el('span', 'wa-card-word', word));
-        return card;
-      }));
+      board.replaceChildren(...g.words.map((word, i) => h('button', { type: 'button', class: 'wa-card', style: `--tilt:${((i * 37) % 17 - 8) / 11}deg`, onclick: () => tapCard(i) },
+        h('span', { class: 'wa-flip' }, h('span', { class: 'wa-face wa-front' }, h('span', { class: 'wa-txt' }, word)),
+          h('span', { class: 'wa-face wa-back' })))));
     }
-    const over = g.phase === 'over';
     g.words.forEach((word, i) => {
       const card = board.children[i];
       const k = g.key[i];
-      const shown = g.shown[i];
-      // Keep revealed nodes' classes stable so the flip animation runs only once.
-      const classes = ['wa-card'];
-      if (k !== null) classes.push(`wa-t${k}`);
-      if (shown) classes.push('is-shown');
-      else if (k !== null) classes.push('is-key');
-      if (shown && v.hasKey && !over) classes.push('is-dim');
-      const live = v.canGuess && !shown;
-      if (live) classes.push('is-live');
-      if (live && i === selected) classes.push('is-sel');
-      const cls = classes.join(' ');
-      if (card.className !== cls) card.className = cls;
-      card.disabled = !live;
-      card.querySelector('.wa-mark')?.remove();
-      card.querySelector('.wa-pins')?.remove();
-      if (k !== null) card.appendChild(mark(k));
-      const pins = v.pins.filter((p) => p.i === i);
-      if (pins.length && !shown) {
-        const wrap = el('span', 'wa-pins');
-        pins.slice(0, 4).forEach((p) => wrap.appendChild(el('span', 'wa-pin', p.letter)));
-        card.appendChild(wrap);
+      const open = g.shown[i];
+      const keyed = !open && k !== null && (over || secret);
+      const live = v.canGuess && cardFree(v, i);
+      const cls = ['wa-card'];
+      if (open || keyed) cls.push(`wa-t${k}`);
+      if (open) cls.push('is-open', 'is-done');
+      else if (keyed) cls.push('is-key');
+      if (live) cls.push('is-live');
+      if (live && i === selected) cls.push('is-sel');
+      if (g.tried && !open && g.tried[g.team][i] && !over) cls.push('is-nope');
+      const wasOpen = card.classList.contains('is-open');
+      const back = card.firstChild.lastChild;
+      if (open && back.dataset.k !== String(k)) {
+        back.dataset.k = k;
+        back.className = `wa-face wa-back wa-t${k}`;
+        back.replaceChildren(symIn(k), h('span', { class: 'wa-txt' }, word));
       }
-      const owner = k === null ? 'verdeckt' : k === NEUTRAL ? 'neutral' : k === TRAP ? 'Falle' : TEAM_NAMES[k];
-      card.setAttribute('aria-label', `${word}, ${owner}${shown ? ', aufgedeckt' : ''}`);
+      if (open && !wasOpen && !newBoard) { cls.push('is-turning'); later(() => card.classList.remove('is-turning'), 760); } else if (card.classList.contains('is-turning')) cls.push('is-turning');
+      const name = cls.join(' ');
+      if (card.className !== name) card.className = name;
+      card.disabled = !live;
+      const front = card.firstChild.firstChild;
+      const sig = [keyed ? k : '', g.tried && !open ? [g.tried[0][i], g.tried[1][i]] : ''].join('|');
+      if (front.dataset.sig !== sig) {
+        front.dataset.sig = sig;
+        front.querySelector('.wa-sym')?.remove();
+        front.querySelector('.wa-tried')?.remove();
+        if (keyed) front.append(symIn(k));
+        const sides = g.tried && !open ? [0, 1].filter((t) => g.tried[t][i]) : [];
+        if (sides.length) front.append(h('span', { class: 'wa-tried', title: 'Schon probiert' }, sides.map((t) => h('i', null, 'AB'[t]))));
+      }
+      const pins = open ? [] : v.pins.filter((p) => p.i === i);
+      const pinSig = pins.map((p) => p.letter).join('');
+      if ((card.dataset.pins || '') !== pinSig) {
+        card.dataset.pins = pinSig;
+        card.querySelector('.wa-pins')?.remove();
+        if (pins.length) card.append(h('span', { class: 'wa-pins' }, pins.slice(0, 4).map((p) => h('i', null, p.letter))));
+      }
+      const owner = !(open || keyed) ? 'verdeckt' : ['Rot', 'Blau', 'Passant', 'Falle', 'Agent'][k];
+      card.setAttribute('aria-label', `${word}, ${owner}${open ? ', aufgedeckt' : ''}`);
     });
   }
 
   function tapCard(i) {
-    if (!view?.canGuess || view.g.shown[i] || paused) return;
+    if (!view?.canGuess || !cardFree(view, i) || paused) return;
     if (selected === i) {
       if (Date.now() - selectedAt > 250) confirmTap();
       return;
@@ -1099,142 +865,147 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     pendingUntil = Date.now() + 1200;
     const i = selected;
     selected = -1;
-    sound?.card?.();
     act('wa:tap', { i, step: view.g.step });
+  }
+
+  function keyCard(v) {
+    const g = v.g;
+    return h('button', {
+      type: 'button', class: 'wa-keycard', 'aria-pressed': String(keyOpen), 'data-k': 'key',
+      onclick: () => { keyOpen = !keyOpen; sound?.card?.(); renderGame(view); },
+    },
+    h('span', { class: 'wa-kflip', style: `--cols:${g.cols}` }, h('i', null, h('span', { class: 'k' }, svg(ICON.key)),
+      h('span', { class: 'g' }, g.key.map((k, i) => h('u', { class: `wa-t${k ?? NEUTRAL}${g.shown[i] ? ' off' : ''}` }))))),
+    h('span', null, h('b', null, keyOpen ? 'Schlüssel verdecken' : 'Schlüsselkarte umdrehen'),
+      h('small', null, keyOpen ? 'Niemand darf mitlesen' : 'Achte darauf, dass niemand zuschaut')));
+  }
+
+  function resultCard(v) {
+    const g = v.g;
+    let title;
+    let kind = g.mode === 'duo' ? (g.won ? AGENT : TRAP) : g.winner;
+    if (g.mode === 'duo') title = g.won ? 'Fall gelöst' : 'Fall verloren';
+    else if (g.coop) title = g.winner === g.home ? 'Gewonnen' : 'Automatik gewinnt';
+    else title = `${TEAM_NAMES[g.winner]} gewinnt`;
+    const why = g.mode === 'duo'
+      ? { all: `Alle Agenten gefunden, ${clock(left && v.host ? left : 0)} übrig.`, trap: `„${g.words[g.last.i]}“ war eine Falle.`, time: `Die Zeit ist um. Es fehlten noch ${g.open}.` }[g.reason]
+      : g.reason === 'trap' ? `${g.coop && g.winner === g.home ? 'Die Automatik' : TEAM_NAMES[other(g.winner)]} ist in die Falle getappt.` : `${g.coop && g.winner !== g.home ? 'Sie' : 'Das Team'} hat alle Wörter gefunden.`;
+    const hits = (e) => e.picks.filter((p) => p.k === (g.mode === 'duo' ? AGENT : e.team)).length;
+    const best = g.log.filter((e) => !e.auto).sort((a, b) => hits(b) - hits(a))[0];
+    return h('div', { class: `wa-res wa-t${kind}` }, h('h2', null, sym(kind), title),
+      h('p', null, g.mode === 'duo' && g.won && !v.host ? 'Alle Agenten gefunden.' : why),
+      best && hits(best) > 1 ? h('p', null, 'Bester Hinweis: ', h('b', null, best.word), ` mit ${hits(best)} Treffern`) : null,
+      v.host ? h('div', { class: 'wa-pair' }, btn('Umbauen', toLobby), btn('Nächste Akte', () => { sound?.click?.(); newRound(true); }, 'is-main'))
+        : h('p', { style: 'font-weight:650' }, 'Der Gastgeber öffnet gleich die nächste Akte.'));
   }
 
   function renderActions(v) {
     const g = v.g;
-    form.hidden = !v.canClue;
+    const list = [];
+    const msg = (text) => list.push({ k: 'msg', sig: text, build: () => h('div', { class: 'wa-msg' }, text) });
     if (v.canClue && formStep !== `${g.round}:${g.step}`) {
       formStep = `${g.round}:${g.step}`;
       input.value = '';
-      clueNum = 1;
-      numOut.textContent = '1';
+      clueNum = 2;
+      setText(numOut, '2');
     }
-    const items = [];
-    const hint = (text) => items.push(el('div', 'wa-hint', text));
-
-    if (g.phase === 'over') {
-      const res = el('div', `wa-result wa-t${g.winner}`);
-      let title = `${TEAM_NAMES[g.winner]} gewinnt`;
-      if (g.coop) title = g.winner === g.home ? 'Gewonnen' : 'Verloren';
-      else if (online && v.you.team !== null) title = v.you.team === g.winner ? 'Gewonnen' : 'Verloren';
-      const why = g.reason === 'trap'
-        ? `${TEAM_NAMES[other(g.winner)]} ist in die Falle getappt.`
-        : `${g.coop && g.winner !== g.home ? 'Die Automatik' : `Team ${TEAM_NAMES[g.winner]}`} hat alle Wörter gefunden.`;
-      res.append(el('strong', '', title), el('span', '', why));
-      items.push(res);
-      if (v.host) {
-        const row = el('div', 'wa-row');
-        row.append(button(online ? 'Zur Lobby' : 'Einstellungen', 'wa-btn', toLobby),
-          button('Revanche', 'wa-btn is-primary', () => {
-            sound?.click?.();
-            newRound();
-          }));
-        items.push(row);
-      } else {
-        hint('Der Gastgeber startet die Revanche.');
+    if (error) list.push({ k: 'err', sig: error, build: () => h('div', { class: 'wa-err', role: 'alert' }, error) });
+    if (g.phase === 'over') list.push({ k: 'res', sig: [g.round, v.host], build: () => resultCard(v) });
+    else if (v.result) {
+      list.push({ k: 'pass', build: () => btn('Gerät weitergeben', () => { offlineScreen = 'cover'; publish(); }, 'is-main') });
+    } else {
+      if (v.canClue && (keyOpen || !v.hasKey)) list.push({ k: 'form', build: () => formBox });
+      if (v.hasKey && online) list.push({ k: 'key', sig: [keyOpen, g.shown, g.round], build: () => keyCard(v) });
+      if (!online && v.canClue) list.push({ k: 'hide', build: () => btn('Schnell verdecken', () => { offlineScreen = 'cover'; publish(); }, '', { 'data-k': 'hide' }) });
+      if (v.canGuess) {
+        list.push({ k: 'guess', sig: [selected, g.guessed > 0], build: () => h('div', { class: 'wa-pair' },
+          btn('Fertig', () => act('wa:pass', { step: view.g.step }), '', { disabled: g.guessed < 1, 'data-k': 'pass' }),
+          btn(selected >= 0 ? `„${g.words[selected]}“ umdrehen` : 'Tippe auf eine Karte', confirmTap, 'is-main', { disabled: selected < 0, 'data-k': 'turn' })) });
+      } else if (online && !v.canClue) {
+        const need = g.phase === 'clue' ? 'chief' : 'guess';
+        const there = v.players.some((p) => p.connected && p.team === (g.mode === 'duo' && need === 'guess' ? other(g.team) : g.team) && (g.mode === 'duo' || p.role === need));
+        if (!there) msg(g.mode === 'duo' ? 'Die andere Seite ist gerade weg. Die Uhr wartet.' : need === 'chief' ? 'Der Hinweisgeber fehlt. Ohne Ersatz verfällt der Zug.' : 'Es fehlt jemand zum Raten. Ohne Ersatz verfällt der Zug.');
+        else if (g.phase === 'guess' && v.you.team === g.team) msg('Jetzt nichts verraten, auch nicht mit dem Gesicht.');
+        else if (v.you.team === null) msg('Du schaust zu.');
       }
-    } else if (v.result) {
-      items.push(button('Gerät weitergeben', 'wa-btn is-primary', () => {
-        offlineScreen = 'cover';
-        publish();
-      }));
-    } else if (v.canGuess) {
-      const row = el('div', 'wa-row');
-      const pass = button('Zug beenden', 'wa-btn', () => act('wa:pass', { step: view.g.step }));
-      pass.disabled = g.guessed < 1;
-      const go = button(selected >= 0 ? `„${g.words[selected]}“ aufdecken` : 'Wort wählen', 'wa-btn is-primary', confirmTap);
-      go.disabled = selected < 0;
-      row.append(pass, go);
-      items.push(row);
-    } else if (online && !v.canClue) {
-      const chiefMissing = v.vacant[g.team];
-      const guessersMissing = !v.players.some((p) => p.team === g.team && p.role === 'guess' && p.connected);
-      if (g.phase === 'clue' && chiefMissing) hint('Der Hinweisgeber fehlt. Ohne Ersatz wird der Zug übersprungen.');
-      else if (g.phase === 'guess' && guessersMissing) hint('Es fehlt ein Rater. Ohne Ersatz wird der Zug übersprungen.');
-      else if (g.phase === 'guess') hint(v.you.team === g.team ? 'Dein Team rät. Du darfst nichts verraten.' : `${TEAM_NAMES[g.team]} ist am Zug.`);
-      else hint(v.you.role === 'chief' ? 'Das andere Team ist am Zug.' : 'Gleich kommt der Hinweis.');
     }
-
     if (online && g.phase !== 'over') {
-      const row = el('div', 'wa-row');
+      const extra = [];
       for (const t of [0, 1]) {
-        const mayLead = v.vacant[t] && (v.you.team === null || v.you.team === t);
-        if (mayLead) row.appendChild(button(`Hinweisgeber ${TEAM_NAMES[t]} werden`, 'wa-btn', () => act('wa:seat', { team: t, role: 'chief' })));
+        if (v.vacant[t] && (v.you.team === null || v.you.team === t)) extra.push([`Hinweise für ${TEAM_NAMES[t]} übernehmen`, t, 'chief']);
+        if (v.canJoin && !(g.coop && t !== g.home)) extra.push([g.mode === 'duo' ? `Bei ${SIDE_NAMES[t]} mitspielen` : `Bei ${TEAM_NAMES[t]} mitraten`, t, 'guess']);
       }
-      if (v.canJoin) {
-        for (const t of [0, 1]) {
-          if (g.coop && t !== g.home) continue;
-          row.appendChild(button(`Bei ${TEAM_NAMES[t]} raten`, 'wa-btn', () => act('wa:seat', { team: t, role: 'guess' })));
-        }
-      }
-      if (row.children.length) items.push(row);
-      if (v.host) {
-        const back = button('Runde abbrechen', 'wa-btn', () => {
-          if (back.dataset.armed) toLobby();
-          else {
-            back.dataset.armed = '1';
-            back.textContent = 'Wirklich abbrechen?';
-          }
-        });
-        items.push(back);
-      }
+      if (extra.length) list.push({ k: 'join', sig: extra, build: () => h('div', null, extra.map(([label, team, role]) => btn(label, () => act('wa:seat', { team, role })))) });
     }
-    extra.replaceChildren(...items);
+    sections(actions, list);
   }
 
   function renderLog(g) {
-    if (!g.log.length) {
-      logBox.replaceChildren(el('div', 'wa-log-empty', 'Noch keine Hinweise'));
-      return;
-    }
-    const list = el('ol');
-    list.setAttribute('aria-label', 'Hinweisverlauf');
-    for (let n = g.log.length - 1; n >= 0; n--) {
-      const entry = g.log[n];
-      const li = el('li', `wa-t${entry.team}`);
-      li.append(mark(entry.team), el('span', 'wa-log-clue', entry.auto ? 'Automatik' : `${entry.word} · ${entry.num === UNLIMITED ? '∞' : entry.num}`));
-      for (const pick of entry.picks) li.appendChild(el('span', `wa-chip wa-t${pick.k}`, pick.w));
-      list.appendChild(li);
-    }
-    logBox.replaceChildren(list);
+    logBox.classList.toggle('is-up', logUp);
+    const cancel = online && view.host && g.phase !== 'over';
+    sections(logBox, [
+      { k: 'h', build: () => h('h3', null, 'Bisherige Hinweise', h('button', { type: 'button', class: 'wa-btn is-quiet x', onclick: () => { logUp = false; renderLog(view.g); } }, 'Schließen')) },
+      { k: 'l', sig: [g.round, g.log], build: () => h('ol', null, g.log.length ? g.log.slice().reverse().map((e) => h('li', { class: `wa-t${e.team}` }, symIn(e.team),
+        h('b', null, e.auto ? 'Automatik' : `${e.word} ${numText(e.num)}`), e.picks.map((p) => h('span', { class: `p wa-t${p.k}` }, p.w)))) : h('li', null, 'Noch keine')) },
+      ...(cancel ? [{ k: 'c', sig: armed, build: () => btn(armed ? 'Wirklich abbrechen?' : 'Runde abbrechen', () => { if (armed) toLobby(); else { armed = true; renderLog(g); } }, 'is-quiet') }] : []),
+    ]);
   }
 
-  // ---------- word fitting: one line per card, never below 11px
-  // Measured in the DOM: system fonts track differently per size, so canvas metrics run short.
+  /** Splits a long word near its middle, between syllables as far as a simple rule can tell. */
+  function halves(word) {
+    let best = Math.ceil(word.length / 2);
+    let gap = 99;
+    for (let i = 3; i <= word.length - 3; i++) {
+      const fits = /[aeiouyäöü]/i.test(word[i + 1] ?? '') && /[^aeiouyäöü]/i.test(word[i]) && !/^(ch|ck|ph|th|qu)$/i.test(word.slice(i - 1, i + 1)) && word.slice(i - 2, i + 1) !== 'sch';
+      if (fits && Math.abs(i - word.length / 2) < gap) { gap = Math.abs(i - word.length / 2); best = i; }
+    }
+    return `${word.slice(0, best)}-\n${word.slice(best)}`;
+  }
+
+  // One line per card. Measured in the DOM: system fonts track differently per size, so canvas metrics run short.
   function fitWords() {
-    if (dead || gameEl.hidden || !board.children.length) return;
-    const width = board.children[0].clientWidth - 4;
+    if (dead || play.hidden || !board.children.length) return;
+    const width = board.children[0].clientWidth - (root.classList.contains('is-tall') ? 5 : 14);
+    const height = board.children[0].clientHeight;
     if (width <= 0) return;
-    const max = Math.min(19, Math.max(13, width / 7));
-    for (const card of board.children) {
-      const span = card.firstElementChild;
-      if (span.dataset.fit === String(width)) continue;
-      span.dataset.fit = String(width);
+    const max = Math.min(27, Math.max(13, width / 6), height * 0.42);
+    const sig = `${width}|${Math.round(max)}`;
+    for (const span of board.querySelectorAll('.wa-txt')) {
+      if (span.dataset.fit === sig) continue;
+      span.dataset.fit = sig;
+      const back = span.parentNode.classList.contains('wa-back');
+      let size = back ? Math.min(max * 0.8, 17) : max;
+      span.textContent = span.dataset.word ||= span.textContent;
       span.style.whiteSpace = '';
-      let size = max;
       span.style.fontSize = `${size}px`;
-      while (size > 11 && span.scrollWidth > width) {
-        size = Math.max(11, size - 0.5);
-        span.style.fontSize = `${size}px`;
+      while (size > 11 && span.scrollWidth > width) span.style.fontSize = `${(size = Math.max(11, size - 0.5))}px`;
+      if (span.scrollWidth > width) {
+        span.textContent = halves(span.dataset.word);
+        span.style.whiteSpace = 'pre-line';
+        while (size > 9.5 && span.scrollWidth > width) span.style.fontSize = `${(size -= 0.5)}px`;
       }
-      // Extremely narrow cards: break the word instead of cutting it off.
-      if (span.scrollWidth > width) span.style.whiteSpace = 'normal';
     }
   }
-  const resizer = new ResizeObserver(fitWords);
-  resizer.observe(board);
-  offs.push(() => resizer.disconnect());
 
-  // ---------- clock: a worker keeps ticking in background tabs
-  function tick() {
-    if (dead) return;
-    const now = Date.now();
-    const dt = now - lastTick;
-    lastTick = now;
+  // ---------------------------------------------------------------- layout, keyboard, clock
+  const kb = keyboard(container, root, () => { layout(); requestAnimationFrame(fitWords); });
+  function layout() {
+    const w = container.clientWidth;
+    const hgt = container.clientHeight;
+    if (kb.isOpen() || !w) return;
+    const flat = hgt < 520 && w >= 600;
+    root.classList.toggle('is-tall', w < 700 && !flat);
+    root.classList.toggle('is-flat', flat);
+    fitWords();
+  }
+  const resizer = new ResizeObserver(() => { layout(); kb.fit(); });
+  resizer.observe(container);
+  offs.push(() => resizer.disconnect(), kb.destroy);
+  document.fonts?.ready.then(() => { if (!dead) { board.querySelectorAll('.wa-txt').forEach((s) => delete s.dataset.fit); fitWords(); } });
+
+  function tick(dt) {
     updateTime();
+    if (online) gone.hidden = net.isHost || roster().find((p) => p.isHost)?.connected !== false;
     if (online && !net.isHost) {
       syncWait -= dt;
       if (!view && syncWait <= 0) {
@@ -1244,48 +1015,52 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
       return;
     }
     if (paused || !game || game.phase === 'over') return;
-    if (settings.timer && (online || offlineScreen === 'game')) {
+    if (online && duo()) {
+      const stands = duoStands();
+      if (stands !== view?.stands) publish();
+      if (stands) return;
+    }
+    if ((duo() || settings.timer) && (online || offlineScreen === 'game')) {
       left -= dt;
       if (left <= 0) {
-        skipTurn('Die Zeit ist abgelaufen');
-        return;
+        if (!duo()) return skipTurn('Die Zeit ist abgelaufen');
+        const before = game.step;
+        timeUp(game);
+        afterMove(before);
+        return publish();
       }
     }
-    if (online) {
-      const role = game.phase === 'clue' ? 'chief' : 'guess';
-      if (teamMembers(game.team, role).length) absentLeft = ABSENT_MS;
+    if (online && !duo()) {
+      if (members(game.team, game.phase === 'clue' ? 'chief' : 'guess').length) absentLeft = ABSENT_MS;
       else {
         absentLeft -= dt;
         if (absentLeft <= 0) skipTurn(`${TEAM_NAMES[game.team]} war nicht da`);
       }
     }
   }
+  offs.push(ticker(tick, 250));
 
-  try {
-    const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250);'], { type: 'text/javascript' }));
-    const worker = new Worker(url);
-    URL.revokeObjectURL(url);
-    worker.onmessage = tick;
-    offs.push(() => worker.terminate());
-  } catch {
-    const id = setInterval(tick, 250);
-    offs.push(() => clearInterval(id));
-  }
-
-  // Offline: leaving the app must not leave the key on screen.
+  // Leaving the app must not leave the key on screen.
   function hideKey() {
-    if (!online && game && game.phase === 'clue' && offlineScreen === 'game') {
+    if (!game && !view?.g) return;
+    if (!online && game?.phase === 'clue' && offlineScreen === 'game') {
       offlineScreen = 'cover';
       publish();
+    } else if (online && keyOpen && view?.hasKey && view.g.phase !== 'over') {
+      keyOpen = false;
+      renderGame(view);
     }
   }
   const onVisibility = () => {
     if (document.hidden) hideKey();
+    else if (online && !net.isHost) net.send('sync', {});
   };
   document.addEventListener('visibilitychange', onVisibility);
-  offs.push(() => document.removeEventListener('visibilitychange', onVisibility));
+  const onLeave = () => { if (online && net.isHost) saveTable(); };
+  window.addEventListener('pagehide', onLeave);
+  offs.push(() => document.removeEventListener('visibilitychange', onVisibility), () => window.removeEventListener('pagehide', onLeave));
 
-  // ---------- network
+  // ---------------------------------------------------------------- network
   if (online) {
     const fromHost = (from) => roster().some((p) => p.id === from && p.isHost);
     offs.push(net.on('sync', (_data, from) => {
@@ -1295,33 +1070,38 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
       net.send('wa:view', viewFor(from), from);
     }));
     for (const type of ['wa:seat', 'wa:clue', 'wa:tap', 'wa:pass', 'wa:mark']) {
-      offs.push(net.on(type, (data, from) => {
-        if (net.isHost) handle(from, type, data);
-      }));
+      offs.push(net.on(type, (data, from) => { if (net.isHost) handle(from, type, data); }));
     }
     offs.push(net.on('wa:view', (data, from) => {
-      if (net.isHost || !fromHost(from) || !data || typeof data !== 'object') return;
-      show(data);
+      if (!net.isHost && fromHost(from) && data && typeof data === 'object') show(data);
     }));
     offs.push(net.on('wa:err', (data, from) => {
-      if (fromHost(from)) errorLine.textContent = String(data?.msg ?? '');
+      if (!fromHost(from) || !view?.g) return;
+      error = String(data?.msg ?? '');
+      renderActions(view);
     }));
     offs.push(net.onPlayers((players) => {
       if (!net.isHost) return;
-      if (!game) for (const id of [...seats.keys()]) if (!players.some((p) => p.id === id)) seats.delete(id);
+      if (!game) {
+        for (const id of [...seats.keys()]) if (!players.some((p) => p.id === id)) { seats.delete(id); known.delete(id); }
+        seatNewcomers();
+      }
       publish();
     }));
   }
 
-  // ---------- start
-  if (!online || net.isHost) publish();
-  else {
-    panel.hidden = false;
-    gameEl.hidden = true;
+  // ---------------------------------------------------------------- start
+  layout();
+  if (!online) publish();
+  else if (net.isHost) {
+    restoreTable();
+    if (!game) seatNewcomers();
+    publish();
+  } else {
+    play.hidden = true;
     cover.hidden = true;
-    const sheet = el('div', 'wa-sheet');
-    sheet.append(el('h2', 'wa-title', 'Wortagenten'), el('p', 'wa-sub', 'Verbinde mit dem Gastgeber …'));
-    panel.replaceChildren(sheet);
+    sections(headRow, [{ k: 't', build: () => h('h2', null, 'Wortagenten') }]);
+    sections(scroll, [{ k: 'w', build: () => h('p', null, 'Der Tisch wird gedeckt …') }]);
     syncWait = 1000;
     net.send('sync', {});
   }
@@ -1335,24 +1115,22 @@ export function mountWordAgents(container, { onScore, getBest, sound, net } = {}
     },
     setPaused(value) {
       const next = Boolean(value);
-      if (dead || paused === next) return;
-      if (next) {
-        tick();
-        paused = true;
-        hideKey();
-      } else {
-        paused = false;
-        lastTick = Date.now();
-        publish();
-      }
+      if (dead || online || paused === next) return;
+      if (next) hideKey();
+      paused = next;
+      if (view) view.remaining = view.remaining === null ? null : Math.max(0, left);
+      if (!next) publish();
     },
     destroy() {
       if (dead) return;
       dead = true;
+      table.clear();
       offs.forEach((off) => off?.());
       timeouts.forEach(clearTimeout);
       timeouts.clear();
+      clearTimeout(lookTimer);
       root.remove();
     },
+    debug: () => ({ game, settings, seats, view, left, tally, offlineScreen }),
   };
 }

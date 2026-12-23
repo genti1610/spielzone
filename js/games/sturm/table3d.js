@@ -25,13 +25,12 @@ export function createTable(container, { calm = false, touch = false, onCard, on
   document.fonts?.load('800 40px "Bricolage Grotesque"').then(() => { kit.redraw(); stage.invalidate(); }, () => {});
 
   /* ---- Table ---- */
-  const cloth = new THREE.Mesh(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({
-    roughness: 1, envMapIntensity: 0.25,
+  const cloth = new THREE.Mesh(new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({
     map: canvasTexture(1024, 1024, (g, w) => {
       const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w * 0.3);
-      r.addColorStop(0, '#69205f');
-      r.addColorStop(0.5, '#54154d');
-      r.addColorStop(1, '#3a0a35');
+      r.addColorStop(0, '#5a1852');
+      r.addColorStop(0.5, '#481042');
+      r.addColorStop(1, '#310830');
       g.fillStyle = r;
       g.fillRect(0, 0, w, w);
     }),
@@ -210,8 +209,8 @@ export function createTable(container, { calm = false, touch = false, onCard, on
   }
   function placeSeats() {
     const k = seats.length;
-    const spread = k <= 1 ? 0 : view.tall ? [0, 0, 0.72, 1.12, 1.25, 1.32, 1.36][k] : [0, 0, 0.72, 1.18, 1.25, 1.32, 1.36][k];
-    const rx = view.tall ? 1.95 : 4.5, rz = view.tall ? 3 : 2.75;
+    const spread = k <= 1 ? 0 : view.tall ? [0, 0, 0.66, 0.98, 1.25, 1.32, 1.36][k] : [0, 0, 0.72, 1.18, 1.25, 1.32, 1.36][k];
+    const rx = view.tall ? 1.95 : 4.5, rz = view.tall ? 3.3 : 2.75;
     const size = view.tall ? (k > 3 ? 0.74 : 0.92) : 1.05;
     seats.forEach((s, i) => {
       const a = k <= 1 ? 0 : -spread + (2 * spread * i) / (k - 1);
@@ -224,8 +223,8 @@ export function createTable(container, { calm = false, touch = false, onCard, on
       for (const [j, arm] of s.fig.arms.entries()) arm.rotation.set(-1.15, 0, (j ? 1 : -1) * -0.22);
     });
     seats.forEach(placeSeatCards);
-    wheel.position.copy(view.tall ? V(-1.85, 0, 1.25) : V(2.75, 0, 0.35));
-    wheel.scale.setScalar(view.tall ? 0.72 : 1);
+    wheel.position.copy(view.tall ? V(-1.85, 0, 1.25) : V(2.75, 0, 1.3));
+    wheel.scale.setScalar(view.tall ? 0.72 : 0.9);
   }
   function placeSeatCards(s) {
     const n = s.cards.length;
@@ -260,10 +259,10 @@ export function createTable(container, { calm = false, touch = false, onCard, on
     const rect = view.rect ?? { x: 0, y: 0, w: W, h: H };
     camera.clearViewOffset();
     camera.aspect = W / H;
-    const pitch = view.start ? 0.36 : view.tall ? 0.98 : 0.8;
+    const pitch = view.start ? 0.42 : view.tall ? 0.98 : 0.8;
     const look = view.start ? V(0, 1.75, 0) : V(0, 0, -0.8);
     const pts = view.start ? [[-2.5, 0, 0.6], [2.9, 0, 0.6], [-2.5, 4.2, 0], [2.9, 4.2, 0]]
-      : view.tall ? [[-2.35, 0, 0], [2.35, 0, 0], [0, 1.5, -3.4], [-1.6, 0, 1.35], [1.6, 0, 1.35]]
+      : view.tall ? [[-2.35, 0, 0], [2.35, 0, 0], [0, 1.5, -3.75], [-1.6, 0, 1.35], [1.6, 0, 1.35]]
         : [[-5, 0, -0.6], [5, 0, -0.6], [0, 1.55, -3.2], [-1.5, 0, 1.3], [1.5, 0, 1.3], [-4, 1.5, -1.6], [4, 1.5, -1.6]];
     const box = [0, 0, 0, 0];
     const measure = (d) => {

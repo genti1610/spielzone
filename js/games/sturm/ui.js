@@ -118,6 +118,7 @@ export function createUi(container, act) {
     },
     say(at, text, kind = '', ms = 1500) {
       if (!at) return;
+      for (const old of el.says.children) if (old.textContent === text) old.remove();
       const d = document.createElement('div');
       d.className = `ks-say ${kind}`;
       d.textContent = text;

@@ -277,6 +277,12 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
   function match() {
     const people = online ? net.players().filter((p) => p.connected).map((p, i) => ({ id: p.id, name: p.name, look: lookOf(p, i) })) : [];
     // On the host's machine the own figure comes first.
+    // Everybody gets colours of their own; who chose first keeps them.
+    const taken = new Set();
+    for (const p of people) {
+      while (taken.has(p.look) && taken.size < game.looks.length) p.look = (p.look + 1) % game.looks.length;
+      taken.add(p.look);
+    }
     people.sort((a, b) => (b.id === net?.selfId) - (a.id === net?.selfId));
     const cfg = game.buildMatch({ ...settings, bots: online ? settings.bots : settings.soloBots }, people, online);
     begin(cfg, 'match');
