@@ -1,440 +1,291 @@
+// Cover scenes: dark, tinted sets with directed light and real materials. No faces, no toys.
+// Every ground follows the first colour of `tone` in js/games/index.js. The tile fades the lower third of the
+// picture into that tone and prints the title below it: the motif sits in the upper two thirds.
 import * as K from './kit.js';
-const { THREE, M, BLACK, WHITE, PI, v3, rng, add, grp, cam, rb, sph, turn, rcyl, crease, ext, poly, rpoly, rrect, star, sweep, limb, noise, D, clay, lump, cyc, eyes, figure, die, crate, splat, bend, subdiv, FONT, glyph, field, puff, helmet, house, pencil, bands, coin, coins, wheel, onBall, ribbon } = K;
+const { THREE, M, PI, v3, rng, add, grp, cam, rb, sph, turn, rcyl, ext, poly, rpoly, rrect, sweep, limb, noise, D, clay, lump, die, subdiv, FONT, glyph, field, pencil, onBall } = K;
 export const scenes = {};
 
-/* Chess pieces, shared profile language */
+/* ---- Shared ---- */
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+const lac = (color, o) => ({ color, coat: 1, coatRough: 0.08, ...o }); // polished lacquer
+const stone = (color, o) => ({ color, kind: 7, bump: 0.5, coat: 0.45, coatRough: 0.35, ...o });
+const steel = (color = '#aab0ba', rough = 0.25) => M.metal(color, rough);
+const glow = (color, power = 3) => ({ color, glow: color, glowPower: power });
+/** Floor and low back wall in one sweep; the rim light comes in over the wall. */
+function set(s, color, { back = -7, R = 3, H = 9, y = 0, gloss = 0.7, rough = 0.28, wall } = {}) {
+  const make = (prof, mat) => { const pos = [], idx = []; prof.forEach(([z, h]) => pos.push(-40, h, z, 40, h, z)); for (let i = 0; i < prof.length - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return add(s, g, mat); };
+  const cove = Array.from({ length: 31 }, (_, i) => { const a = i / 30 * PI / 2; return [back + R - Math.sin(a) * R, y + R - Math.cos(a) * R]; });
+  make([[24, y], cove[0]], { color, coat: gloss, coatRough: rough }); make([...cove, [back, y + H]], { color: wall ?? color, rough: 1 });
+}
+const light = (o) => ({ key: 1.9, keyDir: [-0.9, 1.25, 0.65], keySize: [0.22, 0.22], keyColor: '#fff1e2', rim: 3.0, rimDir: [0.85, 1.35, -1.0], rimSize: [0.34, 0.2], rimColor: '#dfe8ff', dome: 0.26, domeColor: '#d6d2ee', ...o });
+const view = (at, az, el, dist, back, l, o) => cam(at, az, el, dist, { fov: 28, lens: 0.05, vignette: 0.26, exposure: 1.18, back, light: light(l), ...o });
+/** Faceless person, about 1.8 high, as one smooth body. J overrides joints. */
+function person(parent, mat, J = {}, { p = [0, 0, 0], r = [0, 0, 0], s = 1, extra = [] } = {}) {
+  const g = grp(parent, p, r, s);
+  const j = { hip: [0, 0.96, 0], chest: [0, 1.32, 0.01], neck: [0, 1.5, 0.01], head: [0, 1.69, 0.03], sl: [-0.19, 1.42, 0], sr: [0.19, 1.42, 0], el: [-0.27, 1.14, 0], er: [0.27, 1.14, 0], hl: [-0.28, 0.88, 0.06], hr: [0.28, 0.88, 0.06], kl: [-0.11, 0.5, 0.02], kr: [0.11, 0.5, 0.02], fl: [-0.12, 0.08, 0], fr: [0.12, 0.08, 0], tl: [-0.13, 0.04, 0.17], tr: [0.13, 0.04, 0.17], ...J };
+  const hl = [j.hip[0] - 0.09, j.hip[1] - 0.03, j.hip[2]], hr = [j.hip[0] + 0.09, j.hip[1] - 0.03, j.hip[2]];
+  const f = [D.cone(j.hip, j.chest, 0.125, 0.165), D.cone(j.sl, j.sr, 0.075), D.cone(j.chest, j.neck, 0.1, 0.055), D.cone(j.neck, j.head, 0.05), D.ell(...j.head, 0.095, 0.125, 0.108),
+    D.cone(j.sl, j.el, 0.066, 0.05), D.cone(j.el, j.hl, 0.05, 0.036), D.cone(j.sr, j.er, 0.066, 0.05), D.cone(j.er, j.hr, 0.05, 0.036), D.ball(...j.hl, 0.05), D.ball(...j.hr, 0.05),
+    D.cone(hl, j.kl, 0.092, 0.064), D.cone(j.kl, j.fl, 0.064, 0.042), D.cone(hr, j.kr, 0.092, 0.064), D.cone(j.kr, j.fr, 0.064, 0.042), D.cone(j.fl, j.tl, 0.048, 0.036), D.cone(j.fr, j.tr, 0.048, 0.036), ...extra];
+  const all = [...Object.values(j)], lo = [0, 1, 2].map((a) => Math.min(...all.map((q) => q[a])) - 0.24), hi = [0, 1, 2].map((a) => Math.max(...all.map((q) => q[a])) + 0.24);
+  add(g, clay(D.blend(0.07, ...f), lo, hi, 0.017), mat); return { g, j };
+}
+
+/* ---- Chess: obsidian against alabaster ---- */
 const kingProfile = [[0, 0], [0.62, 0, 0.08], [0.62, 0.16, 0.08], [0.5, 0.26, 0.06], [0.5, 0.36, 0.06], [0.3, 0.56, 0.25], [0.2, 1.35, 0.4], [0.27, 1.62, 0.06], [0.36, 1.66, 0.05], [0.36, 1.74, 0.05], [0.24, 1.8, 0.04], [0.42, 2.36, 0.08], [0.36, 2.44, 0.06], [0.12, 2.56, 0.1], [0, 2.58]];
-function king(p, pos, rot, s, mat, gold) {
-  const g = grp(p, pos, rot, s); add(g, turn(kingProfile), mat);
-  add(g, rcyl(0.505, 0.07, 0.03), gold, [0, 0.31, 0]);
-  add(g, rb(0.12, 0.44, 0.12, 0.04), gold, [0, 2.8, 0]); add(g, rb(0.34, 0.12, 0.12, 0.04), gold, [0, 2.84, 0]);
-  return g;
-}
-function pawn(p, pos, s, mat, rot = [0, 0, 0]) { const g = grp(p, pos, rot, s); add(g, turn([[0, 0], [0.5, 0, 0.07], [0.5, 0.15, 0.07], [0.36, 0.3, 0.12], [0.17, 0.85, 0.35], [0.3, 0.98, 0.05], [0.3, 1.05, 0.05], [0, 1.08]]), mat); add(g, sph(0.33), mat, [0, 1.3, 0]); return g; }
-function rook(p, pos, s, mat, rot = [0, 0, 0]) { const g = grp(p, pos, rot, s); add(g, turn([[0, 0], [0.56, 0, 0.08], [0.56, 0.17, 0.08], [0.42, 0.34, 0.12], [0.31, 1.15, 0.4], [0.44, 1.32, 0.06], [0.44, 1.5, 0.05], [0, 1.5]]), mat); for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * PI; add(g, rb(0.26, 0.28, 0.15, 0.035), mat, [Math.sin(a) * 0.355, 1.6, Math.cos(a) * 0.355], [0, a, 0]); } return g; }
-function queen(p, pos, s, mat, gold, rot = [0, 0, 0]) { const g = grp(p, pos, rot, s); add(g, turn([[0, 0], [0.6, 0, 0.08], [0.6, 0.16, 0.08], [0.46, 0.32, 0.1], [0.28, 0.55, 0.25], [0.19, 1.3, 0.4], [0.34, 1.55, 0.06], [0.34, 1.62, 0.05], [0.22, 1.7, 0.05], [0.42, 2.14, 0.05], [0.3, 2.14, 0.04], [0.26, 2.05], [0, 2.05]]), mat); for (let i = 0; i < 9; i++) { const a = i / 9 * 2 * PI; add(g, sph(0.075, 24, 18), gold, [Math.sin(a) * 0.385, 2.19, Math.cos(a) * 0.385]); } add(g, sph(0.12, 32, 24), gold, [0, 2.16, 0]); return g; }
-function knight(p, pos, s, mat, rot = [0, 0, 0]) {
-  const g = grp(p, pos, rot, s); add(g, turn([[0, 0], [0.56, 0, 0.08], [0.56, 0.17, 0.08], [0.44, 0.34, 0.1], [0.4, 0.44, 0.05], [0, 0.46]]), mat);
-  const sh = new THREE.Shape(); sh.moveTo(-0.36, 0.4); sh.bezierCurveTo(-0.48, 0.85, -0.44, 1.35, -0.12, 1.66); sh.lineTo(-0.06, 1.88); sh.lineTo(0.1, 1.7); sh.bezierCurveTo(0.34, 1.62, 0.44, 1.45, 0.62, 1.24); sh.bezierCurveTo(0.7, 1.12, 0.6, 0.98, 0.48, 1.02); sh.bezierCurveTo(0.34, 1.08, 0.2, 1.1, 0.12, 1.02); sh.bezierCurveTo(0.2, 0.84, 0.38, 0.7, 0.36, 0.4); sh.closePath();
-  add(g, ext(sh, 0.42, 0.13, { deg: 60 }), mat); for (const z of [-1, 1]) add(g, sph(0.05, 20, 16), BLACK, [0.2, 1.42, z * 0.205]); return g; // faces +x
-}
-
+function king(p, pos, rot, s, mat, trim) { const g = grp(p, pos, rot, s); add(g, turn(kingProfile), mat); add(g, rcyl(0.505, 0.06, 0.02), trim, [0, 0.31, 0]); add(g, rb(0.11, 0.44, 0.11, 0.03), trim, [0, 2.78, 0]); add(g, rb(0.32, 0.11, 0.11, 0.03), trim, [0, 2.83, 0]); return g; }
+function pawn(p, pos, s, mat) { const g = grp(p, pos, [0, 0, 0], s); add(g, turn([[0, 0], [0.5, 0, 0.07], [0.5, 0.15, 0.07], [0.36, 0.3, 0.12], [0.17, 0.85, 0.35], [0.3, 0.98, 0.05], [0.3, 1.05, 0.05], [0, 1.08]]), mat); add(g, sph(0.33), mat, [0, 1.3, 0]); }
+function rook(p, pos, s, mat) { const g = grp(p, pos, [0, 0, 0], s); add(g, turn([[0, 0], [0.56, 0, 0.08], [0.56, 0.17, 0.08], [0.42, 0.34, 0.12], [0.31, 1.15, 0.4], [0.44, 1.32, 0.06], [0.44, 1.5, 0.05], [0, 1.5]]), mat); for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * PI; add(g, rb(0.26, 0.28, 0.15, 0.035), mat, [Math.sin(a) * 0.355, 1.6, Math.cos(a) * 0.355], [0, a, 0]); } }
+function queen(p, pos, s, mat, trim) { const g = grp(p, pos, [0, 0, 0], s); add(g, turn([[0, 0], [0.6, 0, 0.08], [0.6, 0.16, 0.08], [0.46, 0.32, 0.1], [0.28, 0.55, 0.25], [0.19, 1.3, 0.4], [0.34, 1.55, 0.06], [0.34, 1.62, 0.05], [0.22, 1.7, 0.05], [0.42, 2.14, 0.05], [0.3, 2.14, 0.04], [0.26, 2.05], [0, 2.05]]), mat); for (let i = 0; i < 9; i++) { const a = i / 9 * 2 * PI; add(g, sph(0.07, 24, 18), trim, [Math.sin(a) * 0.385, 2.19, Math.cos(a) * 0.385]); } add(g, sph(0.11, 32, 24), trim, [0, 2.16, 0]); }
+function knight(p, pos, s, mat, rot) { const g = grp(p, pos, rot, s); add(g, turn([[0, 0], [0.56, 0, 0.08], [0.56, 0.17, 0.08], [0.44, 0.34, 0.1], [0.4, 0.44, 0.05], [0, 0.46]]), mat);
+  const sh = new THREE.Shape(); sh.moveTo(-0.36, 0.4); sh.bezierCurveTo(-0.48, 0.85, -0.44, 1.35, -0.12, 1.66); sh.lineTo(-0.06, 1.88); sh.lineTo(0.1, 1.7); sh.bezierCurveTo(0.34, 1.62, 0.44, 1.45, 0.62, 1.24); sh.bezierCurveTo(0.7, 1.12, 0.6, 0.98, 0.48, 1.02); sh.bezierCurveTo(0.34, 1.08, 0.2, 1.1, 0.12, 1.02); sh.bezierCurveTo(0.2, 0.84, 0.38, 0.7, 0.36, 0.4); sh.closePath(); add(g, ext(sh, 0.42, 0.13, { deg: 60 }), mat); }
 scenes['chess-royal'] = (s) => {
-  cyc(s, '#8a2c42', { back: -6 });
-  const iv = M.paint('#f6ead0', { coatRough: 0.12 }), wine = M.paint('#5e0f24', { coatRough: 0.1 }), gold = M.metal('#e8b04a', 0.24);
-  const b = grp(s, [0, 0.2, 0], [0, 0.42, 0]);
-  add(b, rb(6.7, 0.36, 6.7, 0.12), M.walnut({ axis: 0 }), [0, -0.02, 0]);
-  for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) add(b, rb(1.2, 0.1, 1.2, 0.025), (x + z) & 1 ? M.wood('#9a3a3f', '#6b1f2b', { axis: 0 }) : M.wood('#f0d9b0', '#d9b07c', { axis: 2 }), [(x - 2) * 1.21, 0.2, (z - 2) * 1.21]);
-  const y = 0.25;
-  const k = king(b, [0.35, y + 0.06, 0.75], [0.12, 0, -0.27], 1.12, iv, gold);
-  const f = grp(k, [0, 2.08, 0], [0, -0.42, 0]); eyes(f, { x: 0.13, z: 0.3, r: 0.058, big: true, look: [-0.55, 0.1] }); add(f, sph(1, 24, 16), { color: '#5b1f1a', coat: 0.5 }, [0, -0.2, 0.27], [0.2, 0, 0], [0.05, 0.075, 0.03]);
-  add(k, sph(1, 24, 20), M.gloss('#9fd8f2'), [0.36, 2.36, 0.16], [0, 0, 0.2], [0.05, 0.085, 0.05]);
-  knight(b, [-1.35, y, 1.1], 1.12, wine, [0, 0.15, 0]); queen(b, [-1.15, y, -0.95], 1.15, wine, gold, [0, 0, -0.06]); rook(b, [1.15, y, -1.35], 1.15, wine); pawn(b, [-2.35, y, -0.2], 1.05, wine);
-  return cam([0.05, 1.55, 0], 6, 17, 12.4, { fov: 28, focus: [0.6, 1.8, 0.8], lens: 0.09 });
+  set(s, '#3a0f1e'); const white = lac('#efe3d6', { coatRough: 0.14 }), black = lac('#16090d'), brass = steel('#d9a06a', 0.2);
+  const b = grp(s, [0, 0.1, 0], [0, 0.5, 0]); add(b, rb(9.9, 0.2, 9.9, 0.05), lac('#1d0a10'), [0, -0.02, 0]);
+  for (let x = 0; x < 8; x++) for (let z = 0; z < 8; z++) add(b, box(1.19, 0.06, 1.19), (x + z) & 1 ? lac('#2a0c15') : lac('#b98a78', { coatRough: 0.12 }), [(x - 3.5) * 1.2, 0.1, (z - 3.5) * 1.2]);
+  const y = 0.13; king(b, [0.6, y, 1.8], [0, 0.2, 0], 1.18, white, brass); knight(b, [-1.8, y, 1.8], 1.22, black, [0, 0.1, 0]); queen(b, [-1.8, y, -0.6], 1.2, black, brass); rook(b, [1.8, y, -1.8], 1.2, black); pawn(b, [-3.0, y, 0.6], 1.15, black); pawn(b, [3.0, y, 0.6], 1.15, white); pawn(b, [0.6, y, -3.0], 1.1, black);
+  return view([-0.1, 1.05, 0.6], 4, 15, 12.2, '#3a0f1e', { keyColor: '#ffeee0', rimColor: '#ffd0c8', rim: 4, domeColor: '#e8a8b0' }, { focus: [0.9, 1.6, 1.6], lens: 0.09 });
 };
 
-/* Toy paint blaster, muzzle towards +z */
-function blaster(p, pos, rot, s, main, tank, dark) {
-  const g = grp(p, pos, rot, s); const t = (geo) => { geo.rotateX(PI / 2); return geo; };
-  add(g, rb(0.26, 0.3, 0.8, 0.1), main); add(g, t(turn([[0, 0], [0.13, 0, 0.03], [0.13, 0.42, 0.03], [0.19, 0.46, 0.03], [0.19, 0.6, 0.04], [0.1, 0.6], [0.1, 0.5], [0, 0.5]])), dark, [0, 0.03, 0.36]);
-  add(g, sph(0.23), tank, [0, 0.3, -0.05], [0, 0, 0], [0.85, 0.85, 1.25]); add(g, rb(0.15, 0.4, 0.2, 0.06), dark, [0, -0.26, -0.18], [0.25, 0, 0]); return g;
-}
-
+/* ---- Crate Combat: container yard against floodlights ---- */
+function container(p, pos, rot, color, L = 5) { const g = grp(p, pos, rot), m = { color, kind: 7, coat: 0.55, coatRough: 0.4 }, w = 2.1, h = 2.2; add(g, box(L - 0.1, h - 0.16, w - 0.16), m);
+  const n = Math.round(L / 0.24); for (let i = 0; i < n; i++) for (const z of [-1, 1]) add(g, box(0.12, h - 0.24, 0.07), m, [-L / 2 + 0.16 + i * (L - 0.32) / (n - 1), 0, z * (w / 2 - 0.05)]);
+  for (const y of [-1, 1]) for (const z of [-1, 1]) add(g, box(L, 0.16, 0.14), m, [0, y * (h / 2 - 0.08), z * (w / 2 - 0.05)]); for (const x of [-1, 1]) for (const z of [-1, 1]) add(g, box(0.16, h, 0.16), m, [x * (L / 2 - 0.08), 0, z * (w / 2 - 0.06)]);
+  for (const x of [-1, 1]) { for (const z of [-0.5, 0.5]) add(g, box(0.06, h - 0.3, w / 2 - 0.12), m, [x * (L / 2 - 0.03), 0, z * (w / 2)]); for (const z of [-0.62, -0.22, 0.22, 0.62]) limb(g, [x * (L / 2 + 0.03), -h / 2 + 0.15, z], [x * (L / 2 + 0.03), h / 2 - 0.15, z], 0.025, steel('#8d8780', 0.4)); } return g; }
+function steelCrate(p, pos, ry, s, color) { const g = grp(p, pos, [0, ry, 0], s), m = { color, kind: 7, coat: 0.6, coatRough: 0.35 }, d = { color: '#17110d', coat: 0.5, coatRough: 0.4 }; add(g, box(0.94, 0.94, 0.94), m); for (const a of [-1, 1]) for (const b of [-1, 1]) { add(g, rb(0.14, 1, 0.14, 0.02, 2), d, [a * 0.44, 0, b * 0.44]); add(g, rb(1, 0.14, 0.14, 0.02, 2), d, [0, a * 0.44, b * 0.44]); add(g, rb(0.14, 0.14, 1, 0.02, 2), d, [a * 0.44, b * 0.44, 0]); } for (const z of [-1, 1]) add(g, box(1.1, 0.09, 0.05), d, [0, 0, z * 0.475], [0, 0, PI / 4]); for (const x of [-1, 1]) add(g, box(0.05, 0.09, 1.1), d, [x * 0.475, 0, 0], [PI / 4, 0, 0]); }
 scenes.kistenkampf = (s) => {
-  cyc(s, '#ee8238', { back: -5.5 });
-  const teal = M.paint('#12a5a8'), cream = M.paint('#fff0cf'), goo = M.gloss('#10b3b6', { coatRough: 0.03 }), wood = M.wood('#e3b173', '#b5783a');
-  // shooter mid-jump
-  const f = figure(s, { p: [-1.65, 0.95, 0.75], r: [0.1, 0.78, 0.14], s: 1.15, body: teal, mouth: 'smile', eye: { big: true, r: 0.048, look: [0.45, -0.15] },
-    arms: [[[-0.42, 0.4, 0.32], [-0.1, 0.36, 0.6]], [[0.42, 0.42, 0.4], [0.15, 0.36, 0.84]]], legs: [[[-0.24, -0.12, 0.42], [-0.22, -0.5, 0.25]], [[0.2, -0.3, -0.25], [0.2, -0.38, -0.68]]] });
-  helmet(f.head, M.paint('#0c6f78')); blaster(f.body, [0.03, 0.5, 0.72], [0, 0.2, 0], 0.9, M.paint('#ffc93c'), M.glass('#19c4c4', 1.2), M.paint('#26323f'));
-  // crates
-  crate(s, [1.45, 0.62, 0.85], [0, -0.32, 0], 1.24, wood); crate(s, [2.75, 0.7, -0.7], [0, 0.2, 0], 1.4, wood); crate(s, [2.55, 1.95, -0.75], [0, -0.25, 0], 1.1, M.wood('#d99a56', '#9c5f28'));
-  crate(s, [-3.2, 0.7, -1.7], [0, 0.35, 0], 1.4, M.wood('#d99a56', '#9c5f28')); crate(s, [-0.6, 0.5, -2.2], [0, -0.5, 0], 1.0, wood);
-  // the one in cover
-  const d = figure(s, { p: [1.42, 0.22, -0.4], r: [0, -0.62, 0.05], s: 1.12, body: cream, eye: { big: true, r: 0.062, look: [-0.35, 0.05] }, arms: [[[-0.5, 0.75, 0.3], [-0.32, 0.93, 0.5]], [[0.5, 0.75, 0.3], [0.34, 0.95, 0.5]]] }); helmet(d.head, M.paint('#e8402c'), { y: 0.13 });
-  // paint: stream, impact and older splats
-  const A = [-0.72, 1.55, 1.75], B = [0.86, 1.18, 1.02]; const L = (t, u = 0) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t + 0.16 * Math.sin(t * PI) + u, A[2] + (B[2] - A[2]) * t];
-  const e = [B[0] - 0.02, B[1] - 0.06, B[2]]; const spikes = [[-0.55, 0.42, 0.25], [-0.28, 0.72, 0.1], [0.12, 0.7, 0.22], [-0.62, 0.02, 0.35], [-0.3, 0.35, 0.6], [0.4, 0.42, 0.3], [-0.45, -0.32, 0.42]];
-  const parts = [D.ell(...e, 0.34, 0.3, 0.34), D.cone(L(0.02), L(0.2), 0.07, 0.13), D.ball(...L(0.34), 0.15), D.ball(...L(0.52, 0.02), 0.11), D.cone(L(0.62), L(0.76), 0.08, 0.14)];
-  for (const k of spikes) { parts.push(D.cone(e, [e[0] + k[0] * 0.8, e[1] + k[1] * 0.8, e[2] + k[2] * 0.8], 0.15, 0.045)); parts.push(D.ball(e[0] + k[0] * 1.12, e[1] + k[1] * 1.12, e[2] + k[2] * 1.12, 0.07)); }
-  add(s, clay(D.blend(0.16, ...parts), [-0.9, 0.6, 0.6], [1.7, 2.3, 2.1], 0.022), goo);
-  for (const [x, y, z, r, k] of [[1.18, 0.62, 1.495, 0.34, 3], [1.75, 0.32, 1.7, 0.2, 5]]) add(s, splat(r, k), k === 5 ? M.gloss('#fff0cf') : goo, [x, y, z], [0, -0.32, k]);
-  add(s, splat(0.62, 8), goo, [-0.25, 0.02, 1.7], [-PI / 2, 0, 0]); add(s, splat(0.4, 11), M.gloss('#fff0cf'), [-2.2, 0.02, 1.9], [-PI / 2, 0, 1]); add(s, splat(0.3, 4), goo, [2.1, 0.02, 1.95], [-PI / 2, 0, 2]); add(s, splat(0.34, 9), M.gloss('#fff0cf'), [-2.86, 0.8, -0.9], [0, 0.35, 0]);
-  return cam([0, 1.18, 0.2], 3, 10, 11.6, { fov: 28, focus: [0.3, 1.3, 0.9] });
+  set(s, '#3b1c10', { back: -11, rough: 0.16, gloss: 1 });
+  add(s, box(30, 9, 0.1), { color: '#5a2a14', rough: 1, glow: '#ff8a4a', glowPower: 0.42 }, [0, 4, -10.4]); container(s, [-3.3, 1.1, -1.4], [0, 1.25, 0], '#a63c1c'); container(s, [-3.5, 3.32, -1.7], [0, 1.18, 0], '#40352f'); container(s, [3.4, 1.1, -1.6], [0, -1.2, 0], '#4a4f52'); container(s, [3.6, 3.32, -1.9], [0, -1.3, 0], '#8f3318');
+  const lamp = glow('#ffc79a', 9); for (const x of [-1, 1]) { limb(s, [x * 1.5, 0, -8], [x * 1.5, 4.0, -8], 0.05, steel('#222', 0.5)); for (const y of [3.0, 3.55, 4.1]) for (const k of [-0.33, 0.33]) { add(s, box(0.56, 0.42, 0.1), lamp, [x * 1.5 + k, y, -7.9]); } }
+  add(s, box(4.6, 0.02, 0.02), glow('#ff7a3a', 2), [0, 0.03, -7]);
+  const suit = { color: '#241812', coat: 0.5, coatRough: 0.4 }; const q = person(s, suit, { chest: [0, 1.3, 0.06], neck: [0, 1.47, 0.08], head: [0.02, 1.65, 0.12], sl: [-0.2, 1.4, 0.06], sr: [0.2, 1.4, 0.04], el: [-0.33, 1.2, 0.26], er: [0.36, 1.14, 0.04], hl: [-0.02, 1.2, 0.5], hr: [0.16, 1.16, 0.28], kl: [-0.24, 0.52, 0.12], kr: [0.25, 0.5, -0.02], fl: [-0.32, 0.08, 0.08], fr: [0.36, 0.08, -0.2], tl: [-0.38, 0.04, 0.24], tr: [0.42, 0.04, -0.04] }, { p: [-0.15, 0, 0.1], r: [0, 0.85, 0], s: [1.95, 1.72, 1.95] });
+  add(q.g, clay(D.blend(0.03, D.ell(0.02, 1.7, 0.11, 0.13, 0.13, 0.145), D.box(0, 1.27, -0.12, 0.16, 0.2, 0.09, 0.04), D.box(0, 1.27, 0.13, 0.17, 0.17, 0.07, 0.05), D.ball(-0.23, 1.43, 0.05, 0.085), D.ball(0.23, 1.43, 0.03, 0.085)), [-0.4, 1, -0.3], [0.4, 1.95, 0.45], 0.014), suit); add(q.g, rb(0.17, 0.05, 0.06, 0.02), glow('#ff8a4a', 4), [0.02, 1.68, 0.235]);
+  const gun = grp(q.g, [0.08, 1.24, 0.42], [0.02, 0, 0]); add(gun, rb(0.09, 0.15, 0.6, 0.02), suit); add(gun, rcyl(0.03, 0.4, 0.01), suit, [0, 0.02, 0.45], [PI / 2, 0, 0]); add(gun, rb(0.06, 0.08, 0.16, 0.02), suit, [0, 0.12, 0]);
+  steelCrate(s, [1.75, 0.52, 0.55], 0.35, 1.04, '#8c3f1f'); steelCrate(s, [2.6, 0.6, 0.0], -0.2, 1.2, '#4a3a30'); steelCrate(s, [2.35, 1.62, 0.05], 0.3, 0.82, '#a0461f'); steelCrate(s, [-1.75, 0.45, 0.65], -0.4, 0.9, '#5a4334');
+  return view([0, 1.0, 0], 0, 7, 11, '#5a2a16', { key: 1.5, keyDir: [-0.6, 1.0, 0.9], keyColor: '#ffd2ae', rim: 4.6, rimDir: [0.15, 1.1, -1.05], rimColor: '#ffb380', dome: 0.16, domeColor: '#ffb48a' }, { lens: 0.03, exposure: 1.25 });
 };
 
+/* ---- Block Grid: enamelled steel blocks in a slate tray ---- */
 scenes.rasterbau = (s) => {
-  cyc(s, '#e6a512', { back: -7 });
-  const t = grp(s, [0, 0.55, 0], [0.2, -0.3, 0]); const u = 0.56, N = 7, X = (i) => (i - 3) * u;
-  add(t, rb(N * u + 0.5, 0.36, N * u + 0.5, 0.14), M.walnut({ axis: 0 }), [0, 0, 0]);
-  for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) add(t, rb(u - 0.05, 0.06, u - 0.05, 0.02), M.wood('#c98f55', '#9a6231', { axis: 0 }), [X(x), 0.175, X(z)]);
-  const col = { r: M.paint('#d8432b'), c: M.paint('#fff0cd'), g: M.paint('#1f7a63'), b: M.paint('#2a6fa8'), w: M.wood('#efc98f', '#cf9a5c', { axis: 0 }) };
-  ['.....gg', 'cc...gg', 'cc.rrrb', 'www..bb', 'ggc..cb', 'gccwwcr', 'ggcwrrr'].forEach((row, z) => [...row].forEach((k, x) => { if (k !== '.') add(t, rb(u - 0.03, 0.46, u - 0.03, 0.075), col[k], [X(x), 0.41, X(z)]); }));
-  // the missing square, hanging from the crane
-  const h = grp(t, [X(3) + u / 2, 1.75, X(3) + u / 2], [0.06, 0.2, -0.09]);
-  for (const a of [-0.5, 0.5]) for (const b of [-0.5, 0.5]) add(h, rb(u - 0.02, 0.48, u - 0.02, 0.075), M.paint('#f0602f'), [a * u, 0, b * u]);
-  const rope = M.felt('#f6e7c6'); for (const a of [-1, 1]) for (const b of [-1, 1]) { limb(h, [a * 0.42, 0.22, b * 0.42], [0, 0.95, 0], 0.022, rope); add(h, sph(0.05, 20, 16), M.metal('#e6e8ea'), [a * 0.42, 0.25, b * 0.42]); }
-  add(h, new THREE.TorusGeometry(0.13, 0.04, 16, 40), M.metal('#e6e8ea'), [0, 1.03, 0]); limb(h, [0, 1.16, 0], [0.1, 5, 0], 0.03, rope);
-  // foreman
-  const f = figure(s, { p: [2.35, 0.0, 1.75], r: [0, -0.75, 0], s: 1.0, body: M.paint('#2a6fa8'), eye: { big: true, r: 0.05, look: [-0.3, 0.45] }, headTilt: [-0.25, 0, 0], arms: [[[-0.55, 0.95, 0.15], [-0.45, 1.42, 0.15]], [[0.55, 0.95, 0.15], [0.45, 1.42, 0.15]]], hand: M.paint('#fff0cd') }); helmet(f.head, M.paint('#f0602f'), { y: 0.1 });
-  add(s, rb(0.54, 0.5, 0.54, 0.075), col.g, [-2.75, 0.25, 1.5], [0, 0.5, 0]);
-  return cam([0.1, 1.05, 0.1], 0, 33, 13, { fov: 27, focus: [0, 1.2, 0.8] });
+  set(s, '#122844'); const N = 7, u = 0.62, t = grp(s, [0, 0.16, 0], [0, 0.62, 0]);
+  add(t, rb(N * u + 0.36, 0.3, N * u + 0.36, 0.06), lac('#0c1726')); const well = { color: '#1c3352', coat: 0.8, coatRough: 0.2 }, C = { a: lac('#4f8df0'), b: lac('#dfe8f4'), c: lac('#ff7458'), d: lac('#1f4f9c') };
+  const map = ['a a . d d d b', 'a a . . d b b', 'c . . . . b .', 'c c . . . . a', 'c b b . . a a', 'd d b b . a c', 'd d d b c c c'].map((l) => l.split(' '));
+  for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) { const x = (i - 3) * u, z = (k - 3) * u, c = map[k][i]; add(t, box(u - 0.05, 0.02, u - 0.05), well, [x, 0.155, z]); if (c !== '.') add(t, rb(u - 0.035, 0.5, u - 0.035, 0.06, 4), C[c], [x, 0.4, z]); }
+  const h = grp(t, [0, 1.75, 0], [0.06, 0, -0.1]); for (const [x, z] of [[-1, -1], [-1, 0], [-1, 1], [0, 1], [1, 1]]) { add(h, rb(u - 0.035, 0.5, u - 0.035, 0.06, 4), C.c, [x * u, 0, z * u]); add(t, box(u - 0.05, 0.012, u - 0.05), glow('#ff7458', 1.1), [x * u, 0.17, z * u]); }
+  return view([0, 0.5, 0.1], 0, 34, 11.2, '#122844', { rimColor: '#a9ccff', domeColor: '#9cc0ff', keyDir: [-0.7, 1.5, 0.3] }, { focus: [0, 0.9, 0.6] });
 };
 
-const symbols = { // simple pictograms for the word cards
-  key: (c) => { c.lineWidth = 60; c.beginPath(); c.arc(340, 512, 120, 0, 7); c.stroke(); c.beginPath(); c.moveTo(460, 512); c.lineTo(790, 512); c.moveTo(780, 512); c.lineTo(780, 630); c.moveTo(670, 512); c.lineTo(670, 600); c.stroke(); },
-  moon: (c) => { c.beginPath(); c.arc(512, 512, 250, 0.9, 5.1); c.arc(630, 450, 210, 4.6, 1.35, true); c.fill(); },
-  drop: (c) => { c.beginPath(); c.moveTo(512, 230); c.bezierCurveTo(640, 430, 740, 520, 740, 620); c.arc(512, 620, 228, 0, PI); c.bezierCurveTo(284, 520, 390, 420, 512, 230); c.fill(); },
-};
+/* ---- Word Agents: files on a dark table, one of them under the lens ---- */
 scenes['word-agents'] = (s) => {
-  cyc(s, '#b5523d', { back: -5.5 });
-  const blue = '#7f9cc0', cream = '#fbeed6', ink = '#4a1a16';
-  const face = (bg, fg, t) => M.print((c, w, h) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); c.strokeStyle = c.fillStyle = fg; c.lineCap = c.lineJoin = 'round'; c.globalAlpha = 0.55; c.lineWidth = 14; c.beginPath(); c.roundRect(70, 90, w - 140, h - 180, 60); c.stroke(); c.globalAlpha = 1; if (symbols[t]) symbols[t](c); else glyph.call(null, { set fillStyle(v) { c.fillStyle = v; }, fillRect() {}, set font(v) { c.font = v; }, set textAlign(v) { c.textAlign = v; }, set textBaseline(v) { c.textBaseline = v; }, fillText: (a, x, y) => c.fillText(a, x, y) }, w, h, bg, fg, t); });
-  const rim = M.card('#e9d7b4'); const card = (p, r, m, k = 1) => { const g = subdiv(1.5 * k, 1.1 * k, 0.07, 0.12); g.computeVertexNormals(); return add(s, crease(g, 40), [m, rim], p, r); };
-  const f = figure(s, { p: [0.05, 0, -0.15], r: [0, 0.1, 0], s: 1.78, body: M.felt(blue), eye: { r: 0.05, big: true, look: [0.1, -0.05] }, mouth: 'flat', headTilt: [0.05, 0.05, -0.06], arms: [[[-0.5, 0.45, 0.3], [-0.42, 0.75, 0.5]], [[0.52, 0.4, 0.3], [0.46, 0.68, 0.62]]] });
-  // coat: collar, belt, buttons
-  const b = f.body; const coat = M.felt('#6d8bb1'); for (const x of [-1, 1]) add(b, ext(rpoly([[0, 0], [0.3, 0.06], [0.24, 0.34], [0.02, 0.2]], 0.05), 0.07, 0.03), coat, [x * 0.02, 0.62, 0.24], [-0.25, x < 0 ? PI + 0.3 : -0.3, 0]);
-  add(b, turn([[0.34, 0.34], [0.385, 0.34, 0.02], [0.37, 0.44, 0.02], [0.32, 0.44]]), M.card('#5a3a2a')); add(b, rb(0.16, 0.13, 0.04, 0.03), M.metal('#e2b04e'), [0, 0.39, 0.38], [-0.15, 0, 0]);
-  // hat
-  const h = grp(f.head, [0, 0.17, -0.02], [-0.1, 0.1, 0.08]); const hatM = M.felt('#48638a'); const brim = turn([[0.28, 0.02], [0.6, 0, 0.02], [0.62, 0.035, 0.015], [0.3, 0.06]]); { const P = brim.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i); P.setY(i, P.getY(i) + 0.16 * x * x / 0.36 - 0.1 * Math.max(0, z) ** 2 / 0.36); } brim.computeVertexNormals(); } add(h, brim, hatM);
-  add(h, clay(D.cut(0.12, D.blend(0.1, D.ell(0, 0.12, 0, 0.36, 0.34, 0.4), D.ell(0, 0.0, 0, 0.36, 0.2, 0.4)), D.ell(0, 0.52, 0.05, 0.1, 0.17, 0.42)), [-0.5, -0.02, -0.5], [0.5, 0.6, 0.5], 0.022), hatM); add(h, turn([[0.34, 0.05], [0.385, 0.05, 0.02], [0.375, 0.17, 0.02], [0.33, 0.17]]), M.felt('#c8402c'), [0, 0, 0], [0, 0, 0], [0.96, 1, 1.06]);
-  // magnifier with the giant eye
-  const m = grp(s, [0.62, 1.98, 1.18], [0.02, 0.12, -0.3]); add(m, new THREE.TorusGeometry(0.62, 0.075, 28, 90), M.metal('#e8b654', 0.18)); add(m, sph(1), M.glass('#eefaff', 0.05, { ior: 1.12 }), [0, 0, 0], [0, 0, 0], [0.6, 0.6, 0.09]);
-  add(m, turn([[0, -1.75], [0.1, -1.72, 0.06], [0.14, -1.2, 0.2], [0.08, -0.8, 0.05], [0.11, -0.72, 0.03], [0.11, -0.62, 0.03], [0, -0.62]]), M.walnut());
-  const e = grp(m, [0, 0, -0.24]); add(e, sph(1), WHITE, [0, 0, 0], [0, 0, 0], [0.53, 0.5, 0.16]); add(e, sph(1), M.gloss('#3f7f8c'), [0.0, 0.0, 0.1], [0, 0, 0], [0.27, 0.27, 0.09]); add(e, sph(1), BLACK, [0.0, 0.0, 0.155], [0, 0, 0], [0.15, 0.15, 0.06]); add(e, sph(0.05), WHITE, [-0.08, 0.09, 0.22]);
-  // cards
-  const stand = (x, z, r, m2) => { card([x, 0.72, z], [-0.1, r, 0], m2, 1.05); add(s, rb(1.0, 0.2, 0.34, 0.07), M.birch({ axis: 0 }), [x, 0.1, z], [0, r, 0]); };
-  stand(-2.05, 0.35, 0.45, face(cream, ink, 'key')); stand(2.3, 0.15, -0.42, face(cream, ink, 'moon')); stand(-1.75, -1.6, 0.2, face('#c8402c', cream, 'B')); stand(2.0, -1.7, -0.2, face(blue, cream, 'K'));
-  card([-1.05, 0.04, 1.75], [-PI / 2, 0, 0.35], face(blue, '#26374f', '?'), 0.95); card([1.75, 0.04, 1.75], [-PI / 2, 0, -0.25], face(cream, ink, 'drop'), 0.95);
-  return cam([0.1, 1.42, 0.1], 0, 11, 11.8, { fov: 28, focus: [0.5, 1.9, 0.9] });
+  set(s, '#451813', { rough: 0.35 });
+  const face = (bg, fg, mark) => M.print((c, w, h) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); c.strokeStyle = c.fillStyle = fg; c.lineWidth = 14; c.strokeRect(50, 60, w - 100, h - 120); if (mark === 'key') { c.lineWidth = 64; c.beginPath(); c.arc(330, 512, 130, 0, 7); c.stroke(); c.fillRect(455, 480, 360, 64); c.fillRect(640, 512, 60, 150); c.fillRect(750, 512, 60, 120); } else { c.fillRect(150, 560, w - 300, 150); c.globalAlpha = 0.45; c.fillRect(150, 300, 360, 46); c.fillRect(150, 390, 230, 46); } }, { coat: 0.35, coatRough: 0.4 });
+  const mats = { p: face('#d8c9b6', '#3a211b'), r: face('#b8352a', '#ffe3d6'), b: face('#26425f', '#dbe8f4'), k: face('#120c0b', '#e9b98f', 'key') };
+  const rows = ['pbpr', 'rpkb', 'bppr', 'prbp'], q = rng(5), tb = grp(s, [0, 0, 0], [0, 0.32, 0]);
+  rows.forEach((l, z) => [...l].forEach((c, x) => { if (c === 'k') return; const g = K.card2(1.5, 1.0, 0.05, 0.05); add(tb, g, [mats[c], M.card('#cbb9a4')], [(x - 1.6) * 1.68, 0.035, (z - 1.4) * 1.17], [-PI / 2, 0, q(-0.05, 0.05)]); }));
+  const L = grp(tb, [0.5, 0.85, -0.1], [-0.9, -0.1, 0.05]); add(L, K.card2(3.0, 2.0, 0.06, 0.08), [mats.k, lac('#2a1815')]);
+  // lens in front of the lifted card
+  const lens = grp(s, [0.62, 1.75, 1.0], [-0.72, 0.1, -0.7]); add(lens, new THREE.TorusGeometry(0.98, 0.085, 24, 96), steel('#c98f62', 0.18)); add(lens, sph(1, 80, 50), M.glass('#fff4ec', 0.05, { ior: 1.06 }), [0, 0, 0], [0, 0, 0], [0.93, 0.93, 0.1]); const st = grp(lens, [0, -1.02, 0]); add(st, turn([[0, -1.9], [0.12, -1.88, 0.05], [0.13, -0.5, 0.1], [0.08, -0.42, 0.03], [0.08, 0, 0], [0, 0]]), lac('#1b0f0d')); add(st, rcyl(0.11, 0.14, 0.02), steel('#c98f62', 0.18), [0, -0.38, 0]);
+  return view([0.15, 0.55, 0.35], -4, 38, 10.6, '#451813', { keyColor: '#ffe2c6', key: 1.9, rimColor: '#ff9d84', domeColor: '#ffab98' }, { focus: [0.8, 1.2, 0.4] });
 };
 
+/* ---- Sketch & Guess: a drawing in progress on midnight paper ---- */
 scenes.scribble = (s) => {
-  cyc(s, '#6bb5de', { back: -6 });
-  const sheet = field((x, z) => 0.03 + 0.16 * Math.max(0, (Math.abs(x) - 2.4)) ** 2 * (z < 0 ? 1 : 0.5) + 0.09 * Math.max(0, -z - 1) ** 2, 6.6, 4.8); add(s, sheet, M.card('#fffaf0', '#e8dcc2', { side: 2 }), [0.1, 0, 0.2], [0, -0.12, 0]);
-  const wax = M.clay('#e8412f', { bump: 1.4, coat: 0.7 });
-  // one single line: loops on the paper, then stands up as a cat
-  const cat = [[1.06, 0.1], [0.98, 0.5], [0.72, 1.12], [0.84, 1.42], [0.9, 1.85], [0.86, 2.5], [0.42, 2.2], [0, 2.24], [-0.42, 2.2], [-0.86, 2.5], [-0.9, 1.85], [-0.84, 1.42], [-0.72, 1.12], [-0.98, 0.5], [-1.0, 0.12], [-0.55, 0.08], [-0.42, 0.5], [-0.3, 0.1], [0.3, 0.1], [0.42, 0.52], [0.58, 0.12]];
-  const g = grp(s, [-0.95, 0.02, 0.1], [0, 0.2, 0]); add(g, sweep(cat.map(([x, y]) => [x, y, 0.02 * Math.sin(x * 9)]), (t) => 0.068 + 0.008 * Math.sin(t * 90), { seg: 420, radial: 20, tension: 0.6 }), wax);
-  const tail = [[0.1, 0.1, 0.12], [0.8, 0.08, 0.6], [1.35, 0.08, 1.0], [1.8, 0.09, 0.55], [1.35, 0.1, 0.2], [1.0, 0.08, 0.75], [1.55, 0.08, 1.35], [2.3, 0.08, 1.2], [2.55, 0.1, 0.75]].map(([x, y, z]) => [x, y, z]); add(s, sweep(tail, (t) => 0.066 + 0.008 * Math.sin(t * 70), { seg: 300, radial: 20 }), wax); add(s, sph(0.07), wax, tail[0]);
-  add(g, sph(0.068), wax, [0.58, 0.12, 0]); add(g, sph(0.068), wax, [1.06, 0.1, 0]);
-  eyes(g, { x: 0.36, y: 1.78, z: 0.02, r: 0.12, big: true, look: [0.42, 0.1] }); add(g, sph(1), M.clay('#ff9aa8'), [0, 1.5, 0.03], [0, 0, 0], [0.12, 0.08, 0.07]);
-  add(g, sweep([[-0.22, 1.36, 0.02], [-0.11, 1.28, 0.03], [0, 1.42, 0.03], [0.11, 1.28, 0.03], [0.22, 1.36, 0.02]], 0.036, { seg: 60, radial: 14 }), wax); for (const x of [-1, 1]) for (const k of [0, 1]) limb(g, [x * 0.55, 1.52 - k * 0.14, 0.03], [x * 1.22, 1.62 - k * 0.3, 0.1], 0.024, wax);
-  // giant pencil
-  const p = pencil(s, 3.5, 0.42, { barrel: M.paint('#ffc62e', { coatRough: 0.1 }), lead: wax, tipLen: 1.15 }); p.position.set(2.55, 0.1, 0.75); p.rotation.set(-0.5, 0.3, -0.2);
-  // crayons and a shaving
-  const cr = (x, z, a, c) => { const q = grp(s, [x, 0.2, z], [0, a, PI / 2]); add(q, rcyl(0.17, 1.35, 0.03), M.card(c, '#ffffff')); add(q, turn([[0, 0.66], [0.15, 0.66], [0.13, 0.86, 0.03], [0.07, 1.05, 0.04], [0, 1.06]]), M.clay(c)); };
-  cr(-2.5, 1.45, 0.5, '#2f9e6a'); cr(-2.95, -0.7, -0.6, '#7a4bb0');
-  return cam([0.55, 1.5, 0.2], -4, 17, 13, { fov: 28, focus: [0, 1.4, 0.4] });
+  set(s, '#171f4c', { rough: 0.5 });
+  const sheet = M.print((c, w, h) => { c.fillStyle = '#1a2254'; c.fillRect(0, 0, w, h); c.lineCap = c.lineJoin = 'round'; const X = (x) => x * w, Y = (y) => y * h; const line = (col, lw, pts) => { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y)))); c.stroke(); };
+    const ring = (x, y, r, a = 0, b = 7) => { c.beginPath(); c.ellipse(X(x), Y(y), w * r, h * r * 1.42, 0, a, b); c.stroke(); }; const ink = '#f2efff'; c.strokeStyle = ink; c.lineWidth = 17;
+    ring(0.27, 0.6, 0.155); ring(0.272, 0.602, 0.147); ring(0.27, 0.6, 0.02); c.strokeStyle = '#ff7d63'; c.lineWidth = 19; ring(0.735, 0.6, 0.155, -2.6, 2.3); c.strokeStyle = ink; c.lineWidth = 17;
+    line(ink, 17, [[0.27, 0.6], [0.4, 0.33], [0.63, 0.32], [0.49, 0.62], [0.27, 0.6]]); line(ink, 17, [[0.49, 0.62], [0.375, 0.24]]); line(ink, 21, [[0.32, 0.235], [0.43, 0.23]]); line(ink, 17, [[0.735, 0.6], [0.61, 0.23], [0.69, 0.2], [0.715, 0.25]]); ring(0.49, 0.62, 0.03);
+  }, { coat: 0.12, coatRough: 0.6, kind: 0 });
+  const p = grp(s, [-0.1, 0.05, 0], [0, 0.2, 0]); for (let i = 2; i >= 1; i--) add(p, box(6.7, 0.02, 4.7), { color: i & 1 ? '#c9cbe6' : '#8f95c4', rough: 1 }, [0.05 * i, -0.02 * i, 0.03 * i], [0, 0.05 * i * (i & 1 ? -1 : 1), 0]);
+  add(p, K.card2(6.6, 4.64, 0.03, 0.05), [sheet, M.card('#c9cbe6')], [0, 0.015, 0], [-PI / 2, 0, 0]);
+  const pc = pencil(p, 4.6, 0.23, { barrel: lac('#ff6b4f', { coatRough: 0.05 }), wood: M.wood('#c99a6a', '#8f6238', { scale: 2 }), lead: lac('#1b1420'), ferrule: steel('#cfd2e8', 0.18), rubber: lac('#141a40') }); pc.position.set(1.0, 0.04, 1.02); pc.rotation.set(-0.42, 0, -0.62);
+  return view([0.35, 0.7, 0.15], 0, 40, 10.6, '#171f4c', { keyColor: '#fff0e4', key: 1.7, keyDir: [-1.0, 1.0, 0.1], rimColor: '#aab8ff', domeColor: '#a9b7ff' }, { focus: [0.6, 0.2, 0.6] });
 };
 
+/* ---- City Country River: a dark globe with lit cities and one river ---- */
 scenes['stadt-land'] = (s) => {
-  cyc(s, '#86bf62', { back: -6 });
-  const g = grp(s, [-0.25, 2.12, 0], [0.12, 0, -0.16]); const R = 1.42;
-  add(g, sph(R, 160, 110), M.gloss('#2b86d6', { kind: 2, bump: 0.6 }));
-  const H = (x, y, z) => { const n = noise(x * 1.75 + 3.2, y * 1.75 + 8.1, z * 1.75 + 1.4) * 0.72 + noise(x * 4 + 9, y * 4, z * 4 + 3) * 0.28 + 0.2 * Math.max(0, y * 0.75 + z * 0.35) - 0.05; return R * (0.94 + 0.13 * Math.min(1, Math.max(0, (n - 0.4) / 0.1))); };
-  add(g, lump(H, 260), M.clay('#d8e36a'));
-  const at = (lat, lon, spin = 0) => { const o = onBall(g, 1, lat, lon, spin); const n = o.parent.position.clone().normalize(); const r = Math.max(R, H(n.x, n.y, n.z)); o.parent.position.copy(n.multiplyScalar(r - 0.02)); return o; };
-  const red = M.paint('#e4472e'), cream = M.paint('#fff1d3'), blue = M.paint('#2c5fa8');
-  house(at(62, -45, 0.4), [0, 0, 0], [0, 0, 0], 0.62, cream, red); house(at(52, 8, -0.3), [0, 0, 0], [0, 0, 0], 0.5, cream, blue); house(at(66, 95, 0.2), [0, 0, 0], [0, -0.6, 0], 0.55, M.paint('#ffcb45'), red); house(at(28, -52, -0.2), [0, 0, 0], [0, 0.6, 0], 0.42, cream, red);
-  const tower = at(78, 20, 0.3); add(tower, rb(0.34, 1.0, 0.34, 0.04), M.paint('#f08a3c'), [0, 0.5, 0]); for (let y = 0; y < 4; y++) for (const x of [-0.08, 0.08]) add(tower, rb(0.08, 0.12, 0.03, 0.012), M.gloss('#fff3c4'), [x, 0.22 + y * 0.2, 0.17]);
-  const tree = (lat, lon, k = 1) => { const t = at(lat, lon); add(t, rcyl(0.035, 0.2, 0.01), M.walnut(), [0, 0.08, 0]); add(t, turn([[0, 0], [0.17, 0, 0.05], [0.02, 0.42, 0.02], [0, 0.43]]), M.felt('#1f7a45'), [0, 0.13, 0], [0, 0, 0], k); };
-  [[38, -20, 1], [32, -10, 0.8], [40, 40, 1.1], [30, 48, 0.9], [12, -45, 0.9], [8, -34, 0.7], [44, -70, 1], [20, 62, 0.9]].forEach((q) => tree(...q));
-  for (const [la, lo, k] of [[14, 32, 1], [9, 42, 0.75]]) { const m = at(la, lo); add(m, lump((x, y, z) => 0.27 * k * (1 + 0.25 * noise(x * 3 + 5, y * 3, z * 3)), 60), M.clay('#8f7a68'), [0, 0, 0], [0, 0, 0], [1, 1.5, 1]); add(m, sph(0.13 * k), WHITE, [0, 0.31 * k, 0], [0, 0, 0], [1, 0.8, 1]); }
-  // river running over the land and dripping off the planet
-  const rv = [[56, -16], [44, -6], [34, 10], [22, 6], [12, 14], [0, 8], [-14, 14]].map(([la, lo]) => { const a = la * PI / 180, o = lo * PI / 180; const n = [Math.sin(o) * Math.cos(a), Math.sin(a), Math.cos(o) * Math.cos(a)]; const r = Math.max(R, H(...n)) + 0.0; return n.map((v) => v * r); }); add(g, sweep(rv.map((q) => q.map((v) => v * 0.955)), (t) => 0.13 + 0.05 * t, { seg: 160 }), M.gloss('#5cc4f5'));
-  // stand
-  const br = M.metal('#e6b24c', 0.2); add(g, new THREE.TorusGeometry(1.66, 0.05, 20, 120, PI * 1.12), br, [0, 0, -0.02], [0, 0.0, PI * 0.96]); limb(g, [0, -1.72, 0], [0, -1.3, 0], 0.06, br);
-  add(s, turn([[0, 0], [0.95, 0, 0.08], [0.95, 0.16, 0.08], [0.4, 0.28, 0.12], [0.14, 0.5, 0.05], [0, 0.5]]), M.birch(), [-0.02, 0, 0]);
-  // pencil planted like a flag pole
-  const p = pencil(g, 2.0, 0.17, { barrel: M.paint('#ffc62e'), lead: BLACK, tipLen: 0.5 }); const n = v3([0.86, 0.72, 0.42]).normalize(); p.position.copy(n.clone().multiplyScalar(R - 0.16)); p.quaternion.setFromUnitVectors(v3([0, 1, 0]), v3([0.62, 0.85, 0.12]).normalize());
-  // clouds on wires and a tiny plane circling
-  const cl = M.felt('#ffffff'); puff(s, [[-2.35, 2.55, 0.35, 0.26], [-2.05, 2.7, 0.35, 0.34], [-1.72, 2.55, 0.38, 0.23]], cl); puff(s, [[1.65, 1.25, 0.8, 0.2], [1.93, 1.35, 0.8, 0.27], [2.2, 1.24, 0.78, 0.18]], cl);
-  return cam([0.1, 2.12, 0], 0, 10, 13.2, { fov: 28, focus: [0, 2.4, 1.2] });
+  set(s, '#12312a'); const R = 1.75, g = grp(s, [0, 2.25, 0], [0.18, 0, -0.34]);
+  const land = (x, y, z) => noise(x * 1.7 + 3.1, y * 1.7 + 8.3, z * 1.7 + 5.7) * 0.66 + noise(x * 4.1 + 1, y * 4.1, z * 4.1 + 2) * 0.24 + noise(x * 9 + 4, y * 9 + 2, z * 9) * 0.1;
+  add(g, sph(R, 160, 110), lac('#0a3a3c', { coatRough: 0.05 })); add(g, lump((x, y, z) => { const h = land(x, y, z) - 0.515; return R * (h > 0 ? 1.012 + Math.min(h, 0.12) * 0.22 : 0.985 + Math.max(h, -0.05) * 0.2); }, 300), { color: '#5f9e6e', kind: 7, coat: 0.5, coatRough: 0.4 });
+  const q = rng(21); let n = 0; for (let i = 0; i < 2600 && n < 260; i++) { const a = Math.asin(q(-0.9, 0.95)), o = q(-1.7, 1.7), d = [Math.sin(o) * Math.cos(a), Math.sin(a), Math.cos(o) * Math.cos(a)]; if (land(...d) < 0.545 || noise(d[0] * 5 + 9, d[1] * 5, d[2] * 5) < 0.52) continue; n++; add(g, sph(q(0.012, 0.03), 8, 6), glow('#ffd9a0', 5), d.map((c) => c * R * 1.028)); }
+  const brass = steel('#cda06a', 0.18); const ring = new THREE.TorusGeometry(R + 0.2, 0.05, 20, 140, PI * 1.12); add(g, ring, brass, [0, 0, 0], [0, 0, PI / 2 - PI * 0.06]); for (const y of [-1, 1]) limb(g, [0, y * R * 0.98, 0], [0, y * (R + 0.24), 0], 0.05, brass);
+  add(s, turn([[0, 0], [0.95, 0, 0.05], [0.95, 0.1, 0.05], [0.3, 0.2, 0.15], [0.1, 0.42, 0.05], [0, 0.42]]), brass, [0.12, 0, 0]);
+  // three markers: city, country, river
+  for (const [la, lo, c] of [[34, -28, '#ff7a5c'], [8, 32, '#ffd08a'], [52, 26, '#8fdcff']]) { const m = onBall(g, R * 1.01, la, lo); limb(m, [0, 0, 0], [0, 0.42, 0], 0.016, steel('#ddd')); add(m, sph(0.11, 32, 24), lac(c), [0, 0.5, 0]); }
+  return view([0, 1.55, 0], 0, 8, 11.6, '#12312a', { keyColor: '#fff0dc', key: 1.9, rimColor: '#9ff0d0', rim: 3, domeColor: '#8fe0c4' }, { focus: [0, 2.3, 1.5] });
 };
 
+/* ---- Drop Stack: glass and lacquer blocks, one piece coming down ---- */
 scenes.stapelwerk = (s) => {
-  cyc(s, '#33539f', { back: -6 });
-  const u = 0.56; const pal = { p: '#ff6fa3', y: '#ffd22e', m: '#3fd0a4', o: '#ff8a2a', l: '#a981f0', r: '#f0402f', s: '#5cc3ff', w: '#fff3dd' };
-  const piece = (parent, cells, c, d = 0.6) => { const mat = M.gloss(pal[c], { coatRough: 0.08 }); const f = D.blend(0.001, ...cells.map(([x, y]) => D.box(x * u, y * u, 0, u / 2 - 0.012, u / 2 - 0.012, d / 2, 0.11))); const link = []; cells.forEach(([x, y]) => cells.forEach(([a, b]) => { if ((a === x + 1 && b === y) || (b === y + 1 && a === x)) link.push(D.box((x + a) / 2 * u, (y + b) / 2 * u, 0, u / 2 - 0.012, u / 2 - 0.012, d / 2, 0.11)); })); if (cells.length === 4 && cells[3][1] === 1 && cells[1][1] === 0 && cells[2][0] === cells[0][0]) link.push(D.box((cells[0][0] + 0.5) * u, 0.5 * u, 0, u / 2 - 0.012, u / 2 - 0.012, d / 2, 0.11)); const all = D.blend(0.001, f, ...link); const xs = cells.map((q) => q[0] * u), ys = cells.map((q) => q[1] * u), e = u / 2 + 0.06; return add(parent, clay(all, [Math.min(...xs) - e, Math.min(...ys) - e, -d / 2 - 0.06], [Math.max(...xs) + e, Math.max(...ys) + e, d / 2 + 0.06], 0.028), mat); };
-  const t = [[[[-0.5, 0], [0.5, 0], [1.5, 0], [-1.5, 0]], 0, 0, 's'], [[[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]], -0.95, 1, 'y'], [[[0, 0], [1, 0], [0, 1], [0, 2]], 0.6, 1, 'p'], [[[-1, 0], [0, 0], [1, 0], [0, 1]], -1.4, 3, 'm'], [[[0, 0], [1, 0], [1, 1], [2, 1]], 0.65, 4, 'o'], [[[0, 0], [1, 0], [0, 1], [0, 2]], -1.4, 5, 'l'], [[[-0.5, 0], [0.5, 0], [-0.5, 1], [0.5, 1]], 0.6, 6, 'w']];
-  // lean: every row sits on a curved spine
-  const spine = (row) => { let x = 0, y = 0, a = 0; for (let i = 0; i < row * 20; i++) { a = 0.01 + 0.036 * i / 20; x -= Math.sin(a) * u / 20; y += Math.cos(a) * u / 20; } return [x, y, a]; };
-  const base = grp(s, [0.45, 0, 0], [0, -0.28, 0]); t.forEach(([cells, x, row, c], i) => { const [sx, sy, a] = spine(row); const g = grp(base, [sx, sy + u / 2, 0], [0, 0, a]); const h = grp(g, [x * u, 0, (i % 3 - 1) * 0.05], [0, (i % 2 ? 1 : -1) * 0.05, 0]); piece(h, cells, c); });
-  const [tx, ty, ta] = spine(8); const top = grp(base, [tx - 0.15, ty + 0.62, 0.05], [0.1, 0.25, ta + 0.4]); piece(top, [[-1, 0], [0, 0], [1, 0], [1, 1]], 'r');
-  // someone has to hold it
-  figure(s, { p: [-1.75, 0.02, 0.45], r: [0.12, 1.2, 0], s: 1.3, body: M.paint('#ffb02e'), headTilt: [-0.35, -0.55, 0], eye: { big: true, r: 0.055, look: [0.3, 0.55] }, arms: [[[-0.35, 0.85, 0.35], [-0.24, 1.1, 0.72]], [[0.35, 0.85, 0.35], [0.24, 1.02, 0.74]]], legs: [[[-0.18, -0.12, 0.2], [-0.18, -0.36, 0.05]], [[0.18, -0.14, -0.2], [0.18, -0.34, -0.5]]] });
-  add(s, rcyl(0.16, 0.12, 0.05), M.gloss(pal.p), [1.9, 0.06, 1.4]); const lo = grp(s, [2.35, 0.3, 0.55], [0, -0.4, 0]); piece(lo, [[0, 0]], 'y');
-  return cam([-0.4, 2.72, 0], 0, 7, 16.8, { fov: 28, focus: [-0.3, 2.4, 0.4] });
+  set(s, '#241645'); const u = 0.66, g = grp(s, [0, 0.04, 0], [0, -0.42, 0]);
+  const C = { v: { ...M.glass('#a98cff', 0.7), glow: '#7a4cff', glowPower: 0.16 }, w: lac('#ece6ff'), k: lac('#ff6d6a'), d: lac('#5a35bd'), i: { ...M.glass('#a5dcff', 0.6), glow: '#4f9cff', glowPower: 0.14 }, p: lac('#a35fe0') };
+  const cube = (p, x, y, m, z = 0) => add(p, rb(u - 0.025, u - 0.025, u - 0.025, 0.075, 5), m, [x * u, y * u, z]);
+  const rows = ['kkwd.iid', 'kvwd.ppi', 'vvww.ppi', 'v.....dd'];
+  rows.forEach((l, y) => [...l].forEach((c, x) => { if (c !== '.') cube(g, x - 3.5, y + 0.5, C[c]); }));
+  const f = grp(g, [0, 0, 0]); for (const [x, y] of [[0.5, 4.75], [0.5, 5.75], [0.5, 6.75], [-0.5, 6.75]]) cube(f, x, y - 0.35, { ...C.k, glow: '#ff5a50', glowPower: 0.35 });
+  add(g, box(u * 0.9, 0.012, u * 0.9), glow('#ff6d6a', 2.2), [0.5 * u, 0.012, 0]); for (const x of [-0.42, 0.42]) add(g, box(0.012, 2.4, 0.012), glow('#ff8f88', 0.9), [(0.5 + x) * u, 1.55, u * 0.45]);
+  return view([0, 1.95, 0], 0, 12, 12.2, '#241645', { keyColor: '#fff0ff', key: 1.8, rimColor: '#c4a8ff', rim: 3, domeColor: '#b79bff', dome: 0.28 }, { lens: 0.03 });
 };
 
-function snakeHead(p, pos, rot, k, mat, { tongue = '#ff5d7a', brow } = {}) { // looks along +z
-  const h = grp(p, pos, rot, k); add(h, clay(D.cut(0.05, D.blend(0.25, D.ell(0, 0.02, 0.28, 0.5, 0.36, 0.56), D.ell(0, 0.05, -0.12, 0.46, 0.4, 0.46), D.ball(-0.23, 0.32, 0.2, 0.19), D.ball(0.23, 0.32, 0.2, 0.19)), D.box(0, -0.12, 0.72, 0.34, 0.025, 0.36, 0.024)), [-0.7, -0.5, -0.7], [0.7, 0.7, 1], 0.028), mat);
-  for (const x of [-1, 1]) { add(h, sph(1), WHITE, [x * 0.23, 0.39, 0.3], [0, 0, 0], [0.155, 0.17, 0.13]); add(h, sph(1), BLACK, [x * 0.21, 0.39, 0.4], [0, 0, 0], [0.085, 0.1, 0.06]); add(h, sph(0.024), WHITE, [x * 0.21 - 0.03, 0.44, 0.455]); add(h, sph(0.022), BLACK, [x * 0.09, 0.1, 0.835]); if (brow) add(h, rb(0.3, 0.075, 0.1, 0.035), mat, [x * 0.22, 0.58, 0.34], [0, 0, x * 0.42]); }
-  const tg = M.clay(tongue); limb(h, [0, -0.13, 0.7], [0, -0.16, 0.95], 0.04, tg); limb(h, [0, -0.16, 0.95], [0.09, -0.1, 1.08], 0.032, tg); limb(h, [0, -0.16, 0.95], [-0.09, -0.1, 1.08], 0.032, tg); return h;
+/* ---- Serpent Ring: two patterned snakes circling in a dark arena ---- */
+function serpent(p, pts, r, base, mark, { head = 1 } = {}) {
+  const seg = 1100, rad = 72; const g = sweep(pts, (t) => r * (t < 0.42 ? 0.1 + 0.9 * Math.pow(t / 0.42, 0.75) : 1 - 0.32 * Math.max(0, (t - 0.86) / 0.14)), { seg, radial: rad });
+  // diamond pattern: every quad picks the ground or the marking
+  const idx = Array.from(g.index.array), A = [], B = []; for (let i = 0; i < seg; i++) for (let k = 0; k < rad; k++) { const o = (i * rad + k) * 6, u = ((i / 52) % 1) - 0.5, v = Math.abs((((k + 0.5) / rad * 4) % 1) - 0.5); (Math.abs(u) * 1.1 + v < 0.36 && Math.abs(u) * 1.1 + v > 0.13 ? B : A).push(...idx.slice(o, o + 6)); }
+  g.setIndex([...A, ...B]); g.clearGroups(); g.addGroup(0, A.length, 0); g.addGroup(A.length, B.length, 1); add(p, g, [base, mark]);
+  const c = g.userData.curve, e = c.getPointAt(1), d = c.getTangentAt(1); const h = grp(p, e.toArray()); h.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d); h.scale.setScalar(r * head);
+  add(h, clay(D.blend(0.35, D.ell(0, 0.02, 0.35, 0.95, 0.62, 1.0), D.ell(0, -0.06, 1.35, 0.62, 0.42, 0.85), D.cone([0, 0, -0.7], [0, 0, 0.2], 0.68, 0.74)), [-1.3, -1, -1.6], [1.3, 1, 2.5], 0.045), base);
+  add(h, clay(D.blend(0.2, D.cone([0, 0.5, -0.5], [0, 0.44, 0.7], 0.15, 0.12), D.cone([0, 0.44, 0.7], [0, 0.27, 1.6], 0.12, 0.04)), [-0.4, 0, -0.8], [0.4, 0.8, 2], 0.04), mark);
+  for (const x of [-1, 1]) { add(h, sph(1, 28, 20), glow('#ffcf7a', 1.6), [x * 0.68, 0.24, 0.92], [0, x * 0.9, x * -0.25], [0.17, 0.13, 0.08]); add(h, sph(1, 20, 14), { color: '#050505', coat: 1, coatRough: 0.03 }, [x * 0.725, 0.25, 0.95], [0, x * 0.9, 0], [0.035, 0.12, 0.05]); }
 }
 scenes.schlangenrevier = (s) => {
-  cyc(s, '#8fdcc0', { back: -7 });
-  const snake = (off, c1, c2, w) => { const pts = []; for (let i = 0; i <= 26; i++) { const t = i / 26, a = off + t * PI * 1.28, r = 2.3 - 0.75 * t * t + 0.1 * Math.sin(t * 17); pts.push([Math.cos(a) * r * 1.08, 0.36 + 0, Math.sin(a) * r * 0.92]); }
-    { const L = pts[26], S = Math.sign(L[0]); pts.push([L[0] * 0.98, 0.62, L[2] + 0.42 * S], [L[0] * 0.84, 1.1, L[2] * 0.6 + 0.45]); } const rad = (t) => 0.4 * Math.min(1, 0.12 + Math.pow(t * 3.2, 0.6)) + 0.012 * Math.sin(t * 160); const geo = sweep(pts, rad, { seg: 360, radial: 32 }); add(s, geo, bands(geo, 360, 32, w, [c1, c2])); return { e: pts[28] }; };
-  const berry = M.clay('#b3165a', { coat: 0.8, coatRough: 0.25 }), rose = M.clay('#ff8fb0', { coat: 0.8, coatRough: 0.25 }), sun = M.clay('#ffbe2e', { coat: 0.8, coatRough: 0.25 }), green = M.clay('#0e7a6c', { coat: 0.8, coatRough: 0.25 });
-  const a = snake(PI * 0.7, berry, rose, [26, 12]), b = snake(-PI * 0.3, green, sun, [14, 14, 30, 14]);
-  snakeHead(s, [a.e[0], a.e[1] + 0.12, a.e[2]], [0.12, -1.0, 0], 1.3, berry); snakeHead(s, [b.e[0], b.e[1] + 0.12, b.e[2]], [0.12, 1.0, 0], 1.3, green, { tongue: '#ff5d4a' });
-  const q = rng(5); const cols = ['#ff7a3c', '#ffd22e', '#ff5d8f', '#ffffff']; for (let i = 0; i < 15; i++) { const an = i * 2.4, r = i < 6 ? 0.2 + i * 0.11 : q(2.7, 3.6); add(s, sph(1), M.jelly(cols[i % 4], 1.2, 0.5), [Math.cos(an) * r, 0.15, Math.sin(an) * r * 0.8], [0, 0, 0], q(0.12, 0.19)); }
-  return cam([0, 0.55, 0], 0, 32, 12, { fov: 27, focus: [0, 0.8, 0.8] });
+  set(s, '#0b2f2e', { rough: 0.2, gloss: 1 }); for (const [r, w] of [[3.5, 0.03], [1.15, 0.02]]) add(s, new THREE.TorusGeometry(r, w, 10, 160), glow('#4fd8c4', 0.8), [0, 0.015, 0], [PI / 2, 0, 0]);
+  const arc = (a0, a1, r0, r1, y = 0.42, lift = 0) => Array.from({ length: 13 }, (_, i) => { const t = i / 12, a = a0 + (a1 - a0) * t, r = r0 + (r1 - r0) * t; return [Math.sin(a) * r, y + lift * Math.max(0, t - 0.72) ** 1.3 * 6, Math.cos(a) * r * 0.86]; });
+  serpent(s, arc(0.1, 5.15, 3.0, 2.15, 0.42, 0.72), 0.46, lac('#0f6f66', { coatRough: 0.12 }), lac('#c9f5e4', { coatRough: 0.12 }), { head: 1.15 });
+  serpent(s, arc(6.0, 1.0, 2.1, 1.75, 0.38, 0.66), 0.4, lac('#3a1e16', { coatRough: 0.1 }), lac('#ff7a4e', { coatRough: 0.12 }), { head: 1.18 });
+  const q = rng(4); for (let i = 0; i < 9; i++) { const a = q(0, 6.28), r = q(0.1, 0.9); add(s, sph(q(0.07, 0.13), 24, 18), glow(['#ffd39a', '#8ff5dd', '#ff9a76'][i % 3], 2.4), [Math.sin(a) * r, 0.13, Math.cos(a) * r]); }
+  return view([0, 0.0, 0.35], 0, 34, 11.0, '#0b2f2e', { keyColor: '#f2fff8', key: 1.8, rimColor: '#9ffff0', rim: 2.8, domeColor: '#7fdccd' }, { focus: [0, 0.6, 1.4] });
 };
 
+/* ---- Snake: a graphic snake on a grid ---- */
 scenes.snake = (s) => {
-  cyc(s, '#bfd98a', { back: -6 });
-  const pts = [[-3.0, 0, -1.5], [-2.2, 0, -1.9], [-1.0, 0, -1.55], [-0.6, 0, -0.75], [-1.3, 0, -0.1], [-2.3, 0, 0.35], [-2.2, 0, 1.2], [-1.2, 0, 1.45], [-0.3, 0, 1.0]]; const c = new THREE.CatmullRomCurve3(pts.map(v3)); const N = 15; const wood = M.birch({ axis: 1 }), green = M.paint('#2f8f3e'), dk = M.paint('#1d6a35');
-  for (let i = 0; i < N; i++) { const t = i / (N - 0.2), p = c.getPointAt(t), d = c.getTangentAt(t), r = 0.2 + 0.2 * Math.min(1, i / 5); const g = grp(s, [p.x, 0.43, p.z], [0, Math.atan2(d.x, d.z), 0]); const o = turn([[0, -0.2], [r * 0.86, -0.2, 0.05], [r, 0, 0.16], [r * 0.86, 0.2, 0.05], [0, 0.2]]); o.rotateX(PI / 2); add(g, o, i % 3 === 0 ? dk : i % 3 === 1 ? green : wood); }
-  const cord = Array.from({ length: 40 }, (_, i) => { const p = c.getPointAt(i / 39); return [p.x, 0.43, p.z]; }); add(s, sweep(cord, 0.07, { seg: 200, radial: 14 }), M.felt('#f3e3bd'));
-  // head with open wooden jaws
-  const h = grp(s, [0.12, 0.62, 0.86], [0, 1.32, 0], 1.2); const jaw = (up) => { const g = grp(h, [0, up ? 0.06 : -0.04, -0.2], [up ? -0.42 : 0.2, 0, 0]); add(g, rb(0.86, up ? 0.42 : 0.24, 1.1, 0.12), green, [0, up ? 0.2 : -0.12, 0.45]); add(g, rb(0.7, 0.05, 0.92, 0.02), M.paint('#e8402c'), [0, up ? 0.0 : 0.0, 0.47]); if (up) for (const x of [-0.24, 0.24]) add(g, turn([[0, -0.2], [0.03, -0.17, 0.02], [0.065, 0], [0, 0]]), WHITE, [x, 0, 0.88]); return g; };
-  const up = jaw(true); jaw(false); eyes(up, { x: 0.23, y: 0.5, z: 0.3, r: 0.1, big: true, look: [0.25, 0] }); for (const x of [-1, 1]) { const w = rcyl(0.13, 0.1, 0.03); w.rotateZ(PI / 2); add(h, w, wood, [x * 0.46, 0.0, -0.18]); } add(h, sweep([[0, -0.03, 0.2], [0, 0.03, 0.7], [0.08, 0.12, 1.05]], 0.05, { seg: 40, radial: 14 }), M.felt('#ff6a7c'));
-  // apple with a very surprised tenant
-  const a = grp(s, [2.02, 0, 0.66], [0.05, -0.2, -0.08], 1.18); add(a, turn([[0.0, 0.1], [0.12, 0.06], [0.3, 0.0, 0.12], [0.62, 0.2, 0.3], [0.8, 0.75, 0.42], [0.62, 1.24, 0.3], [0.28, 1.3, 0.2], [0.05, 1.06, 0.05], [0, 1.05]]), M.gloss('#dd1f26', { kind: 2, bump: 0.3 }), [0, 0, 0], [0, 0, 0], [1, 1, 1]);
-  add(a, sweep([[0, 1.02, 0], [0.03, 1.3, 0], [0.12, 1.55, 0.02]], (t) => 0.045 + 0.02 * t, { seg: 30, radial: 14 }), M.walnut()); add(a, sph(1), M.felt('#2f8f3e'), [0.36, 1.5, 0.02], [0.3, 0.3, 0.35], [0.3, 0.035, 0.15]);
-  add(a, sph(1), { color: '#5a1010' }, [-0.33, 0.82, 0.685], [0.05, -0.45, 0], [0.18, 0.18, 0.05]); const w = M.clay('#ffd98a'); add(a, sweep([[-0.28, 0.78, 0.55], [-0.36, 0.84, 0.86], [-0.42, 1.04, 1.0], [-0.44, 1.2, 1.02]], (t) => 0.115 + 0.01 * Math.sin(t * 40), { seg: 80 }), w); const wh = grp(a, [-0.44, 1.24, 1.02], [0, -0.55, 0]); add(wh, sph(0.165), w); eyes(wh, { x: 0.075, y: 0.05, z: 0.12, r: 0.042, big: true, look: [-0.35, 0] }); add(wh, sph(1), { color: '#5b1f1a' }, [0, -0.06, 0.15], [0, 0, 0], [0.035, 0.05, 0.02]);
-  return cam([0.05, 0.75, 0.2], 6, 20, 11, { fov: 28, focus: [0.8, 0.9, 1.0] });
+  set(s, '#15291a'); const u = 0.62, b = grp(s, [0, 0.12, 0], [0, 0.5, 0]), W = 9, H = 8; add(b, rb(W * u + 0.4, 0.24, H * u + 0.4, 0.05), lac('#0a140d'));
+  for (let x = 0; x < W; x++) for (let z = 0; z < H; z++) add(b, box(u - 0.045, 0.02, u - 0.045), { color: (x + z) & 1 ? '#244030' : '#1d3527', coat: 0.9, coatRough: 0.18 }, [(x - 4) * u, 0.125, (z - 3.5) * u]);
+  const path = [[0, 6], [1, 6], [2, 6], [2, 5], [2, 4], [1, 4], [1, 3], [1, 2], [2, 2], [3, 2], [4, 2], [4, 3], [4, 4], [4, 5], [5, 5], [6, 5], [6, 4], [6, 3]]; const P = ([x, z]) => [(x - 4) * u, 0.4, (z - 3.5) * u];
+  path.forEach((c, i) => { const t = i / (path.length - 1), m = lac(new THREE.Color('#256b45').lerp(new THREE.Color('#b4f5c0'), t).getStyle(), { coatRough: 0.1 }); add(b, rb(u - 0.04, 0.5, u - 0.04, 0.1, 5), m, P(c)); if (i) { const a = P(c), d = P(path[i - 1]); add(b, rb(a[0] === d[0] ? u - 0.12 : 0.3, 0.42, a[2] === d[2] ? u - 0.12 : 0.3, 0.04, 3), m, [(a[0] + d[0]) / 2, 0.4, (a[2] + d[2]) / 2]); } });
+  const h = P(path.at(-1)); for (const x of [-0.13, 0.13]) add(b, rb(0.09, 0.03, 0.22, 0.014), lac('#0a140d'), [h[0] + x, 0.655, h[2] - 0.1]);
+  add(b, rb(u * 0.62, u * 0.62, u * 0.62, 0.08, 6), glow('#ff5a3c', 2.6), [2 * u, 0.42, -2.5 * u], [0, 0.5, 0]); add(b, box(u - 0.05, 0.012, u - 0.05), glow('#ff5a3c', 0.7), [2 * u, 0.137, -2.5 * u]);
+  return view([0, 0.1, 0.35], 0, 40, 10.6, '#15291a', { keyColor: '#fbffe8', key: 1.8, rimColor: '#c4ffd6', domeColor: '#a8dcb8' });
 };
 
+/* ---- Cell Rush: translucent cells above a lit microscope stage ---- */
 scenes.zellkampf = (s) => {
-  cyc(s, '#f7839f', { back: -6 });
-  const blob = (p, r, mat, bump = 0.16, sq = 0.93) => { const g = grp(s, p); add(g, lump((x, y, z) => r * (1 + bump * (noise(x * 1.6 + p[0] * 3 + 9, y * 1.6 + 4, z * 1.6) - 0.5)) * (y < 0 ? 1 - 0.1 * y * y : 1), 150), mat, [0, 0, 0], [0, 0, 0], [1, sq, 1]); return g; };
-  // the big one, mouth wide open; lunch is still visible
-  const R = 1.72, big = grp(s, [-0.95, 1.55, -0.1], [0, 0.52, 0]); const j = M.jelly('#2bbcc6', 0.4, 0.97, { rough: 0 });
-  add(big, clay(D.cut(0.16, D.bumpy(D.ell(0, 0, 0, R, R * 0.93, R), 0.26, 1.1, 3), D.ell(0, -0.3, 1.5, 0.92, 0.6, 1.0)), [-2, -1.9, -2], [2, 1.9, 2], 0.045), j); eyes(big, { x: 0.52, y: 0.68, z: 1.36, r: 0.17, big: true, look: [0.35, -0.35] });
-  { const body = D.ell(0, 0, 0, R * 0.965, R * 0.89, R * 0.965), out = D.ell(0, -0.3, 1.5, 1.0, 0.68, 1.08), cav = D.ell(0, -0.3, 1.5, 0.93, 0.61, 1.01); add(big, clay((a, b, c) => Math.max(body(a, b, c), out(a, b, c), -cav(a, b, c)), [-1.2, -1.2, 0.2], [1.2, 0.6, 1.8], 0.025), M.clay('#0a4a5c')); add(big, sph(1), M.clay('#ff6f86'), [0, -0.78, 1.05], [0.25, 0, 0], [0.42, 0.13, 0.45]); }
-  const eaten = grp(big, [-1.12, 0.12, 0.5], [0, -0.45, 0.4]); add(eaten, sph(0.36), M.clay('#ffd23f')); eyes(eaten, { x: 0.12, y: 0.05, z: 0.31, r: 0.052, big: true }); add(eaten, sph(1), { color: '#5b1f1a' }, [0, -0.13, 0.33], [0, 0, 0], [0.05, 0.05, 0.02]);
-  add(big, sph(0.42), M.clay('#0a5b73'), [0.5, -0.65, -0.35]); add(big, sph(0.13), M.clay('#ff8fb0'), [0.95, 0.1, 0.45]);
-  // the ones trying to get away
-  const run = (p, r, c, ry, look) => { const b = blob([p[0], r * 0.92, p[2]], r, M.jelly(c, 0.9, 0.62)); b.rotation.y = ry; add(b, sph(r * 0.34), M.clay(c), [0, -r * 0.1, -r * 0.2]); eyes(b, { x: r * 0.32, y: r * 0.26, z: r * 0.9, r: r * 0.15, big: true, look }); add(b, sph(1), { color: '#6b1030' }, [0, -r * 0.18, r * 0.95], [0.1, 0, 0], [r * 0.13, r * 0.18, r * 0.06]); };
-  run([1.75, 0, 1.25], 0.72, '#ffd23f', -0.35, [-0.5, 0.35]); run([2.55, 0, -0.2], 0.52, '#fff1e0', -0.3, [-0.5, 0.2]); run([0.72, 0, 2.05], 0.34, '#ff5a3c', -0.3, [-0.4, 0.5]);
-  const q = rng(9); for (let i = 0; i < 13; i++) { const x = q(-3.6, 3.6), z = q(-2.4, 2.8); if (Math.hypot(x + 0.95, z + 0.1) < 2 || Math.hypot(x - 1.75, z - 1.2) < 1.1) continue; const r = q(0.09, 0.17); add(s, sph(r), M.jelly(['#0c8f9c', '#ffd23f', '#fff1e0', '#b3165a'][i % 4], 1.5, 0.5), [x, r, z]); }
-  return cam([0.1, 1.38, 0.2], 0, 13, 12.6, { fov: 28, focus: [0.3, 1.4, 1.3] });
+  set(s, '#34102f', { back: -9, y: -0.7 }); add(s, new THREE.CylinderGeometry(3.3, 3.3, 0.04, 120), { color: '#5a1f4c', glow: '#c04a9c', glowPower: 0.12, coat: 1, coatRough: 0.2 }, [0, -0.35, 0]); add(s, new THREE.TorusGeometry(3.42, 0.09, 20, 140), steel('#6b4a66', 0.25), [0, -0.3, 0], [PI / 2, 0, 0]);
+  const cell = (p, r, col, core, seed, flat = 0.62, n = 7) => { const g = grp(s, p, [0, seed, 0]); add(g, lump((x, y, z) => r * (1 + 0.05 * Math.sin(5 * Math.atan2(z, x) + seed) * (1 - y * y) + 0.07 * (noise(x * 1.6 + seed + 9, y * 1.6 + 9, z * 1.6 + 9) - 0.5)), 150), M.glass(col, 0.36 / r, { ior: 1.16, rough: 0.03 }), [0, 0, 0], [0, 0, 0], [1, flat, 1]);
+    add(g, lump((x, y, z) => r * 0.36 * (1 + 0.25 * (noise(x * 2 + seed, y * 2 + 4, z * 2 + 4) - 0.5)), 80), lac(core), [r * 0.12, 0, -r * 0.05], [0, 0, 0], [1, 0.8, 1]); const q = rng(seed * 10 | 0); for (let i = 0; i < n; i++) { const a = q(0, 6.28), d = q(0.52, 0.76) * r; add(g, sph(q(0.035, 0.085) * r, 24, 18), lac(i % 3 ? core : '#ffe0c8'), [Math.sin(a) * d, q(-0.1, 0.14) * r, Math.cos(a) * d]); } };
+  cell([-0.75, 0.75, 0.05], 1.55, '#ffb4e2', '#8c1f78', 1.3, 0.62, 14); cell([1.55, 0.62, 0.75], 0.82, '#ffc09a', '#d1492a', 2.7); cell([1.75, 0.5, -1.25], 0.6, '#b9b0ff', '#4a35b8', 4.1); cell([-2.35, 0.45, -1.75], 0.42, '#ffc09a', '#d1492a', 5.5, 0.7, 4); cell([0.65, 0.4, 2.0], 0.34, '#b9b0ff', '#4a35b8', 6.2, 0.7, 3); cell([2.65, 0.4, 0.0], 0.28, '#ff9fd8', '#8c1f78', 7.9, 0.7, 3);
+  return view([-0.05, 0.05, 0.3], 0, 48, 11.0, '#34102f', { keyColor: '#fff2fb', key: 1.0, rimColor: '#ffc4ee', rim: 2.0, domeColor: '#ff9ade', dome: 0.3 }, { focus: [-0.4, 0.8, 0.6], lens: 0.07 });
 };
 
+/* ---- Card Storm: numbered cards caught in a whirl ---- */
 scenes.kartensturm = (s) => {
-  cyc(s, '#7a3a72', { back: -6.5 });
-  const C = { r: '#e8432f', y: '#ffc52b', t: '#1fa596', b: '#3d7fd6' }, cream = '#fff4dc';
-  const face = (bg, t) => M.print((c, w, h) => { c.fillStyle = cream; c.fillRect(0, 0, w, h); c.fillStyle = bg; c.beginPath(); c.roundRect(80, 58, w - 160, h - 116, 90); c.fill(); c.save(); c.translate(w / 2, h / 2); c.scale(1, 0.66); c.fillStyle = cream; c.strokeStyle = cream; c.lineJoin = c.lineCap = 'round';
-    if (t === 'bolt') { c.beginPath(); [[70, -400], [-240, 60], [-30, 60], [-90, 400], [240, -90], [40, -90]].forEach((q, i) => (i ? c.lineTo(...q) : c.moveTo(...q))); c.closePath(); c.fill(); }
-    else if (t === 'swirl') { c.lineWidth = 80; c.beginPath(); for (let i = 0; i < 90; i++) { const a = i / 90 * 5.2 * PI, r = 20 + i * 3.4; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); } c.stroke(); }
-    else if (t === 'star') { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -PI / 2 + i * PI / 5, r = i & 1 ? 140 : 330; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); } c.closePath(); c.fill(); }
-    else { c.font = `800 760px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, 0, 50); } c.restore(); }, { coat: 0.8, coatRough: 0.22 });
-  const mats = [['r', '7'], ['y', 'bolt'], ['t', '3'], ['b', 'swirl'], ['y', '5'], ['r', 'star'], ['b', '9'], ['t', 'bolt'], ['r', '2'], ['y', 'swirl'], ['t', 'star'], ['b', '4']].map(([c, t]) => face(C[c], t)); const rim = M.card(cream);
-  const q = rng(21); const card = (p, r, m, k, sc = 1) => add(s, bend(subdiv(0.92, 1.38, 0.028, 0.12, 28), k), [m, rim], p, r, sc);
-  // funnel of cards
-  const N = 31; for (let i = 0; i < N; i++) { const t = i / (N - 1), a = i * 1.22 + 0.5, r = 0.35 + 2.15 * t ** 1.1, y = 0.62 + 3.75 * t; const p = [Math.sin(a) * r, y + q(-0.1, 0.1), Math.cos(a) * r * 0.8]; card(p, [q(-0.45, 0.25), a + (Math.cos(a) < 0 ? PI : 0) + q(-0.3, 0.3), q(-0.55, 0.55) + 0.25], mats[(i * 5) % 12], (Math.cos(a) < 0 ? 1 : -1) * (0.45 + 0.3 * q()), 0.72 + 0.38 * t); }
-  // whoever wanted to draw just one card
-  figure(s, { p: [2.05, 1.35, 1.75], r: [0.1, -0.35, 0.72], s: 1.12, body: M.paint('#ffb02e'), headTilt: [0, 0.1, -0.5], eye: { big: true, r: 0.062, look: [-0.2, 0.3] }, arms: [[[-0.5, 1.0, 0.05], [-0.46, 1.62, 0.1]], [[0.52, 0.85, 0.1], [0.78, 1.15, 0.2]]], legs: [[[-0.3, -0.25, 0.15], [-0.42, -0.45, -0.15]], [[0.28, -0.22, 0.1], [0.46, -0.5, 0.2]]] });
-  // pile the storm rises from
-  for (let i = 0; i < 9; i++) add(s, subdiv(0.95, 1.42, 0.035, 0.12, 12), [mats[(i * 7 + 3) % 12], rim], [q(-0.06, 0.06), 0.03 + i * 0.038, 0.3 + q(-0.06, 0.06)], [-PI / 2, 0, q(-0.25, 0.25)]);
-  card([-2.0, 0.03, 1.5], [-PI / 2, 0, 0.5], mats[4], -0.05); card([2.35, 0.03, 0.9], [-PI / 2, 0, -0.7], mats[2], -0.05);
-  return cam([0.25, 2.5, 0], 0, 9, 15.2, { fov: 28, focus: [0.3, 2.4, 1.4], lens: 0.1 });
+  set(s, '#3f0f1a', { back: -8 }); const cols = { r: ['#a81f33', '#ffe4dc'], b: ['#1c3f63', '#dcebf7'], g: ['#d79a4e', '#2c1408'], w: ['#e9ddd2', '#5b1020'], k: ['#171014', '#ff8f7f'] };
+  const face = (c, t) => { const [bg, fg] = cols[c]; return M.print((x, w, h) => { x.fillStyle = bg; x.fillRect(0, 0, w, h); x.fillStyle = fg; x.globalAlpha = 0.14; x.beginPath(); x.moveTo(0, h); x.lineTo(w, h * 0.42); x.lineTo(w, h); x.fill(); x.globalAlpha = 1; x.save(); x.translate(w / 2, h / 2); x.scale(1.42, 1); x.font = `800 640px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(t, 0, 30); x.restore(); x.save(); x.translate(130, 130); x.scale(1.42, 1); x.font = `800 150px ${FONT}`; x.textAlign = 'center'; x.fillText(t, 0, 40); x.restore(); }, { coat: 0.9, coatRough: 0.14 }); };
+  const list = [['r', '7'], ['b', '3'], ['g', '5'], ['k', '9'], ['w', '2'], ['b', '8'], ['r', '4'], ['g', '1'], ['k', '6'], ['w', '0'], ['r', '2'], ['b', '5'], ['g', '8'], ['k', '3'], ['w', '7'], ['r', '9']];
+  const put = (p, r, i, k, sc = 1) => { const g = K.bend(subdiv(1.25, 1.78, 0.025, 0.12, 26), k || 0.001); const o = grp(s, p, r, sc); add(o, g, [face(...list[i]), lac('#241318')]); };
+  put([-0.15, 2.5, 1.5], [-0.1, 0.12, 0.14], 0, 0.12, 1.28); put([-1.75, 2.0, 0.7], [-0.15, 0.5, 0.42], 1, 0.22, 1.12); put([1.55, 2.25, 0.8], [0.0, -0.45, -0.3], 2, 0.2, 1.14); put([0.75, 3.75, -0.2], [0.25, -0.2, -0.5], 3, 0.25); put([-1.15, 3.7, -0.3], [0.1, 0.35, 0.65], 4, 0.25); put([2.75, 3.3, -0.9], [0.2, -0.8, -0.75], 5, 0.3, 0.95); put([-2.95, 3.1, -0.8], [0, 0.85, 0.9], 6, 0.3, 0.95); put([0.4, 1.05, 0.4], [-0.75, 0.1, -0.2], 8, 0.15); put([-2.6, 0.85, -0.3], [-0.9, 0.3, 0.7], 9, 0.2, 0.9); put([2.65, 1.1, -0.2], [-0.8, -0.3, -0.7], 10, 0.2, 0.9); put([-0.2, 0.05, 2.2], [-PI / 2, 0, 0.5], 11, 0.001); put([1.9, 0.05, 1.7], [-PI / 2, 0, -0.4], 12, 0.001);
+  return view([0, 1.75, 0], 0, 8, 12.4, '#3f0f1a', { keyColor: '#fff0e4', key: 1.8, rimColor: '#ff9ba6', rim: 3, domeColor: '#ff9aa4' }, { focus: [0, 2.5, 1.5], lens: 0.1 });
 };
 
+/* ---- Skyline Tycoon: a metropolis at night, standing on a board ---- */
 scenes.mietkoenig = (s) => {
-  cyc(s, '#7b5cb0', { back: -6 });
-  const gold = M.metal('#f0b840', 0.2), green = M.paint('#1f8a5b'), dk = M.paint('#12603f'), red = M.paint('#e0402c'), cream = M.paint('#fff1d3');
-  // corner of the board: a street of coloured lots
-  const cols = ['#ff8a3a', '#ff8a3a', '#e0402c', '#e0402c', '#ffc52b', '#ffc52b', '#3fa7dd']; for (let i = 0; i < 7; i++) { const x = (i - 3) * 1.06; add(s, rb(1.02, 0.14, 1.75, 0.05), M.card('#fdf0d2'), [x, 0.07, 1.35]); add(s, rb(0.98, 0.05, 0.42, 0.02), M.paint(cols[i]), [x, 0.15, 0.72]); }
-  // throne of coins
-  const st = [[0, 0, 11, 0.62], [-0.78, 0.18, 7, 0.5], [0.8, 0.14, 8, 0.5], [0.35, 0.78, 4, 0.46], [-0.42, 0.78, 5, 0.46]]; st.forEach(([x, z, n, r], i) => coins(s, [x, 0, z - 0.65], n, r, gold, i + 2));
-  // the duck
-  const d = grp(s, [0, 1.24, -0.6], [0, -0.42, 0], 1.12); const y = M.gloss('#ffd01f', { coatRough: 0.12 });
-  add(d, clay(D.blend(0.28, D.ell(0, 0.42, 0, 0.66, 0.46, 0.8), D.cone([0, 0.62, -0.55], [0, 0.98, -0.98], 0.24, 0.06), D.ball(0, 1.22, 0.36, 0.44), D.cone([0, 0.7, 0.25], [0, 1.0, 0.33], 0.36, 0.3)), [-0.9, -0.15, -1.2], [0.9, 1.8, 1], 0.03), y);
-  for (const x of [-1, 1]) add(d, clay(D.blend(0.12, D.ell(x * 0.62, 0.5, -0.06, 0.13, 0.27, 0.44), D.cone([x * 0.66, 0.55, -0.35], [x * 0.72, 0.74, -0.62], 0.12, 0.05)), [x > 0 ? 0.3 : -1, 0.1, -0.9], [x > 0 ? 1 : -0.3, 1, 0.6], 0.025), y);
-  const beak = M.gloss('#ff7a1f'); add(d, clay(D.blend(0.05, D.ell(0, 1.17, 0.84, 0.23, 0.065, 0.24), D.ell(0, 1.06, 0.79, 0.16, 0.05, 0.17)), [-0.4, 0.9, 0.4], [0.4, 1.4, 1.2], 0.02), beak); eyes(d, { x: 0.2, y: 1.36, z: 0.72, r: 0.065, lid: { mat: y, h: 1.3, tilt: -0.12 } });
-  const cr = grp(d, [0, 1.58, 0.3], [-0.1, 0, 0.12], 1.25); add(cr, turn([[0.27, 0], [0.31, 0, 0.02], [0.31, 0.14, 0.02], [0.27, 0.14]]), gold); for (let i = 0; i < 7; i++) { const a = i / 7 * 2 * PI; add(cr, turn([[0, 0], [0.1, 0], [0.015, 0.26, 0.01], [0, 0.26]], 24), gold, [Math.sin(a) * 0.285, 0.1, Math.cos(a) * 0.285], [Math.cos(a) * 0.15, 0, -Math.sin(a) * 0.15]); add(cr, sph(0.05), i % 2 ? M.gloss('#e0402c') : M.gloss('#3fa7dd'), [Math.sin(a) * 0.33, 0.38, Math.cos(a) * 0.33]); } add(cr, sph(1), M.felt('#c22a4a'), [0, 0.12, 0], [0, 0, 0], [0.25, 0.17, 0.25]);
-  // property
-  house(s, [-2.05, 0, -0.75], [0, 0.35, 0], 1.75, red, M.paint('#a8231c'), { h: 1.0 }); house(s, [2.05, 0, -0.65], [0, -0.35, 0], 1.3, green, dk); house(s, [3.05, 0, -1.6], [0, -0.3, 0], 1.3, green, dk); house(s, [-3.3, 0, -1.7], [0, 0.4, 0], 1.3, green, dk); house(s, [2.12, 0.14, 0.95], [0, -0.2, 0], 0.72, green, dk);
-  die(s, [-1.35, 0.43, 1.35], [0, 0.5, 0], 0.58, WHITE, BLACK, [6, 5, 3]); die(s, [-0.45, 0.40, 1.85], [0, -0.3, 0], 0.52, M.paint('#e0402c'), WHITE, [5, 4, 6]);
-  coins(s, [1.05, 0.14, 1.65], 3, 0.36, gold, 9); add(s, coin(0.36), gold, [0.42, 0.42, 1.32], [1.25, 0.2, 0.35]); add(s, coin(0.3), gold, [1.25, 2.65, 0.1], [1.0, 0.3, 0.6]); add(s, coin(0.3), gold, [-1.2, 3.1, -0.2], [0.8, 0, -0.7]);
-  return cam([0, 1.55, 0], 3, 13, 12.9, { fov: 28, focus: [0, 2.0, 0] });
+  set(s, '#14233b'); const b = grp(s, [0, 0.14, 0], [0, 0.72, 0]), S = 5.6; add(b, rb(S, 0.28, S, 0.06), lac('#0c1524')); add(b, box(S - 1.7, 0.02, S - 1.7), { color: '#0a111d', coat: 1, coatRough: 0.1 }, [0, 0.15, 0]);
+  const strip = ['#ff7a5c', '#8fb6ff', '#f3c98b', '#c08cf0', '#79d6c0']; for (let side = 0; side < 4; side++) { const g = grp(b, [0, 0.145, 0], [0, side * PI / 2, 0]); for (let i = 0; i < 7; i++) { const x = (i - 3) * 0.66; add(g, box(0.62, 0.02, 0.74), lac('#24364f', { coatRough: 0.25 }), [x, 0, S / 2 - 0.43]); if (i % 3 !== 2) add(g, box(0.62, 0.05, 0.16), { color: strip[(side * 2 + (i / 3 | 0)) % 5], coat: 1, coatRough: 0.1 }, [x, 0.012, S / 2 - 0.72]); } }
+  const q = rng(17), lit = [glow('#ffd79a', 3.2), glow('#ffbf73', 2.6), glow('#cfe2ff', 2.2)], body = [lac('#1d2c45', { coatRough: 0.14 }), lac('#2a3a55', { coatRough: 0.14 }), lac('#141d2f', { coatRough: 0.1 })];
+  const tower = (x, z, w, d, h, m, cap) => { const g = grp(b, [x, 0.15, z]); add(g, rb(w, h, d, 0.02, 2), m, [0, h / 2, 0]); const fl = Math.floor((h - 0.16) / 0.13), nx = Math.max(2, Math.round(w / 0.12)), nz = Math.max(2, Math.round(d / 0.12)); for (let f = 0; f < fl; f++) { for (let i = 0; i < nx; i++) if (q() < 0.5) add(g, box(w / nx * 0.6, 0.062, 0.01), lit[q() * 3 | 0], [(i + 0.5) / nx * (w - 0.05) - (w - 0.05) / 2, 0.13 + f * 0.13, d / 2 + 0.002]); for (let i = 0; i < nz; i++) if (q() < 0.42) add(g, box(0.01, 0.062, d / nz * 0.6), lit[q() * 3 | 0], [-w / 2 - 0.002, 0.13 + f * 0.13, (i + 0.5) / nz * (d - 0.05) - (d - 0.05) / 2]); } cap?.(g, h); };
+  const gold = steel('#e6b070', 0.16), spire = (g, h) => { add(g, turn([[0.2, 0], [0.12, 0.3, 0.05], [0.03, 0.5], [0.012, 1.0], [0, 1.0]], 24), gold, [0, h, 0]); }, top = (g, h) => add(g, box(0.3, 0.12, 0.3), gold, [0, h + 0.06, 0]);
+  tower(0.1, 0.1, 0.78, 0.78, 3.5, body[0], spire); tower(-0.95, 0.45, 0.66, 0.6, 2.35, body[1], top); tower(0.95, -0.55, 0.64, 0.66, 2.75, body[2], top); tower(0.95, 0.75, 0.6, 0.6, 1.55, body[1]); tower(-0.7, -0.9, 0.7, 0.62, 2.95, body[2], (g, h) => add(g, new THREE.CylinderGeometry(0.2, 0.33, 0.3, 32), gold, [0, h + 0.15, 0])); tower(0.05, -1.35, 0.56, 0.5, 1.9, body[1]); tower(-0.15, 1.3, 0.62, 0.5, 1.15, body[0]); tower(-1.45, -0.35, 0.42, 0.5, 1.4, body[0]); tower(-1.35, 1.3, 0.5, 0.52, 0.8, body[2]); tower(1.5, 0.1, 0.4, 0.5, 1.0, body[0]); tower(1.45, -1.4, 0.5, 0.5, 1.25, body[1]); tower(-1.5, -1.4, 0.5, 0.5, 1.1, body[1]);
+  return view([0, 1.6, 0], 0, 21, 12.8, '#14233b', { keyColor: '#ffe3c0', key: 1.6, rimColor: '#8fb4ff', rim: 4.2, domeColor: '#8fb0ff', dome: 0.32 }, { lens: 0.03, exposure: 1.25 });
 };
 
-/* Tin ship along +x */
-function ship(p, pos, rot, k, { low, side, deck, tower, funnel, band, gun = true } = {}) {
-  const g = grp(p, pos, rot, k); const L = 3.4, W = 0.56, w = (t) => W * Math.min(1, (1 - Math.abs(2 * t - 1) ** (t > 0.5 ? 2.1 : 4.5))) ** 0.75, sheer = (t) => 0.5 + 0.42 * Math.max(0, t - 0.55) ** 1.5 * 2 + 0.1 * Math.max(0, 0.3 - t);
-  const shell = (v0, v1, out) => { const pos2 = [], idx = [], nx = 90, nv = 14; for (let i = 0; i <= nx; i++) { const t = i / nx, ww = w(t); for (let j = 0; j <= nv; j++) { const v = v0 + (v1 - v0) * j / nv; const y = -0.42 + (sheer(t) + 0.42) * v; const fl = (0.55 + 0.45 * Math.min(1, v * 1.6) ** 0.7) * Math.min(1, (v * 5) ** 0.5); pos2.push((t - 0.5) * L * (0.86 + 0.14 * v) + (t > 0.5 ? 0.12 * v * (t - 0.5) : 0), y, ww * fl + out); } }
-    const n = nv + 1; for (let i = 0; i < nx; i++) for (let j = 0; j < nv; j++) { const a = i * n + j; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); } const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); q.setIndex(idx); q.computeVertexNormals(); return q; };
-  const both = (geo, m) => { add(g, geo, m); add(g, geo, m, [0, 0, 0], [0, 0, 0], [1, 1, -1]); }; both(shell(0, 0.42, 0), low); both(shell(0.42, 1, 0), side); both(shell(0.42, 0.47, 0.012), band);
-  const sh = new THREE.Shape(); const pt = []; for (let i = 0; i <= 60; i++) { const t = i / 60; pt.push([(t - 0.5) * L + (t > 0.5 ? 0.12 * (t - 0.5) : 0), w(t) * 1.0]); } const dk = []; const id = []; pt.forEach(([x, z], i) => { const y = sheer(i / 60) - 0.07; dk.push(x, y, z, x, y, -z); if (i) { const a = (i - 1) * 2; id.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }); const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dk, 3)); dg.setIndex(id); dg.computeVertexNormals(); add(g, dg, deck);
-  for (const z of [1, -1]) add(g, sweep(pt.map(([x, q2], i) => [x, sheer(i / 60), q2 * z]), 0.028, { seg: 160, radial: 12 }), band);
-  add(g, rb(1.3, 0.34, 0.66, 0.07), tower, [-0.1, 0.62, 0]); add(g, rb(0.72, 0.34, 0.56, 0.07), tower, [0.12, 0.92, 0]); add(g, rb(0.8, 0.06, 0.64, 0.03), band, [0.12, 1.1, 0]);
-  for (let i = 0; i < 4; i++) for (const z of [1, -1]) { const o = turn([[0.05, 0], [0.085, 0, 0.01], [0.085, 0.03, 0.01], [0.05, 0.03]], 30); o.rotateX(PI / 2); add(g, o, M.metal('#e6c36a'), [-0.55 + i * 0.3, 0.64, z * 0.32], [0, z < 0 ? PI : 0, 0]); add(g, sph(1, 24, 16), M.gloss('#23405f'), [-0.55 + i * 0.3, 0.64, z * 0.325], [0, 0, 0], [0.055, 0.055, 0.015]); }
-  for (const [x, h] of [[-0.35, 0.62], [-0.78, 0.5]]) { const f = grp(g, [x, 0.78, 0], [0, 0, 0.1]); add(f, rcyl(0.17, h, 0.03, 0.16), funnel); add(f, rcyl(0.178, 0.12, 0.02), band, [0, h * 0.25, 0]); add(f, rcyl(0.13, 0.02, 0.005), BLACK, [0, h / 2 + 0.002, 0]); }
-  if (gun) { add(g, rcyl(0.24, 0.2, 0.06, 0.2), tower, [0.98, 0.66, 0]); for (const z of [-0.08, 0.08]) limb(g, [1.08, 0.72, z], [1.5, 0.84, z], 0.04, M.metal('#8c98a5')); }
-  limb(g, [0.12, 1.1, 0], [0.05, 1.75, 0], 0.022, M.metal('#d8dde2')); return g;
-}
+/* ---- Sea Battle: a warship at night, the sea divided into squares ---- */
 scenes['schiffe-versenken'] = (s) => {
-  cyc(s, '#3a5c94', { back: -6.5, y: -1 });
-  const wave = (x, z) => 0.13 * Math.sin(x * 1.5 + z * 0.8) + 0.09 * Math.sin(z * 2.1 - x * 0.7 + 1) + 0.05 * Math.sin(x * 3.3 + z * 2.4); const sea = grp(s, [0, 0, 0]); const e = 3.7; add(sea, field((x, z) => { const d = Math.max(Math.abs(x) / 1.18, Math.abs(z)) - e + 0.45; return wave(x, z) - (d > 0 ? d * d * 4 : 0); }, e * 2.36, e * 2, 260, 220), M.gloss('#1b6fb5', { kind: 2, bump: 1.2, coatRough: 0.1 })); add(sea, rb(e * 2.34, 1, e * 1.98, 0.1), M.gloss('#1b6fb5'), [0, -1.0, 0]);
-  const cream = M.tin('#fff3dc'), red = M.tin('#e5352b'), navy = M.tin('#1d3557');
-  const sh = ship(s, [-0.55, 0.32, 0.75], [-0.12, 0.32, 0.2], 1.16, { low: red, side: cream, deck: M.birch({ axis: 0 }), tower: cream, funnel: red, band: M.tin('#ffc22e') });
-  // clockwork key
-  const key = grp(sh, [-1.25, 0.78, 0], [0, 0.4, 0]); const br = M.metal('#e8b84e', 0.2); limb(key, [0, -0.4, 0], [0, 0.18, 0], 0.045, br); for (const x of [-0.16, 0.16]) add(key, new THREE.TorusGeometry(0.13, 0.045, 16, 40), br, [x, 0.3, 0]);
-  // captain
-  const cp = grp(sh, [0.5, 1.06, 0.12], [0.1, 0.7, -0.25], 1.0); add(cp, sph(0.27), M.wood('#efcf9f', '#d7a568'), [0, 0.26, 0]); eyes(cp, { x: 0.09, y: 0.3, z: 0.24, r: 0.045, big: true, look: [0.5, 0.2] }); add(cp, sph(1), { color: '#5b1f1a' }, [0, 0.14, 0.25], [0.2, 0, 0], [0.05, 0.06, 0.02]); add(cp, rcyl(0.21, 0.14, 0.05, 0.27), cream, [0, 0.52, 0], [-0.15, 0, 0.1]); add(cp, rcyl(0.22, 0.05, 0.02), navy, [0, 0.45, 0], [-0.15, 0, 0.1]);
-  // near miss
-  const F = [1.95, 0, 0.35], w = M.gloss('#eaf8ff', { coatRough: 0.05 }); const q = rng(14), parts = [D.cone([F[0], 0, F[2]], [F[0], 1.5, F[2]], 0.52, 0.26), D.cone([F[0], 1.3, F[2]], [F[0] + 0.05, 2.6, F[2]], 0.27, 0.13), D.ball(F[0] + 0.08, 3.1, F[2], 0.13)]; for (let i = 0; i < 15; i++) { const a = i / 15 * 2 * PI + q(-0.15, 0.15), r = q(0.55, 1.1), h = q(1.3, 2.6), b = [F[0] + Math.cos(a) * r, h, F[2] + Math.sin(a) * r * 0.9]; const m = [F[0] + Math.cos(a) * r * 0.55, h * 0.62, F[2] + Math.sin(a) * r * 0.5]; parts.push(D.cone([F[0], 0.35, F[2]], m, 0.2, 0.13), D.cone(m, b, 0.13, 0.07), D.ball(b[0] + Math.cos(a) * 0.16, h + 0.22, b[2] + Math.sin(a) * 0.12, q(0.06, 0.11))); } for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * PI, r = 0.82; parts.push(D.ball(F[0] + Math.cos(a) * r, 0.08, F[2] + Math.sin(a) * r * 0.9, q(0.2, 0.3))); }
-  add(s, clay(D.blend(0.2, ...parts), [0.4, -0.3, -1.2], [3.5, 3.5, 1.9], 0.034), w);
-  // foam at the bow, target pegs, a small ship sneaking off
-  { const L = Array.from({ length: 16 }, (_, i) => { const t = i / 15; return [-2.55 + t * 3.0, 0.02 + 0.03 * Math.sin(i * 2), 1.42 + 0.42 * Math.sin(t * PI) - t * 0.25, 0.13 + 0.05 * Math.sin(i * 1.7) ** 2]; }); puff(s, L, w, { k: 0.3, cell: 0.03, bump: 0.08 }); }
-  ship(s, [-1.9, 0.28, -2.1], [0.05, 2.9, -0.06], 0.66, { low: navy, side: M.tin('#7fa3c7'), deck: M.birch({ axis: 0 }), tower: M.tin('#b9cfe2'), funnel: navy, band: red, gun: true });
-  for (const [x, z, m] of [[2.9, 2.0, red], [-3.2, 2.35, cream]]) { const pg = grp(s, [x, 0.12, z], [0.1, 0, 0.1]); add(pg, rcyl(0.1, 0.5, 0.03), m); add(pg, sph(0.2), m, [0, 0.35, 0]); }
-  return cam([0.35, 1.3, 0], 0, 15, 13.3, { fov: 28, focus: [-0.2, 1.2, 0.9] });
+  const sea = (x, z) => 0.09 * Math.sin(x * 1.3 + z * 0.6) + 0.07 * Math.sin(z * 2.1 - x * 0.7) + 0.05 * (noise(x * 2.2 + 40, 3, z * 2.2 + 40) - 0.5) + 0.03 * (noise(x * 6 + 40, 7, z * 6 + 40) - 0.5);
+  set(s, '#0c2a3f', { back: -13, y: -0.6 }); add(s, field(sea, 32, 24, 420, 320), { color: '#0a3048', coat: 0.8, coatRough: 0.42 });
+  const line = glow('#5fb4e6', 0.35); for (let i = -7; i <= 7; i++) { add(s, sweep(Array.from({ length: 40 }, (_, k) => { const z = -8 + k * 0.36; return [i * 1.35, sea(i * 1.35, z) + 0.02, z]; }), 0.014, { seg: 120, radial: 6 }), line); } for (let i = -5; i <= 4; i++) add(s, sweep(Array.from({ length: 56 }, (_, k) => { const x = -10 + k * 0.365; return [x, sea(x, i * 1.35) + 0.02, i * 1.35]; }), 0.014, { seg: 160, radial: 6 }), line);
+  const g = grp(s, [-0.65, 0.05, 0.1], [0.015, 0.42, 0.02], 1.02), hull = { color: '#8496a6', kind: 7, coat: 0.7, coatRough: 0.3 }, dark = { color: '#26323d', coat: 0.6, coatRough: 0.3 };
+  const P = [], I = [], n = 60, sec = 9; for (let i = 0; i <= n; i++) { const t = i / n, x = -2.6 + 5.4 * t, w = 0.52 * Math.pow(Math.sin(PI * Math.min(1, 0.16 + t * 0.84)), 0.55) * (t > 0.6 ? 1 - ((t - 0.6) / 0.4) ** 2.2 : 1), h = 0.5 + 0.26 * Math.max(0, t - 0.55) ** 1.5 * 3; for (let k = 0; k < sec; k++) { const a = k / (sec - 1) * 2 - 1, y = Math.abs(a); P.push(x + (t > 0.7 ? y * (t - 0.7) * 0.9 : 0), -0.25 + (h + 0.25) * y ** 1.4, Math.sign(a) * w * (0.55 + 0.45 * y) * Math.min(1, y * 3)); } }
+  for (let i = 0; i < n; i++) for (let k = 0; k < sec - 1; k++) { const a = i * sec + k; I.push(a, a + sec, a + 1, a + 1, a + sec, a + sec + 1); } for (let i = 0; i < n; i++) { const a = i * sec, c = a + sec - 1; I.push(a, c, a + sec, c, c + sec, a + sec); } for (let k = 1; k < sec - 1; k++) I.push(0, k, k + 1); const H = new THREE.BufferGeometry(); H.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); H.setIndex(I); add(g, K.crease(H, 35), hull);
+  const slab = (w, h, d, p, m = hull) => add(g, ext(rpoly([[-w / 2, 0], [w / 2, 0], [w / 2 - h * 0.45, h], [-w / 2 + h * 0.25, h]], 0.03), d, 0.02), m, p); slab(2.0, 0.42, 0.7, [-0.2, 0.5, 0]); slab(1.05, 0.42, 0.56, [0.15, 0.9, 0]); slab(0.6, 0.3, 0.42, [0.2, 1.3, 0]); add(g, box(0.62, 0.06, 0.585), glow('#ffd9a0', 3), [0.18, 1.14, 0]); slab(0.5, 0.55, 0.36, [-0.75, 0.9, 0], dark);
+  limb(g, [0.1, 1.55, 0], [0.0, 2.55, 0], 0.03, dark, 0.012); limb(g, [-0.02, 2.1, -0.28], [-0.02, 2.1, 0.28], 0.014, dark); add(g, new THREE.CylinderGeometry(0.16, 0.16, 0.05, 32), dark, [0.06, 1.75, 0]); const gun = (x, y, sgn) => { add(g, ext(rpoly([[-0.24, 0], [0.24, 0], [0.12, 0.22], [-0.2, 0.22]], 0.03), 0.38, 0.03), hull, [x, y, 0], [0, sgn > 0 ? 0 : PI, 0]); for (const z of [-0.08, 0.08]) limb(g, [x + sgn * 0.15, y + 0.13, z], [x + sgn * 0.85, y + 0.24, z], 0.026, dark); }; gun(1.35, 0.55, 1); gun(-1.55, 0.5, -1);
+  // the near miss
+  const q = rng(8), parts = [D.cone([0, -0.2, 0], [0.05, 1.5, 0], 0.42, 0.17), D.cone([0.05, 1.4, 0], [0.12, 2.5, 0], 0.18, 0.05)]; for (let i = 0; i < 16; i++) { const a = i / 16 * 6.28 + q(-0.2, 0.2), r = q(0.5, 1.0), h = q(0.7, 1.9); parts.push(D.cone([Math.sin(a) * 0.2, 0, Math.cos(a) * 0.2], [Math.sin(a) * r * 0.7, h, Math.cos(a) * r * 0.7], 0.14, 0.04), D.ball(Math.sin(a) * r * 0.82, h + 0.18, Math.cos(a) * r * 0.82, q(0.04, 0.075))); }
+  const w = grp(s, [2.45, 0, -0.65]); add(w, clay(D.blend(0.16, ...parts), [-1.3, -0.3, -1.3], [1.3, 2.7, 1.3], 0.03), { color: '#dcf0fb', trans: 0.72, density: 0.25, ior: 1.33, rough: 0.05, coat: 1, coatRough: 0.08 }); add(w, new THREE.TorusGeometry(1.0, 0.07, 12, 60), { color: '#cfe6f4', coat: 1, coatRough: 0.2 }, [0, 0.06, 0], [PI / 2, 0, 0]);
+  return view([0.25, 0.7, 0], 0, 14, 11.6, '#0c2a3f', { keyColor: '#eef6ff', key: 1.7, keyDir: [-1.0, 0.7, 0.9], rimColor: '#a8dcff', rim: 3.4, rimDir: [0.5, 1.1, -1.0], domeColor: '#7fc0ea', dome: 0.24 }, { lens: 0.03 });
 };
 
+/* ---- Ludo: enamelled pawns on an inlaid board ---- */
 scenes['ludo-club'] = (s) => {
-  cyc(s, '#ecd3a4', { back: -7 });
-  const P = { r: '#dd3427', y: '#ffbf1f', g: '#249a55', b: '#2368c4' }, pm = Object.fromEntries(Object.entries(P).map(([k, c]) => [k, M.paint(c)])); const cream = M.paint('#fffaf0');
-  const b = grp(s, [0, 0.2, 0], [0, 0.6, 0]); const u = 0.62; add(b, rb(11 * u + 0.5, 0.4, 11 * u + 0.5, 0.16), M.birch({ axis: 0, scale: 0.8 })); add(b, rb(11 * u + 0.86, 0.34, 11 * u + 0.86, 0.16), pm.r, [0, -0.07, 0]);
-  const disc = turn([[0, 0], [0.245, 0], [0.245, 0.05, 0.02], [0, 0.05]], 48); const path = []; const X = (i) => (i - 5) * u;
-  for (let i = 0; i < 11; i++) for (let j = 0; j < 11; j++) { const arm = (i >= 4 && i <= 6) || (j >= 4 && j <= 6); if (!arm) continue; if (i === 5 && j === 5) { add(b, rb(0.5, 0.08, 0.5, 0.03), M.walnut(), [0, 0.21, 0]); continue; } let c = null; if (i === 5 && j > 0 && j < 5) c = 'g'; else if (i === 5 && j > 5 && j < 10) c = 'r'; else if (j === 5 && i > 0 && i < 5) c = 'y'; else if (j === 5 && i > 5 && i < 10) c = 'b'; if (i === 6 && j === 0) c = 'g'; if (i === 4 && j === 10) c = 'r'; if (i === 0 && j === 4) c = 'y'; if (i === 10 && j === 6) c = 'b'; if (i === 5 && (j === 4 || j === 6) || j === 5 && (i === 4 || i === 6)) { /* home row */ } add(b, disc, c ? pm[c] : cream, [X(i), 0.19, X(j)]); }
-  const kegel = (p, r, c, k = 1, face) => { const g = grp(b, p, r, k); add(g, turn([[0, 0], [0.27, 0, 0.05], [0.27, 0.09, 0.05], [0.12, 0.6, 0.2], [0.09, 0.68], [0, 0.7]]), pm[c]); add(g, sph(0.215), pm[c], [0, 0.82, 0]); if (face) { const f = grp(g, [0, 0.84, 0], [0, face, 0]); eyes(f, { x: 0.08, y: 0.02, z: 0.185, r: 0.038, big: true, look: [0.1, 0] }); add(f, sph(1), { color: '#4a1512' }, [0, -0.09, 0.2], [0.2, 0, 0], [0.035, 0.045, 0.015]); } return g; };
-  for (const [i, j, c] of [[1.4, 1.4, 'y'], [8.6, 1.4, 'g'], [1.4, 8.6, 'r'], [8.6, 8.6, 'b']]) for (const [a, d] of [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]]) { add(b, turn([[0, 0], [0.32, 0], [0.32, 0.05, 0.02], [0, 0.05]], 56), pm[c], [X(i + a), 0.19, X(j + d)]); if (!(c === 'r' && a > 0 && d > 0) && !(c === 'b' && a < 0)) kegel([X(i + a), 0.24, X(j + d)], [0, 0, 0], c, 1.05); }
-  // red kicks blue off its field
-  kegel([X(4.5), 0.52, X(8)], [0, 0, -0.42], 'r', 1.75, -0.2); kegel([X(6.75), 1.45, X(7.0)], [0.35, 0, -1.0], 'b', 1.75, -0.75);
-  for (const [x, y, z, r] of [[5.3, 0.35, 8.5, 0.12], [5.75, 0.33, 8.75, 0.09], [5.0, 0.32, 8.95, 0.08]]) add(b, sph(r), M.felt('#fffaf0'), [X(x), y, X(z)]);
-  die(s, [1.75, 0.78, 2.6], [0, 0.35, 0], 0.72, WHITE, M.gloss('#dd3427'), [6, 5, 3]);
-  return cam([0.6, 0.95, 0.85], 0, 31, 12.4, { fov: 28, focus: [0, 1, 2.2] });
+  set(s, '#3c1d13'); const b = grp(s, [0, 0.12, 0], [0, 0.6, 0]), u = 0.62; add(b, rb(u * 11 + 0.4, 0.24, u * 11 + 0.4, 0.05), lac('#1b0d08')); add(b, box(u * 11 + 0.1, 0.02, u * 11 + 0.1), lac('#2e1710', { coatRough: 0.16 }), [0, 0.12, 0]);
+  const C = { r: '#d8402c', b: '#3f74d8', g: '#2f9a72', y: '#e6a045' }, brass = steel('#d9a06a', 0.2), dot = (x, z, m, r = 0.24) => { add(b, new THREE.CylinderGeometry(r, r, 0.03, 40), m, [x * u, 0.135, z * u]); add(b, new THREE.TorusGeometry(r, 0.018, 8, 40), brass, [x * u, 0.15, z * u], [PI / 2, 0, 0]); }, pale = lac('#cdb49c', { coatRough: 0.15 });
+  for (let i = -5; i <= 5; i++) for (const j of [-1, 1]) { if (Math.abs(i) >= 1) { dot(i, j, pale); dot(j, i, pale); } } for (const k of [-5, 5]) { dot(k, 0, pale); dot(0, k, pale); }
+  [['r', 0, 1], ['b', 1, 0], ['g', 0, -1], ['y', -1, 0]].forEach(([c, x, z]) => { for (let i = 1; i < 5; i++) dot(x * i, z * i, lac(C[c])); }); [['r', -1, 1], ['b', 1, 1], ['g', 1, -1], ['y', -1, -1]].forEach(([c, x, z]) => { for (const a of [3.4, 4.6]) for (const e of [3.4, 4.6]) dot(x * a, z * e, lac(C[c]), 0.27); });
+  const peg = (x, z, c, k = 1, y = 0) => { const g = grp(b, [x * u, 0.15 + y, z * u], [0, 0, 0], k); add(g, turn([[0, 0], [0.27, 0, 0.04], [0.27, 0.08, 0.04], [0.2, 0.2, 0.08], [0.09, 0.66, 0.2], [0.13, 0.74, 0.03], [0, 0.76]]), lac(C[c], { coatRough: 0.05 })); add(g, sph(0.19, 48, 36), lac(C[c], { coatRough: 0.05 }), [0, 0.88, 0]); add(g, new THREE.TorusGeometry(0.262, 0.02, 10, 48), brass, [0, 0.09, 0], [PI / 2, 0, 0]); };
+  peg(0, 2, 'r', 1.75); peg(-1, 4, 'b', 1.45); peg(1, -2, 'y', 1.45); for (const [x, z] of [[3.4, -3.4], [4.6, -3.4], [3.4, -4.6]]) peg(x, z, 'g', 1.35); for (const [x, z] of [[-3.4, -3.4], [-4.6, -3.4], [-4.6, -4.6]]) peg(x, z, 'y', 1.35); for (const [x, z] of [[3.4, 3.4], [4.6, 3.4]]) peg(x, z, 'b', 1.35); for (const [x, z] of [[-3.4, 3.4], [-4.6, 3.4], [-3.4, 4.6]]) peg(x, z, 'r', 1.35);
+  die(s, [1.55, 0.62, 1.9], [0, 0.25, 0], 0.76, lac('#efe2d2'), lac('#2a120b'), [6, 5, 3]);
+  return view([0.1, 0.35, 0.7], 0, 30, 11.4, '#3c1d13', { keyColor: '#ffe6cc', key: 1.8, rimColor: '#ffc49a', rim: 2.4, domeColor: '#ffb48c' }, { focus: [0.4, 1.0, 1.2], lens: 0.08 });
 };
 
+/* ---- Sandline: a runner under a low moon ---- */
 scenes.wuestensprint = (s) => {
-  cyc(s, '#ee9384', { back: -9, R: 5 });
-  const sand = M.sand('#e8a83e', '#ffd98a'), sand2 = M.sand('#dc8f45', '#f7bf78');
-  add(s, field((x, z) => 0.12 * Math.sin(x * 0.9 + z * 0.5) + 0.1 * Math.sin(z * 1.3 + x * 0.3) + 0.012 * Math.sin((x * 0.4 + z) * 16 + Math.sin(x * 2)), 22, 9, 420, 300), sand, [0, 0.26, 1.2]);
-  const dune = (z, h, w, c, m) => add(s, field((x, q) => h * Math.exp(-(((x - c) / w) ** 2)) * Math.max(0, 1 - (q / 1.6) ** 2) + 0.02 * Math.sin(x * 9 + q * 5), 22, 3.4, 200, 60), m, [0, -0.15, z]); dune(-3.6, 1.5, 3.2, -3.4, sand2); dune(-3.0, 1.0, 2.4, 3.8, sand); dune(-5.2, 2.0, 4, 2.6, M.sand('#cf7550', '#eda37a'));
-  const sun = rcyl(1.55, 0.14, 0.05); sun.rotateX(PI / 2); add(s, sun, M.card('#ffe08a'), [1.5, 3.3, -6.4]);
-  // cactus
-  const cg = M.clay('#2f9a62'), cx = grp(s, [0.35, 0.2, 0.35]); const ribs = (r0, h) => { const pts = []; for (let i = 0; i <= 40; i++) { const t = i / 40; pts.push([0, t * h, 0]); } const g = turn([[0, 0], [r0 * 0.9, 0], [r0, h * 0.4, 0.2], [r0 * 0.95, h - r0 * 0.9], ...Array.from({ length: 9 }, (_, i) => [Math.max(0, Math.cos((i + 1) / 9 * PI / 2) * r0 * 0.95), h - r0 * 0.9 + Math.sin((i + 1) / 9 * PI / 2) * r0 * 0.9])], 160); const P = g.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), a = Math.atan2(z, x), k = 1 - 0.09 * Math.abs(Math.sin(a * 5)) ** 0.7; P.setX(i, x * k); P.setZ(i, z * k); } g.computeVertexNormals(); return g; };
-  add(cx, ribs(0.36, 1.55), cg); for (const [sx, y, h] of [[-1, 0.62, 0.62], [1, 0.45, 0.7]]) { add(cx, sweep([[0, y, 0], [sx * 0.42, y, 0], [sx * 0.62, y + 0.12, 0], [sx * 0.64, y + 0.35, 0]], 0.17, { seg: 60 }), cg); add(cx, ribs(0.19, h), cg, [sx * 0.64, y + 0.25, 0]); }
-  const q = rng(3); for (let i = 0; i < 46; i++) { const a = q(-0.4, PI + 0.4), y = q(0.2, 1.4); limb(cx, [Math.cos(a) * 0.32, y, Math.sin(a) * 0.32], [Math.cos(a) * 0.45, y + 0.02, Math.sin(a) * 0.45], 0.011, WHITE); } for (let i = 0; i < 6; i++) { const a = i * PI / 3; add(cx, sph(1), M.clay('#ff5f7e'), [Math.cos(a) * 0.1 + 0.04, 1.58, Math.sin(a) * 0.1 + 0.05], [0, -a, 0.5], [0.13, 0.05, 0.08]); }
-  // fennec, mid-leap, running towards +x
-  const f = grp(s, [0.05, 2.5, 0.45], [0, -0.3, 0.2], 1.08), fur = M.clay('#f6c583'), pale = M.clay('#fff0d6'), dark = M.clay('#7a4028'), z2 = 0.17;
-  const legs = [[[0.55, -0.12, z2], [0.98, -0.2, z2], [1.38, 0.02, z2]], [[0.5, -0.12, -z2], [0.88, -0.3, -z2], [1.24, -0.22, -z2]], [[-0.55, -0.1, z2], [-0.95, -0.36, z2], [-1.42, -0.42, z2]], [[-0.55, -0.1, -z2], [-1.0, -0.22, -z2], [-1.42, -0.18, -z2]]];
-  const body = [D.ell(0, 0, 0, 0.72, 0.34, 0.31), D.ball(0.42, 0.06, 0, 0.34), D.ball(-0.46, -0.02, 0, 0.32), D.cone([0.5, 0.12, 0], [0.78, 0.5, 0], 0.26, 0.24)]; for (const l of legs) body.push(D.cone(l[0], l[1], 0.16, 0.1), D.cone(l[1], l[2], 0.1, 0.085));
-  body.push(D.cone([-0.7, 0.05, 0], [-1.05, 0.3, 0], 0.12, 0.2), D.cone([-1.05, 0.3, 0], [-1.5, 0.52, 0], 0.22, 0.19)); add(f, clay(D.blend(0.14, ...body), [-2, -0.7, -0.6], [1.7, 0.95, 0.6], 0.026), fur);
-  for (const l of legs) add(f, sph(1), dark, l[2], [0, 0, 0], [0.13, 0.095, 0.1]); add(f, clay(D.cone([-1.52, 0.53, 0], [-1.86, 0.68, 0], 0.2, 0.07), [-2.1, 0.2, -0.3], [-1.2, 1, 0.3], 0.025), dark); add(f, sph(1), pale, [0.62, -0.02, 0], [0, 0, 0.6], [0.24, 0.36, 0.27]);
-  const h = grp(f, [0.92, 0.72, 0], [0, 0.95, -0.12], 1.12); // head looks along +z before the turn
-  add(h, clay(D.blend(0.16, D.ell(0, 0, 0, 0.42, 0.36, 0.37), D.cone([0, -0.1, 0.25], [0, -0.13, 0.55], 0.19, 0.075)), [-0.55, -0.5, -0.5], [0.55, 0.5, 0.75], 0.024), fur); for (const x of [-1, 1]) { add(h, sph(1), pale, [x * 0.2, -0.12, 0.2], [0, x * 0.5, 0], [0.19, 0.17, 0.2]); const e = grp(h, [x * 0.29, 0.26, -0.03], [-0.12, x * 0.15, -x * 0.42]); add(e, clay(D.cut(0.05, D.ell(0, 0.42, 0, 0.25, 0.52, 0.12), D.ell(0, 0.4, 0.13, 0.16, 0.38, 0.1)), [-0.35, -0.2, -0.2], [0.35, 1.05, 0.25], 0.022), fur); add(e, sph(1), M.clay('#ff9d8a'), [0, 0.4, 0.045], [0, 0, 0], [0.155, 0.37, 0.03]); }
-  add(h, sph(1), BLACK, [0, -0.09, 0.625], [0, 0, 0], [0.065, 0.05, 0.05]); eyes(h, { x: 0.17, y: 0.05, z: 0.33, r: 0.062, big: true, look: [0.25, -0.35] }); add(h, sweep([[-0.12, -0.2, 0.47], [0, -0.235, 0.54], [0.12, -0.2, 0.47]], 0.014, { seg: 20, radial: 10 }), dark);
-  // goggles and scarf
-  const br = M.metal('#e6b24c', 0.22); add(h, turn([[0.375, -0.05], [0.4, -0.05, 0.02], [0.4, 0.05, 0.02], [0.375, 0.05]]), M.card('#6b3a22'), [0, 0.18, -0.02], [-0.25, 0, 0], [1, 1, 0.95]); for (const x of [-1, 1]) { const g = grp(h, [x * 0.14, 0.27, 0.3], [-0.55, x * 0.25, 0]); add(g, new THREE.TorusGeometry(0.105, 0.032, 16, 48), br); add(g, sph(1), M.gloss('#7fd0e0'), [0, 0, 0], [0, 0, 0], [0.1, 0.1, 0.045]); }
-  const red = M.felt('#e0342c'); add(f, new THREE.TorusGeometry(0.29, 0.1, 20, 60), red, [0.72, 0.36, 0], [PI / 2, -0.7, 0]); for (const [o, k] of [[0.12, 1], [-0.12, 0.82]]) add(f, ribbon([[0.55, 0.42, o * 1.5, 1.2], [0.1, 0.72, o * 2, 1.0], [-0.4, 0.78, o * 1.6, 1.4], [-0.95 * k, 1.12, o * 2.6, 0.9], [-1.5 * k, 1.02, o * 2, 1.3], [-2.0 * k, 1.36, o * 3, 0.9]], (u) => 0.24 + 0.08 * u, 0.05), red);
-  puff(s, [[-2.0, 0.22, 0.9, 0.2], [-1.75, 0.3, 0.85, 0.26], [-1.45, 0.2, 0.9, 0.17]], M.sand('#f3c573', '#ffe7b0')); add(s, sph(0.09), sand, [-1.4, 0.75, 0.9]); add(s, sph(0.06), sand, [-1.7, 0.95, 0.9]);
-  return cam([0.05, 2.2, 0], 0, 5, 14.2, { fov: 28, focus: [0.4, 2.2, 0.7] });
+  add(s, box(60, 40, 0.1), { color: '#2a1710', rough: 1, glow: '#5c2f1b', glowPower: 0.5 }, [0, 0, -24]); add(s, sph(4.3, 90, 60), { color: '#ffd9ae', glow: '#ffc894', glowPower: 1.1 }, [0.9, 5.6, -20]);
+  const dune = (a, f, p, y) => (x, z) => y + a * Math.sin(x * f + p + z * 0.25) + a * 0.4 * Math.sin(x * f * 2.3 + p * 2) + 0.012 * Math.sin((z + x * 0.25) * 17 + 2 * noise(x + 40, 1, z + 40));
+  const sand = (c, d) => ({ ...M.sand(c, d), coat: 0.25, coatRough: 0.5 }); add(s, field(dune(0.16, 0.5, 0.4, 0), 30, 9, 300, 260), sand('#6e3f28', '#a9683f'), [0, 0, 1.5]); add(s, field(dune(0.55, 0.32, 2.2, 0.35), 40, 7, 260, 120), sand('#56301f', '#7d4a2e'), [0, 0, -6]); add(s, field(dune(0.95, 0.22, 4.6, 0.9), 50, 7, 260, 120), sand('#432519', '#5e3623'), [0, 0, -12]);
+  const suit = { color: '#1a1012', coat: 0.8, coatRough: 0.25 }; const q = person(s, suit, { hip: [0, 0.98, 0], chest: [0, 1.32, 0.13], neck: [0, 1.49, 0.19], head: [0, 1.66, 0.27], sl: [-0.19, 1.41, 0.16], sr: [0.19, 1.41, 0.12], el: [-0.27, 1.17, 0.34], hl: [-0.2, 1.3, 0.6], er: [0.28, 1.2, -0.16], hr: [0.24, 0.98, -0.36], kl: [-0.1, 0.72, -0.4], fl: [-0.1, 0.74, -0.86], tl: [-0.1, 0.6, -0.98], kr: [0.1, 0.92, 0.46], fr: [0.1, 0.48, 0.6], tr: [0.1, 0.45, 0.79] }, { p: [-0.35, 0.8, 0.6], r: [0, 1.25, 0], s: [1.95, 1.75, 1.9] });
+  add(q.g, sweep([[0, 1.5, 0.1], [0.03, 1.55, -0.2], [-0.04, 1.46, -0.55], [0.05, 1.58, -0.95], [0, 1.5, -1.35]], (t) => 0.1 * (1 - 0.7 * t), { seg: 90, radial: 16, flat: 0.22 }), { color: '#ff6b45', coat: 0.4, coatRough: 0.4, glow: '#ff5a30', glowPower: 0.35 }); add(q.g, rb(0.15, 0.045, 0.05, 0.02), glow('#ffb27a', 4), [0, 1.68, 0.36]);
+  const rock = (x, z, h, r, sd) => { const g = grp(s, [x, 0, z]); for (const [dx, k, t] of [[0, 1, 0.1], [0.95, 0.5, -0.16]]) add(g, ext(rpoly([[-r, -0.3], [r * 0.9, -0.3], [r * 0.62, h * k], [-r * 0.35, h * k * 1.18]], 0.04), r * 1.1, 0.04), stone('#3a2118', { bump: 1.4 }), [dx * r * 1.4, 0, dx * 0.2], [0, 0.35 * sd, t]); }; rock(1.55, 0.7, 1.05, 0.34, 1); rock(2.05, 0.5, 0.62, 0.3, 2); rock(-3.3, -1.6, 1.8, 0.5, 3); rock(3.7, -2.4, 2.4, 0.6, 4);
+  return view([0, 1.55, 0], 0, 4, 11, '#2a1710', { key: 0.9, keyColor: '#ffd2ae', rim: 6, rimDir: [0.35, 0.95, -1.1], rimColor: '#ffc08a', dome: 0.2, domeColor: '#ff9f74' }, { lens: 0.02, exposure: 1.15 });
 };
 
+/* ---- Gravity Flip: walking on the ceiling of a dark hall ---- */
 scenes['gravity-flip'] = (s) => {
-  cyc(s, '#bccb62', { back: -4.5, y: -3 });
-  const vio = M.paint('#5a34a8', { axis: 0 }), lil = M.paint('#a583e8', { axis: 0 }), sun = M.paint('#ffb52e'), cream = M.paint('#fff4dc');
-  // floor and ceiling tracks of toy blocks
-  for (let i = -5; i <= 5; i++) { const hole = i === 1 || i === 2; add(s, rb(1.0, 0.62, 2.0, 0.1), i & 1 ? vio : lil, [i * 1.03, 4.65 + (i === 3 ? -0.3 : 0), 0]); if (!hole) add(s, rb(1.0, 0.62, 2.0, 0.1), i & 1 ? lil : vio, [i * 1.03, -0.31, 0]); }
-  const spike = (x, z, up, k = 1) => { const c = turn([[0, 0], [0.3, 0, 0.05], [0.025, 0.72, 0.03], [0, 0.73]]); add(s, c, M.gloss('#f04a38'), [x, up ? 0 : 4.34, z], [up ? 0 : PI, 0, 0], k); }; for (const x of [-1.35, -0.72, -0.1]) for (const z of [-0.35, 0.35]) spike(x, z, true); for (const z of [-0.35, 0.35]) spike(-3.1, z, false);
-  // runner on the ceiling
-  const r = grp(s, [-0.35, 4.36, 0.25], [0, 0, PI], 1.5); const f = figure(r, { p: [0, 0.12, 0], r: [0.12, -0.6, 0], body: M.paint('#ff7a2e'), mouth: 'smile', eye: { big: true, r: 0.058, look: [0.1, 0.35] }, arms: [[[-0.5, 0.5, 0.2], [-0.42, 0.72, 0.55]], [[0.5, 0.45, -0.15], [0.48, 0.2, -0.45]]], legs: [[[-0.18, -0.12, -0.3], [-0.18, 0.05, -0.62]], [[0.18, -0.15, 0.3], [0.18, -0.4, 0.42]]] });
-  // hair and tie have not noticed yet
-  const hair = M.clay('#7a2f1c'); const H = f.head; const tufts = [D.ell(0, 0.17, -0.06, 0.375, 0.26, 0.36)]; for (const [x, z, l] of [[-0.2, 0.05, 0.4], [-0.05, 0.12, 0.5], [0.12, 0.05, 0.46], [0.24, -0.08, 0.36], [0.02, -0.18, 0.48], [-0.18, -0.2, 0.38]]) tufts.push(D.cone([x, 0.26, z], [x * 1.5, 0.3 + l, z * 1.4], 0.12, 0.025)); add(H, clay(D.blend(0.1, ...tufts), [-0.6, -0.15, -0.6], [0.6, 1.0, 0.5], 0.024), hair);
-  // cap and coins falling for real
-  const cp = grp(s, [0.75, 1.35, 0.85], [0.5, 0.4, -0.45], 1.25); helmet(cp, sun, { y: 0, brim: false }); add(cp, clay(D.ell(0, 0.0, 0.42, 0.33, 0.045, 0.32), [-0.5, -0.2, -0.1], [0.5, 0.2, 0.9], 0.02), sun); add(cp, sph(0.05), cream, [0, 0.42, -0.05]);
-  const gold = M.metal('#f0b840', 0.2); for (const [x, y, a] of [[1.85, 2.3, 0.4], [2.35, 1.6, 1.0], [1.7, 0.55, 0.2]]) add(s, coin(0.3), gold, [x, y, 0.5], [1.2, a, a]);
-  // friend below, baffled
-  figure(s, { p: [-2.6, 0, 0.35], r: [0, 0.6, 0], s: 1.0, body: cream, eye: { big: true, r: 0.06, look: [0.35, 0.5] }, headTilt: [-0.4, 0, 0] });
-  return cam([-0.1, 2.12, 0], 0, 1, 13.6, { fov: 28, focus: [-0.2, 3, 0.7] });
+  const c1 = stone('#332b74', { coat: 0.7, coatRough: 0.22 }), c2 = stone('#231c55', { coat: 0.7, coatRough: 0.22 }); const H = 4.9;
+  add(s, box(30, 14, 0.2), { color: '#1d1848', rough: 1 }, [0, 3, -9]); add(s, box(30, 0.4, 20), c2, [0, -0.2, 0]); for (const [x, w] of [[-3.1, 8.0], [5.1, 6.0]]) add(s, rb(w, 0.5, 5.4, 0.03), c1, [x, H + 0.25, -0.6]);
+  for (const x of [-4.6, -2.3, 2.3, 4.6]) { add(s, rb(0.62, H, 0.62, 0.03), c1, [x, H / 2, -3.7]); } for (const [x, w] of [[-3.1, 7.9], [5.1, 5.9]]) add(s, box(w, 0.045, 0.045), glow('#a89cff', 3), [x, H - 0.03, 2.05]);
+  add(s, new THREE.CylinderGeometry(2.5, 2.5, 0.08, 120), { color: '#d9d2ff', glow: '#b7a8ff', glowPower: 0.75 }, [-0.1, 2.65, -8.2], [PI / 2, 0, 0]);
+  for (let i = 0; i < 4; i++) add(s, rb(1.0, 0.42 * (i + 1), 1.9, 0.03), i & 1 ? c1 : c2, [2.15 + i * 1.0, 0.21 * (i + 1), 0.4]); for (let i = 0; i < 3; i++) add(s, turn([[0, 0], [0.2, 0, 0.02], [0.0, 0.72], [0, 0.72]], 4), steel('#8f88d8', 0.2), [-3.3 + i * 0.5, 0, 0.7]);
+  const suit = { color: '#f2694a', coat: 0.35, coatRough: 0.5 }; const f = grp(s, [-0.2, H, 0.95], [0, 0, PI], [1.95, 1.75, 1.95]); const q = person(f, suit, { hip: [0, 0.95, 0], chest: [0, 1.32, 0.05], head: [0, 1.7, 0.09], neck: [0, 1.5, 0.06], sl: [-0.19, 1.42, 0.05], sr: [0.19, 1.42, 0.03], el: [-0.28, 1.2, 0.24], hl: [-0.24, 1.08, 0.48], er: [0.28, 1.17, -0.14], hr: [0.27, 0.92, -0.24], kl: [-0.1, 0.52, -0.1], fl: [-0.1, 0.14, -0.4], tl: [-0.1, 0.045, -0.28], kr: [0.1, 0.55, 0.3], fr: [0.1, 0.09, 0.36], tr: [0.1, 0.05, 0.54] }, { r: [0, -1.15, 0] });
+  add(q.g, rb(0.16, 0.07, 0.05, 0.02), lac('#15103a'), [0, 1.71, 0.19]); add(q.g, rb(0.26, 0.34, 0.13, 0.04), lac('#17123c'), [0, 1.28, -0.16]);
+  return view([0, 2.35, 0], 0, -1, 12.0, '#1d1848', { key: 2.6, keyDir: [-0.9, 0.45, 1.0], keyColor: '#fff6ee', rim: 1.4, rimDir: [1, 0.35, 0.3], rimColor: '#9f92ff', dome: 0.3, domeColor: '#a99fff' }, { lens: 0.02 });
 };
 
+/* ---- Neon Drift: a glider on three lanes ---- */
 scenes['neon-drift'] = (s) => {
-  cyc(s, '#f58a4b', { back: -8, R: 4 });
-  const violet = M.felt('#46246e'), white = M.paint('#fff3dc'), org = M.paint('#ff5a2a'), pur = M.paint('#5d2f92');
-  // curved track with kerbs
-  const C = [3.2, -7.2], arc = (r0, r1, a0, a1, h, m, n = 60) => { const pos = [], idx = []; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n, sx = Math.sin(a), cz = Math.cos(a); for (const [r, y] of [[r0, 0], [r0, h - 0.02], [r0 + 0.02, h], [r1 - 0.02, h], [r1, h - 0.02], [r1, 0]]) pos.push(C[0] + sx * r, y, C[1] + cz * r); } for (let i = 0; i < n; i++) for (let k = 0; k < 5; k++) { const a = i * 6 + k; idx.push(a, a + 6, a + 1, a + 1, a + 6, a + 7); } for (const o of [0, n * 6]) for (let k = 1; k < 5; k++) idx.push(o, o + k, o + k + 1); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); add(s, crease(g, 40), m); };
-  arc(5.4, 10.2, -1.5, 1.3, 0.08, violet, 160); for (let i = -14; i < 12; i++) { arc(5.15, 5.45, i * 0.1, i * 0.1 + 0.096, 0.15, i & 1 ? white : org, 8); arc(10.15, 10.5, i * 0.06, i * 0.06 + 0.057, 0.15, i & 1 ? white : org, 6); } for (let i = -5; i < 5; i++) arc(7.75, 7.88, i * 0.24, i * 0.24 + 0.13, 0.095, white, 10);
-  // the car, tail out
-  const c = grp(s, [0.0, 0.1, 0.15], [0.035, -0.62, 0.05], 1.28); const red = M.gloss('#ffc328', { coatRough: 0.05 }); // nose towards +x
-  add(c, clay(D.cut(0.06, D.blend(0.2, D.box(-0.15, 0.42, 0, 0.95, 0.2, 0.36, 0.17), D.cone([0.6, 0.38, 0], [1.45, 0.29, 0], 0.27, 0.15), D.ell(-0.75, 0.55, 0, 0.55, 0.3, 0.3), D.box(-0.2, 0.36, 0, 0.55, 0.14, 0.56, 0.13)), D.ell(0.02, 0.74, 0, 0.34, 0.26, 0.26)), [-1.5, 0, -0.75], [1.75, 1.05, 0.75], 0.026), red);
-  add(c, ext(rrect(2.0, 0.13, 0.05), 0.02, 0.008), pur, [0.0, 0.3, 0.575], [0, 0, 0], [0.5, 1, 1]); add(c, rb(0.34, 0.07, 1.25, 0.03), pur, [1.35, 0.19, 0]); add(c, rb(0.42, 0.07, 1.25, 0.03), pur, [-1.32, 0.92, 0], [0, 0, 0.12]); for (const z of [-0.6, 0.6]) add(c, rb(0.5, 0.28, 0.06, 0.03), pur, [-1.32, 0.9, z]); for (const z of [-0.25, 0.25]) limb(c, [-1.2, 0.55, z], [-1.32, 0.9, z], 0.035, M.metal());
-  const seven = grp(c, [0.72, 0.625, 0], [0, 0, -0.17]); const d0 = turn([[0, 0], [0.21, 0], [0.21, 0.02], [0, 0.02]], 60); add(seven, d0, white); const nm = (() => { const sh = rpoly([[-0.09, 0.13], [0.1, 0.13], [0.1, 0.08], [0.0, -0.14], [-0.06, -0.14], [0.03, 0.075], [-0.09, 0.075]], 0.008); const g = ext(sh, 0.02, 0.004); g.rotateX(-PI / 2); return g; })(); add(seven, nm, M.paint('#46246e'), [0, 0.025, 0], [0, 0.3, 0], 1.25);
-  const tyre = { color: '#2a2030', rough: 0.9, coat: 0.3, coatRough: 0.5 }, rim = M.paint('#fff3dc'); for (const [x, z, r, w, st] of [[0.92, 0.6, 0.3, 0.26, 0.5], [0.92, -0.6, 0.3, 0.26, 0.5], [-0.85, 0.64, 0.38, 0.36, 0], [-0.85, -0.64, 0.38, 0.36, 0]]) wheel(c, [x, r, z], r, w, tyre, rim, [0, (z > 0 ? -PI / 2 : PI / 2) + st, 0]);
-  const dv = grp(c, [-0.02, 0.86, 0], [0, 1.0, 0.1]); add(dv, sph(0.27), M.wood('#efcf9f', '#d7a568')); helmet(dv, M.gloss('#e8402c'), { y: 0.02, r: 0.3, brim: false }); add(dv, turn([[0.29, -0.03], [0.315, -0.03, 0.01], [0.315, 0.02, 0.01], [0.29, 0.02]]), white, [0, 0.03, 0]); eyes(dv, { x: 0.09, y: -0.03, z: 0.255, r: 0.04, big: true, look: [0.2, 0] }); add(dv, new THREE.TorusGeometry(0.06, 0.012, 12, 24, PI), BLACK, [0, -0.13, 0.245], [0.2, 0, PI]); limb(c, [-0.3, 0.62, 0], [-0.3, 0.75, 0], 0.2, pur);
-  // dust from the back wheels
-  const dust = M.felt('#ffe3c0'); puff(s, [[-1.85, 0.42, 0.75, 0.38], [-2.3, 0.6, 0.55, 0.5], [-2.85, 0.5, 0.35, 0.44], [-2.55, 1.05, 0.3, 0.36], [-3.3, 0.8, 0.0, 0.32], [-1.6, 0.25, 1.1, 0.2], [-2.0, 0.25, 1.15, 0.27], [-2.6, 0.28, 0.95, 0.3]], dust, { k: 0.18, bump: 0.2 }); for (const [x, y, z, r] of [[-3.35, 1.35, 0.1, 0.13], [-2.9, 1.6, 0.2, 0.1], [-1.5, 0.75, 1.1, 0.09]]) add(s, sph(r), dust, [x, y, z]);
-  // sun, hills, a cone that lost
-  const sg = grp(s, [0.4, 1.35, -7.2]); for (let i = 0; i < 6; i++) { const y0 = -1.6 + i * 0.62 + (i ? 0.0 : 0), y1 = y0 + 0.36 + i * 0.045; const pts = []; const R = 2.35; for (let k = 0; k <= 14; k++) { const y = y0 + (y1 - y0) * k / 14; pts.push([Math.sqrt(Math.max(0, R * R - y * y)), y]); } for (let k = 14; k >= 0; k--) { const y = y0 + (y1 - y0) * k / 14; pts.push([-Math.sqrt(Math.max(0, R * R - y * y)), y]); } add(sg, ext(poly(pts), 0.14, 0.03), M.card('#ffd25a')); }
-  add(s, ext(rpoly([[-5, 0], [-3.6, 1.7], [-2.6, 0.9], [-1.4, 2.0], [0.2, 0]], 0.12), 0.2, 0.05), M.card('#7d3f9c'), [-1.6, 0, -6.4]); add(s, ext(rpoly([[-2.2, 0], [-0.8, 1.5], [0.2, 0.8], [1.5, 1.9], [3.6, 0]], 0.12), 0.2, 0.05), M.card('#693089'), [3.4, 0, -6.2]);
-  const cone = (p, r) => { const g = grp(s, p, r, 0.85); add(g, rb(0.6, 0.08, 0.6, 0.03), org, [0, 0.04, 0]); add(g, turn([[0.23, 0.06], [0.15, 0.36], [0, 0.36]]), org); add(g, turn([[0.158, 0.34], [0.108, 0.54], [0, 0.54]]), white); add(g, turn([[0.11, 0.53], [0.05, 0.75, 0.02], [0, 0.76]]), org); }; cone([1.55, 1.0, 1.75], [0.5, 0.3, -0.9]); cone([2.75, 0.1, 0.9], [0, 0.3, 0]);
-  return cam([-0.25, 1.12, 0], 0, 13, 12.2, { fov: 28, focus: [0.2, 0.9, 1.1], lens: 0.09 });
+  add(s, box(80, 40, 0.1), { color: '#2a0c24', rough: 1, glow: '#4a1440', glowPower: 0.35 }, [0, 10, -46]); add(s, box(9.6, 0.2, 60), { color: '#1c0a19', coat: 1, coatRough: 0.09 }, [0, -0.1, -20]); add(s, box(80, 0.1, 60), { color: '#220a1d', coat: 0.4, coatRough: 0.4 }, [0, -0.6, -20]);
+  for (const x of [-4.7, 4.7]) { add(s, box(0.12, 0.34, 60), glow('#ff4fa0', 2.4), [x, 0.1, -20]); add(s, box(0.5, 0.5, 60), lac('#2c1026'), [x * 1.07, 0.05, -20]); } for (const x of [-1.55, 1.55]) for (let i = 0; i < 14; i++) add(s, box(0.09, 0.012, 1.9), glow('#ffc3e2', 1.8), [x, 0.008, 5 - i * 3.2]);
+  const gate = (z, c) => { const g = grp(s, [0, 0, z]); for (const x of [-1, 1]) add(g, box(0.16, 5.2, 0.16), lac('#2c1026'), [x * 5.3, 2.5, 0]); add(g, box(10.8, 0.16, 0.16), lac('#2c1026'), [0, 5.1, 0]); add(g, box(10.4, 0.05, 0.05), glow(c, 3), [0, 4.98, 0.06]); }; gate(-9, '#ff5fae'); gate(-17, '#ff8f6a'); gate(-25, '#ff5fae'); gate(-33, '#ff8f6a');
+  const bar = (x, z) => { const g = grp(s, [x, 0, z]); add(g, rb(2.3, 0.95, 0.5, 0.08), lac('#3a1130'), [0, 0.5, 0]); for (let i = -2; i <= 2; i++) add(g, box(0.16, 0.7, 0.02), glow('#ff8a5a', 2.4), [i * 0.42, 0.5, 0.26], [0, 0, -0.5]); }; bar(-3.1, -5.5); bar(3.1, -11); bar(0, -19);
+  const c = grp(s, [0.55, 0.95, 1.1], [0.1, 0.26, -0.26], 1.3), shell = lac('#ece4f2', { coatRough: 0.05 }), dark = lac('#1c0d1b', { coatRough: 0.05 });
+  const wing = (pts, t, m, p) => { const g = ext(rpoly(pts, 0.05), t, t * 0.4); g.rotateX(-PI / 2); add(c, g, m, p); };
+  add(c, clay(D.blend(0.18, D.cone([0, 0.06, 1.0], [0, 0.0, -1.9], 0.34, 0.05), D.ell(0, 0.12, 0.55, 0.46, 0.27, 0.95)), [-0.7, -0.5, -2.2], [0.7, 0.7, 1.7], 0.03), shell); add(c, sph(1, 60, 40), dark, [0, 0.3, 0.12], [0.12, 0, 0], [0.24, 0.17, 0.62]);
+  for (const x of [-1, 1]) { wing(x > 0 ? [[0.2, -0.9], [1.55, -1.25], [1.7, -0.75], [0.3, 0.75]] : [[-0.2, -0.9], [-0.3, 0.75], [-1.7, -0.75], [-1.55, -1.25]], 0.09, shell, [0, -0.02, 0]); add(c, ext(rpoly([[-0.4, 0], [0.42, 0], [0.55, 0.52], [0.25, 0.52]], 0.04), 0.07, 0.02), dark, [x * 1.6, -0.08, 0.98], [0, -PI / 2, 0]); add(c, box(0.05, 0.03, 1.3), glow('#ff5fae', 3), [x * 0.92, 0.055, 0.45], [0, x * 0.7, 0]); const e = rcyl(0.21, 0.62, 0.04); e.rotateX(PI / 2); add(c, e, dark, [x * 0.45, 0.06, 1.2]); add(c, new THREE.CylinderGeometry(0.155, 0.155, 0.04, 40), glow('#ffb08a', 9), [x * 0.45, 0.06, 1.515], [PI / 2, 0, 0]); add(s, box(0.05, 0.02, 3.2), glow('#ff8f6a', 1.4), [0.95 + x * 0.5, 0.03, 4.4]); }
+  return view([0, 0.75, -1], 0, 14, 11, '#2a0c24', { key: 2.2, keyDir: [-0.7, 1.3, 0.5], keyColor: '#ffe9f6', rim: 1.8, rimDir: [1, 0.9, -0.5], rimColor: '#ff9ad2', dome: 0.24, domeColor: '#ff93cf' }, { fov: 34, lens: 0.02 });
 };
 
+/* ---- Prism Breaker: ball, paddle, glowing glass bricks ---- */
 scenes['prism-break'] = (s) => {
-  cyc(s, '#2fb3b3', { back: -5.5 });
-  const cols = ['#ff5f52', '#ffc53a', '#fff1dc', '#ff8fb0', '#ff8a3a'];
-  // wall of candy and glass bricks with a hole where the ball comes through
-  const w = 1.02, h = 0.5, q = rng(12), H = [0.35, 2.05], rows = 7; for (let y = 0; y < rows; y++) for (let x = -3; x <= 3; x++) { const X = x * (w + 0.03) + (y & 1 ? 0.26 : -0.26), Y = h / 2 + y * (h + 0.03); const d = Math.hypot((X - H[0]) * 0.85, Y - H[1]); if (d < 0.78 || (y === rows - 1 && Math.abs(x) > 1) || (y === rows - 2 && x === -3)) continue; const c = cols[(x * 2 + y * 3 + 30) % 5]; const m = (x + y * 2 + 20) % 3 ? M.gloss(c) : M.glass('#ffe3ea', 0.25, { ior: 1.3, rough: 0 }); const near = d < 1.35 ? 1 : 0; add(s, rb(w, h, 0.55, 0.11, 6), m, [X, Y, near * q(0.05, 0.35)], [near * q(-0.2, 0.2), near * q(-0.3, 0.3), near * q(-0.16, 0.16)]); }
-  // splinters thrown at the viewer
-  const shard = (r) => { const p = []; for (let i = 0; i < 4; i++) { const a = i / 3 * 2 * PI + q(-0.4, 0.4); p.push(i < 3 ? [Math.cos(a) * r, q(-0.15, 0.15) * r, Math.sin(a) * r * q(0.5, 1)] : [q(-0.2, 0.2) * r, r * q(0.7, 1.3), 0]); } const g = new THREE.BufferGeometry(); const f = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]; g.setAttribute('position', new THREE.Float32BufferAttribute(f.flatMap((t) => t.flatMap((k) => p[k])), 3)); g.computeVertexNormals(); return g; };
-  for (let i = 0; i < 46; i++) { const a = i * 2.399, k = q(0.55, 1.0), z = q(0.5, 2.3), R = 0.55 + k * (0.55 + z * 0.62); const c = cols[i % 5]; add(s, i % 4 ? shard(q(0.12, 0.3)) : rb(q(0.16, 0.34), 0.2, 0.2, 0.05), i % 3 === 0 ? M.glass(c, 0.8, { ior: 1.3 }) : M.gloss(c), [H[0] + Math.cos(a) * R, Math.max(0.15, H[1] + Math.sin(a) * R * 0.82), z], [q(0, 6), q(0, 6), q(0, 6)]); }
-  // the ball enjoys it
-  const b = grp(s, [H[0], H[1], 1.35], [-0.05, -0.12, 0.12], 1.0); add(b, sph(0.72, 96, 72), M.gloss('#ff4b38', { coatRough: 0.04 })); eyes(b, { x: 0.23, y: 0.13, z: 0.62, r: 0.1, big: true, look: [0, -0.1], lid: { mat: M.gloss('#d9321f'), h: 2.35, tilt: -0.32 } });
-  const mouth = new THREE.Shape(); mouth.moveTo(-0.27, 0.06); mouth.quadraticCurveTo(0, 0.0, 0.27, 0.06); mouth.quadraticCurveTo(0.2, -0.24, 0, -0.25); mouth.quadraticCurveTo(-0.2, -0.24, -0.27, 0.06); add(b, ext(mouth, 0.08, 0.02), { color: '#5b1010', coat: 0.5 }, [0, -0.2, 0.665], [0.3, 0, 0]); add(b, rb(0.4, 0.075, 0.05, 0.02), WHITE, [0, -0.165, 0.705], [0.25, 0, 0]);
-  return cam([0.1, 1.85, 0.2], 5, 8, 12.2, { fov: 28, focus: [0.35, 2.05, 1.7], lens: 0.09 });
+  set(s, '#2b1240', { back: -4, R: 1.5, rough: 0.14, gloss: 1, wall: '#3a1a55' }); const g = grp(s, [0, 0, 0], [-0.1, 0, 0]);
+  const C = [['#ff6f8f', '#ff3f6a'], ['#ff9f6a', '#ff7a3c'], ['#c890ff', '#9a4cff'], ['#8fb6ff', '#4f86ff']], w = 1.16, h = 0.44; const q = rng(3);
+  for (let r = 0; r < 4; r++) for (let i = 0; i < 7; i++) { if ((r === 3 && (i === 3 || i === 4)) || (r === 2 && i === 4)) continue; const p = [(i - 3) * w, 4.95 - r * h * 1.12, 0]; const [a, b] = C[r]; add(g, rb(w - 0.07, h - 0.04, 0.5, 0.06, 4), M.glass(a, 0.9, { rough: 0.05 }), p); add(g, box(w - 0.34, h - 0.26, 0.12), glow(b, 2.1), p); }
+  for (let i = 0; i < 17; i++) { const a = q(0, 6.28), d = q(0.35, 1.25), k = q(0.09, 0.22); add(g, ext(rpoly([[-k, -k * 0.6], [k, -k * 0.4], [0, k]], 0.01), 0.07, 0.01), M.glass(C[i % 4][0], 1.4), [0.6 + Math.cos(a) * d, 3.25 + Math.sin(a) * d * 0.75, q(0, 0.9)], [q(0, 3), q(0, 3), q(0, 3)]); }
+  add(g, sph(0.36, 60, 44), { color: '#fff', glow: '#fff1ff', glowPower: 2.6 }, [0.5, 2.95, 0.1]); for (let i = 1; i < 9; i++) add(g, sph(0.27 * (1 - i / 10), 24, 18), { ...glow('#e0a8ff', 0.75 * (1 - i / 10)), }, [0.5 - i * 0.2, 2.95 - i * 0.17, 0.1]);
+  add(g, rb(2.9, 0.4, 0.6, 0.19, 8), lac('#eadcf5'), [-1.5, 1.28, 0.1]); add(g, rb(1.9, 0.1, 0.62, 0.03), glow('#ff8f6a', 3), [-1.5, 1.28, 0.11]);
+  return view([0, 2.75, 0], -6, 3, 12.4, '#2b1240', { key: 2.0, keyDir: [-0.7, 0.8, 1.1], keyColor: '#fff0ff', rim: 2, rimColor: '#d9a4ff', dome: 0.24, domeColor: '#cf9aff' }, { lens: 0.02 });
 };
 
-scenes['orbit-guard'] = (s) => {
-  cyc(s, '#33437f', { back: -5.5, y: -2.6 });
-  const yel = M.card('#ffd93b', '#fff3b0'), rope = M.felt('#fff3d6'), silver = M.metal('#e9d18a', 0.2);
-  // moon of folded paper
-  const facet = (r, amp, sd, det = 2) => { const g = new THREE.IcosahedronGeometry(1, det), P = g.attributes.position; for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i), k = r * (1 + amp * (noise(x * 2.3 + sd + 9, y * 2.3 + 5, z * 2.3 + 7) - 0.5)); P.setXYZ(i, x * k, y * k, z * k); } g.deleteAttribute('normal'); g.computeVertexNormals(); return g; };
-  const m = grp(s, [-0.15, 1.75, 0], [0, 0.14, -0.1]); add(m, facet(1.22, 0.1, 3, 3), M.card('#ffe04a', '#fff3b0')); limb(m, [0, 1.15, 0], [0.45, 5, 0], 0.018, rope);
-  for (const [x, y, z, r] of [[-0.72, 0.72, 0.72, 0.16], [0.82, -0.58, 0.72, 0.2], [-0.92, -0.4, 0.72, 0.13], [0.62, 0.92, 0.58, 0.1]]) { const c = grp(m, [x, y, z]); c.lookAt(v3([x, y, z]).multiplyScalar(4).applyMatrix4(m.matrixWorld)); add(c, new THREE.TorusGeometry(r, 0.035, 14, 40), yel); add(c, sph(1), M.card('#f0b92a'), [0, 0, -0.03], [0, 0, 0], [r, r, 0.03]); }
-  // asleep, naturally
-  const lash = M.paint('#33437f'); for (const x of [-1, 1]) { add(m, sweep([[x * 0.4 - 0.2, 0.2, 1.2], [x * 0.4, 0.08, 1.26], [x * 0.4 + 0.2, 0.2, 1.2]], 0.036, { seg: 40, radial: 14 }), lash); add(m, sph(1), M.felt('#ff8f8a'), [x * 0.68, -0.14, 1.06], [0, x * 0.5, 0], [0.17, 0.12, 0.05]); } add(m, sph(1), { color: '#7a2030', coat: 0.4 }, [0, -0.25, 1.235], [0.1, 0, 0], [0.09, 0.11, 0.04]);
-  const cap = M.felt('#8f63dd'); add(m, clay(D.blend(0.12, D.cone([-0.1, 1.02, 0], [-0.55, 1.75, 0.05], 0.55, 0.26), D.cone([-0.55, 1.75, 0.05], [-1.2, 1.7, 0.3], 0.25, 0.09)), [-1.5, 0.4, -0.8], [0.7, 2.2, 0.8], 0.032), cap); add(m, new THREE.TorusGeometry(0.62, 0.14, 24, 70), M.felt('#fff6e4'), [0.02, 0.92, 0], [PI / 2 - 0.02, -0.5, 0]); add(m, sph(0.19), M.felt('#fff6e4'), [-1.27, 1.62, 0.34]);
-  // orbit ring with the guard and the shield
-  const o = grp(s, [-0.15, 1.75, 0], [0.24, 0, 0.2]); add(o, new THREE.TorusGeometry(2.3, 0.032, 16, 200), silver, [0, 0, 0], [PI / 2, 0, 0]);
-  const a0 = 0.62, G = [Math.cos(a0) * 2.3, 0, Math.sin(a0) * 2.3]; const g = grp(o, G, [0, PI / 2 - a0, 0]); figure(g, { p: [0, 0.0, -0.05], r: [0, 0, -0.1], s: 0.82, body: M.paint('#e8463a'), eye: { big: true, r: 0.058, look: [0.2, 0.35] }, headTilt: [-0.15, 0, 0], arms: [[[-0.45, 0.6, 0.25], [-0.3, 0.72, 0.52]], [[0.48, 0.7, 0.25], [0.3, 0.88, 0.52]]] });
-  const sh = new THREE.SphereGeometry(1.35, 64, 40, 0, 2 * PI, 0, 0.62); const shg = grp(g, [0.06, 0.8, -0.55], [PI / 2 - 0.12, 0, 0], 1); add(shg, sh, M.glass('#ffe04a', 0.0, { trans: 0.75, rough: 0.0, ior: 1.02, coat: 1, coatRough: 0.05 })); add(shg, new THREE.TorusGeometry(1.35 * Math.sin(0.62), 0.05, 18, 90), M.gloss('#ffd22e'), [0, 1.35 * Math.cos(0.62), 0], [PI / 2, 0, 0]);
-  // crumpled paper meteors with felt tails
-  const met = (p, r, sd, dir, c) => { const k = grp(s, p); add(k, facet(r, 0.75, sd, 3), M.card(c)); const n = v3(dir).normalize(); for (const [off, l, cc] of [[0, 1.7, '#ff7a2e'], [0.13, 1.25, '#ffc12e'], [-0.13, 1.15, '#e8463a']]) add(k, sweep([[n.x * r * 0.5, n.y * r * 0.5 + off, n.z * r * 0.5], [n.x * l * 0.6, n.y * l * 0.6 + off * 1.6, n.z * l * 0.6], [n.x * l, n.y * l + off * 0.8, n.z * l]], (t) => Math.max(0.004, r * 0.55 * (1 - t) ** 0.8), { seg: 60, flat: 1 }), M.felt(cc)); }; met([2.72, 2.35, 1.6], 0.34, 2, [1, 0.95, -0.5], '#b98a6a'); met([-2.65, 3.3, -0.9], 0.24, 7, [-1, 0.7, -0.3], '#b98a6a');
-  // stars on strings
-  for (const [x, y, z, r, a] of [[-2.75, 1.3, 0.2, 0.3, 0.2], [2.45, 0.1, -0.8, 0.24, -0.3], [1.45, 3.75, -1.2, 0.26, 0.15], [-1.9, 0.0, 0.9, 0.2, -0.1], [-3.6, 2.5, -1.5, 0.22, 0.3], [3.6, 3.6, -1.6, 0.25, 0]]) { add(s, ext(star(r, r * 0.52, 5, 0.03), 0.09, 0.03), M.paint('#fff3d6'), [x, y, z], [0, a, a]); limb(s, [x, y + r * 0.9, z], [x, 8, z], 0.01, rope); }
-  return cam([0.05, 1.75, 0], 0, 6, 12.8, { fov: 28, focus: [0.4, 1.8, 1.5] });
-};
-
+/* ---- Cyber Duel: two paddles, one ball ---- */
 scenes['cyber-duel'] = (s) => {
-  cyc(s, '#e4553f', { back: -6 });
-  const mint = M.paint('#86dcb9', { coatRough: 0.1 }), white = M.paint('#fffaf0'), frame = M.birch({ axis: 0 }), navy = M.paint('#24405e'), sun = M.paint('#ffc22e');
-  const t = grp(s, [0, 0.75, 0], [0, 0.16, 0]); add(t, rb(6.4, 0.3, 3.3, 0.12), mint, [0, 0, 0]);
-  for (const z of [-1, 1]) add(t, rb(6.9, 0.46, 0.26, 0.11), frame, [0, 0.1, z * 1.72]); for (const x of [-1, 1]) for (const z of [-1, 1]) add(t, rb(0.26, 0.46, 1.05, 0.11), { ...frame, axis: 2 }, [x * 3.32, 0.1, z * 1.2]);
-  for (const x of [-1, 1]) for (const z of [-1, 1]) add(t, turn([[0, -0.9], [0.13, -0.9, 0.04], [0.2, 0], [0, 0]]), frame, [x * 2.9, 0.1, z * 1.35]);
-  add(t, rb(0.07, 0.02, 3.1, 0.008), white, [0, 0.152, 0]); const ring = turn([[0.68, 0], [0.68, 0.012], [0.75, 0.012], [0.75, 0]], 90); add(t, ring, white, [0, 0.15, 0]);
-  // the two rivals are the strikers themselves
-  const striker = (p, r, c, look, brow) => { const g = grp(t, p, r, 1.12); const m = M.paint(c, { coatRough: 0.08 }); add(g, turn([[0, 0], [0.62, 0, 0.08], [0.66, 0.24, 0.1], [0.42, 0.32, 0.08], [0.26, 0.5, 0.12], [0.24, 0.72], [0, 0.74]]), m); add(g, turn([[0.6, 0.05], [0.668, 0.05, 0.02], [0.675, 0.13, 0.02], [0.6, 0.13]]), white); const h = grp(g, [0, 1.02, 0]); add(h, sph(0.42), m); eyes(h, { x: 0.15, y: 0.06, z: 0.375, r: 0.062, big: true, look, lid: { mat: navy, h: 3.0, tilt: brow } }); return h; };
-  const l = striker([-2.25, 0.16, 0.2], [0.05, 0.95, -0.2], '#ffc22e', [0.35, 0.3], -0.35); add(l, new THREE.TorusGeometry(0.1, 0.022, 14, 30, PI), BLACK, [0, -0.13, 0.4], [0.2, 0, PI]); const r = striker([2.3, 0.16, -0.1], [0, -0.85, -0.06], '#3a6ea8', [-0.3, 0.35], 0.35); add(r, sph(1), { color: '#4a1512' }, [0, -0.17, 0.375], [0.2, 0, 0], [0.08, 0.1, 0.03]);
-  // sweat band
-  for (const [h, c] of [[l, white], [r, sun]]) add(h, turn([[0.39, 0.2], [0.405, 0.2, 0.02], [0.375, 0.32, 0.02], [0.35, 0.32]]), { ...M.felt(c.color) });
-  // puck leaves the table, with felt speed lines
-  const P = [0.75, 2.35, 1.05], pg = grp(s, P, [0.75, 0, -0.45], 1.1); add(pg, turn([[0, -0.13], [0.5, -0.13, 0.05], [0.5, 0.13, 0.05], [0.34, 0.13, 0.02], [0.32, 0.1, 0.02], [0, 0.1]]), M.gloss('#fff3dc')); add(pg, turn([[0.48, -0.05], [0.512, -0.05, 0.015], [0.512, 0.05, 0.015], [0.48, 0.05]]), M.gloss('#24405e')); const st = ext(star(0.25, 0.12, 5, 0.03), 0.05, 0.02); st.rotateX(-PI / 2); add(pg, st, M.gloss('#24405e'), [0, 0.11, 0]);
-  for (const [o, z, c, w] of [[0.24, 0.0, '#ffc22e', 0.1], [0, 0.14, '#fff3dc', 0.12], [-0.24, 0.02, '#86dcb9', 0.1]]) add(s, sweep([[-1.45, 1.5 + o * 0.5, 0.42], [-0.85, 1.9 + o * 0.8, 0.6 + z], [-0.2, 2.2 + o, 0.8 + z], [0.35, 2.32 + o, 0.95 + z]], (u) => 0.012 + w * u ** 1.3 * 0.8, { seg: 80 }), M.felt(c));
-  const burst = grp(t, [-1.5, 0.75, 0.45], [0, 0.3, 0.2]); add(burst, ext(star(0.42, 0.19, 8, 0.02), 0.08, 0.03), M.card('#fff3dc'), [0, 0, 0]); add(burst, ext(star(0.27, 0.12, 8, 0.02), 0.08, 0.03), M.card('#ffc22e'), [0, 0, 0.06]);
-  return cam([0.02, 1.4, 0], 0, 20, 12.3, { fov: 28, focus: [0, 1.6, 0.7] });
+  set(s, '#0e2440', { rough: 0.2 }); const t = grp(s, [0, 0.2, 0], [0, 0.3, 0], 0.86); add(t, rb(8.4, 0.4, 4.9, 0.08), lac('#0a1626')); add(t, box(8.0, 0.02, 4.5), { color: '#10294a', coat: 1, coatRough: 0.07 }, [0, 0.205, 0]);
+  const wh = glow('#bcd6ff', 0.9); for (const z of [-2.16, 2.16]) add(t, box(7.8, 0.02, 0.04), wh, [0, 0.215, z]); for (let i = -6; i <= 6; i++) add(t, box(0.05, 0.02, 0.2), wh, [0, 0.215, i * 0.34]); const pad = (x, z, a, b) => { const g = grp(t, [x, 0.95, z]); add(g, rb(0.5, 1.4, 2.1, 0.22, 8), lac(a, { coatRough: 0.05 })); add(g, rb(0.54, 0.16, 2.13, 0.05), glow(b, 3.2), [0, 0.1, 0]); };
+  pad(-2.95, 0.5, '#e9eefc', '#5f9dff'); pad(2.95, -0.45, '#2a3550', '#ff6f4a');
+  add(t, sph(0.42, 60, 44), { color: '#fff', glow: '#fff6ee', glowPower: 2.0 }, [0.75, 0.72, 0.15]); const tr = sweep([[-2.3, 0.66, -0.4], [-0.8, 0.7, -0.16], [0.65, 0.72, 0.13]], (u) => 0.02 + 0.27 * u ** 1.5, { seg: 80, radial: 20 }); add(t, tr, { color: '#7fb0ff', glow: '#5f97ff', glowPower: 0.6 });
+  return view([0, 0.35, 0.25], 0, 25, 10.6, '#0e2440', { key: 1.6, keyColor: '#eef4ff', rimColor: '#9cc4ff', rim: 2.6, domeColor: '#8fb8ff', dome: 0.24 }, { lens: 0.03 });
 };
 
+/* ---- Echo Pads: a console with lit pads ---- */
 scenes.signalfolge = (s) => {
-  cyc(s, '#a48ad4', { back: -6 });
-  const g = grp(s, [0, 0.62, 0], [0.3, -0.2, 0]); const wd = M.birch({ axis: 0, scale: 0.8 });
-  add(g, rb(4.7, 0.75, 3.7, 0.32, 8), wd); add(g, rb(4.3, 0.1, 3.3, 0.05), M.paint('#ffb48f', { axis: 0 }), [0, 0.36, 0]);
-  const dark = M.walnut(); const cols = [['#ff5a4a', -1, -1], ['#ffc42e', 1, -1], ['#2fb59a', -1, 1], ['#4b8df0', 1, 1]]; const lit = 1; // yellow is on
-  cols.forEach(([c, x, z], i) => { const p = [x * 1.02 - 0.0, 0.4, z * 0.78]; add(g, turn([[0.56, 0], [0.74, 0, 0.03], [0.72, 0.1, 0.04], [0.6, 0.1, 0.03], [0.58, 0]], 90), dark, p, [0, 0, 0], [1.12, 1, 0.94]); const on = i === lit; const h = on ? 0.14 : 0.36; const dome = turn([[0, 0], [0.58, 0], [0.58, h * 0.6, 0.12], [0.42, h, 0.2], [0, h + 0.05]], 90); add(g, dome, on ? M.glow('#ffd23a', 1.9, { glowCast: 1.6 }) : M.gloss(c, { coatRough: 0.1 }), [p[0], p[1], p[2]], [0, 0, 0], [1.12, 1, 0.94]); });
-  // small order lights along the front edge
-  for (let i = 0; i < 5; i++) { const o = i < 3; add(g, sph(0.095), o ? M.glow(['#ffd23a', '#ff6a55', '#ffd23a'][i], 1.8) : M.gloss('#8a7a70'), [-0.72 + i * 0.36, 0.11, 1.83]); } const kn = rcyl(0.17, 0.16, 0.05); kn.rotateX(PI / 2); add(g, kn, M.paint('#7a55b8'), [1.6, 0.1, 1.88]); add(g, rb(0.045, 0.16, 0.05, 0.015), WHITE, [1.6, 0.16, 1.95]);
-  // stomper with a plan: one after the other
-  const f = figure(g, { p: [1.05, 0.62, -0.72], r: [-0.3, -0.15, 0.1], s: 1.02, body: M.paint('#7a4fc0'), mouth: 'smile', eye: { big: true, r: 0.055, look: [-0.45, -0.3] }, arms: [[[-0.5, 0.8, 0.0], [-0.78, 1.05, 0.1]], [[0.5, 0.78, 0], [0.8, 0.98, 0.05]]], legs: [[[-0.32, -0.02, 0.32], [-0.36, -0.12, 0.62]], [[0.17, -0.18, 0.05], [0.16, -0.36, 0.0]]] });
-  add(f.head, new THREE.TorusGeometry(0.4, 0.04, 16, 50, PI), M.paint('#ff7a5a'), [0, 0.02, 0]); for (const x of [-1, 1]) { const e = rcyl(0.15, 0.13, 0.04); e.rotateZ(PI / 2); add(f.head, e, M.felt('#ff7a5a'), [x * 0.4, 0, 0]); }
-  // notes hop out of the machine
-  const note = (p, r, c, k = 1, two = false) => { const n = grp(s, p, r, k); const m = M.gloss(c); add(n, sph(1), m, [0, 0, 0], [0, 0, 0.35], [0.19, 0.14, 0.12]); limb(n, [0.16, 0.03, 0], [0.16, 0.75, 0], 0.035, m); if (two) { add(n, sph(1), m, [0.55, 0.08, 0], [0, 0, 0.35], [0.19, 0.14, 0.12]); limb(n, [0.71, 0.1, 0], [0.71, 0.83, 0], 0.035, m); limb(n, [0.16, 0.73, 0], [0.71, 0.81, 0], 0.075, m); } else add(n, sweep([[0.16, 0.74, 0], [0.3, 0.6, 0], [0.4, 0.42, 0]], (t) => 0.075 * (1 - t * 0.7), { seg: 30 }), m); }; note([-1.55, 2.2, -0.2], [0, 0.2, 0.15], '#fff1dc', 1.15, true); note([-0.35, 2.95, -0.5], [0, -0.1, -0.2], '#ff7a5a', 1.0); note([2.35, 2.75, -0.4], [0, -0.2, 0.2], '#ffd23a', 0.9);
-  return cam([-0.12, 1.3, 0], 0, 22, 12.6, { fov: 28, focus: [0.3, 1.4, 0.6] });
+  set(s, '#331424'); const g = grp(s, [0, 1.35, -0.1], [0.42, 0.42, 0]); add(g, rb(6.3, 0.5, 4.9, 0.14, 6), lac('#160a10')); add(g, rb(6.0, 0.06, 4.6, 0.03), { color: '#2a1420', kind: 7, metal: 0, coat: 0.7, coatRough: 0.3 }, [0, 0.25, 0]);
+  const on = { '0,0': '#ff7a5c', '1,1': '#ff5f94', '2,1': '#c77bff', '3,2': '#ffb06a' }, off = { color: '#4a2738', coat: 0.8, coatRough: 0.25 };
+  for (let x = 0; x < 4; x++) for (let z = 0; z < 3; z++) { const c = on[`${x},${z}`], p = [(x - 1.5) * 1.42, c ? 0.36 : 0.4, (z - 1) * 1.42]; add(g, rb(1.32, 0.12, 1.32, 0.05), lac('#0e0609'), [p[0], 0.27, p[2]]); add(g, rb(1.18, 0.3, 1.18, 0.12, 6), c ? { color: c, glow: c, glowPower: 1.5, coat: 1, coatRough: 0.2 } : off, p); if (c) for (const k of [1.34]) { const r = ext(rrect(k, k, 0.16), 0.02, 0, { holes: [new THREE.Path(rrect(k - 0.05, k - 0.05, 0.14).getPoints(12))] }); r.rotateX(-PI / 2); add(g, r, glow(c, 2.4), [p[0], 0.345, p[2]]); } }
+  return view([0, 0.95, 0.25], 0, 30, 12.0, '#331424', { key: 1.2, keyColor: '#ffeef4', rimColor: '#ff9cc0', rim: 2.4, domeColor: '#ff9cc0', dome: 0.24 }, { lens: 0.03 });
+};
+
+/* ---- Caption Clash: a framed picture and an empty line for the words ---- */
+scenes['meme-runde'] = (s) => {
+  set(s, '#33223f', { back: -1.6, R: 0.4, rough: 0.2 });
+  const art = (sky, sun, hills) => M.print((c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, sky[0]); g.addColorStop(1, sky[1]); c.fillStyle = g; c.fillRect(0, 0, w, h); c.fillStyle = sun; c.beginPath(); c.ellipse(w * 0.64, h * 0.4, w * 0.13, h * 0.18, 0, 0, 7); c.fill(); hills.forEach((f, i) => { c.fillStyle = f; c.beginPath(); c.moveTo(0, h); for (let x = 0; x <= w; x += 8) c.lineTo(x, h * (0.56 + i * 0.13) - 90 * Math.sin(x / (170 - i * 30) + i * 2) - 30 * Math.sin(x / 47 + i)); c.lineTo(w, h); c.fill(); }); }, { coat: 0.6, coatRough: 0.15 });
+  const frame = (p, w, h, m, a, r = 0) => { const g = grp(s, p, [0, 0, r]), k = 0.24; for (const y of [-1, 1]) { add(g, rb(w + k * 2, k, 0.3, 0.05), m, [0, y * (h / 2 + k / 2), 0]); add(g, rb(k, h, 0.3, 0.05), m, [y * (w / 2 + k / 2), 0, 0]); } add(g, K.card2(w, h, 0.05, 0.01), [a, lac('#111')], [0, 0, -0.02]); };
+  const gold = steel('#e0a676', 0.2), black = lac('#170f1c'); frame([0, 3.05, -1.2], 3.5, 2.35, gold, art(['#3b2a6b', '#ff8d6c'], '#ffe6c4', ['#7a3a6a', '#4a2458', '#1f1230'])); frame([-3.7, 2.95, -1.25], 1.5, 1.95, black, art(['#17395c', '#8fc7dc'], '#fff', ['#2b5f7c', '#163a54', '#0c2236']), 0.05); frame([3.7, 3.0, -1.25], 1.5, 1.95, black, art(['#4b1c2a', '#f0a868'], '#5a1420', ['#a8483c', '#6b2430', '#2e0f1a']), -0.04);
+  add(s, rb(3.9, 0.62, 0.16, 0.08), lac('#efe6f4'), [0, 1.1, -1.2]); add(s, box(0.06, 0.4, 0.03), glow('#ff6b4a', 2.4), [-1.68, 1.1, -1.1]); for (const x of [-3.7, 3.7]) add(s, rb(1.6, 0.4, 0.12, 0.06), lac('#5d466c'), [x, 1.2, -1.25]);
+  return view([0, 2.1, -1.2], -7, 4, 11.8, '#33223f', { key: 3.6, keyDir: [-0.45, 1.1, 1.2], keySize: [0.13, 0.13], keyColor: '#ffe8d2', rim: 0.6, rimDir: [1, 0.8, 0.5], rimColor: '#d3a9ff', dome: 0.2, domeColor: '#cfa8f0' }, { lens: 0.02 });
 };

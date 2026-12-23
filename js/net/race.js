@@ -1,4 +1,5 @@
 // Races: everybody plays alone, a bar above the game shows the points of all live.
+import { locale, t } from '../i18n.js';
 import { button, el } from './ui.js';
 
 const SCORE_TYPE = '_race.score';
@@ -13,8 +14,8 @@ const SCORE_INTERVAL = 250;
 export function createRaceBar({ container, net, round, canRestart, onRestart }) {
   const bar = el('div', 'net-bar');
   const board = el('ol', 'net-scores');
-  board.setAttribute('aria-label', 'Punktestand');
-  const again = button('Neue Runde', 'btn-secondary', (e) => {
+  board.setAttribute('aria-label', t('Punktestand'));
+  const again = button(t('Neue Runde'), 'btn-secondary', (e) => {
     onRestart();
     if (e.detail) container.focus?.({ preventScroll: true });
   });
@@ -50,8 +51,8 @@ export function createRaceBar({ container, net, round, canRestart, onRestart }) 
         const item = el('li', classes.join(' '));
         item.append(
           el('span', 'net-rank', `${i + 1}.`),
-          el('span', 'net-name', row.id === selfId ? 'Du' : row.name),
-          el('strong', 'net-points', row.best.toLocaleString('de-DE')),
+          el('span', 'net-name', row.id === selfId ? t('Du') : row.name),
+          el('strong', 'net-points', row.best.toLocaleString(locale())),
         );
         return item;
       }),

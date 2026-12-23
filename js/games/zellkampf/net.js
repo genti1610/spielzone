@@ -1,55 +1,20 @@
-// Online part of Zellkampf. A guest moves its own blobs at once with the same code as the host. Every snapshot
-// says up to which moment the host has used the guest's steering; the small difference is blended in unseen.
-import { u, pos, spot, ang, ms, Reader, Stream, wrapAngle } from '../arena/netz.js';
-import { Sim, TICK, START, radiusOf } from './sim.js';
+// Online part of Cell Rush. A guest moves its own cells at once with the same code as the host. Every message says up
+// to which moment the host has used the guest's steering; the small difference is blended in unseen. How messages are
+// put together: arena/post.js.
+import { u, pos, ang, ms, Reader, wrapAngle } from '../arena/netz.js';
+import { Host as Post, Mirror as Mail } from '../arena/post.js';
+import { Sim, TICK } from './sim.js';
 import { think } from './bots.js';
 
-export const SNAP_MS = 77;
 const SAMPLE = 2000 / 60;
+const massText = (m) => u(Math.sqrt(m) * 50, 2);
+const readMass = (r) => (r.u(2) / 50) ** 2;
+const cellText = (c) => u(c.id) + pos(c.x) + pos(c.y) + massText(c.m);
+const age = (t) => Math.round(t * 100) / 100;
 
-const foodText = (o) => u(o.slot, 2) + spot(o.x) + spot(o.y) + u(o.c * 2 + o.kind) + u(o.v * 5) + u((o.from ?? -1) + 1);
-const FOOD_LEN = 9;
-const readFood = (sim, r) => {
-  const slot = r.u(2);
-  const x = r.spot();
-  const y = r.spot();
-  const c = r.u();
-  const v = r.u() / 5;
-  sim.addFood(x, y, v, c >> 1, c & 1, slot, r.u() - 1);
-};
-const massText = (m) => u(Math.sqrt(m) * 100, 2);
-const readMass = (r) => (r.u(2) / 100) ** 2;
-
-export class Host {
-  constructor(sim) {
-    this.sim = sim;
-    this.drivers = new Map();
-    for (const s of sim.figures) if (s.pid && s !== sim.me) this.attach(s);
-  }
-
-  attach(s) {
-    const d = { s, stream: new Stream(67), life: -1, splits: -1, fixes: 0 };
-    this.drivers.set(s.pid, d);
-    s.bot = false;
-    s.remote = (fig, dt) => this.drive(d, dt);
-    return d;
-  }
-
-  join(person, meta) {
-    let s = this.sim.figures.find((o) => o.pid === person.id);
-    if (!s) {
-      s = this.sim.addActor(meta);
-      this.sim.emit(['n', meta, s.i]);
-      if (!this.sim.rules.noRespawn) this.sim.spawn(s, START);
-    }
-    this.attach(s);
-  }
-
-  leave(pid) {
-    const d = this.drivers.get(pid);
-    if (!d) return;
-    Object.assign(d.s, { remote: null, bot: true, persona: 'angst', seenT: 0 });
-    this.drivers.delete(pid);
+export class Host extends Post {
+  driver() {
+    return { splits: -1, ack: 0 };
   }
 
   input(pid, text) {
@@ -58,24 +23,28 @@ export class Host {
     const r = new Reader(text);
     const life = r.u();
     const t = r.u(5);
-    const seen = r.u(5);
     const splits = r.u();
-    const spit = r.u() === 1;
+    const feed = r.u() === 1;
+    const view = r.u() * 3.3;
     const list = [];
     while (r.left >= 3) list.push([r.ang(), r.u() / 91]);
-    if (!d.s.alive || life !== d.s.life % 90 || !list.length || !Number.isFinite(t) || !Number.isFinite(seen) || list.some((e) => !Number.isFinite(e[0]) || !(e[1] <= 1))) return;
+    if (!d.s.alive || life !== d.s.life % 90 || !list.length || !Number.isFinite(t) || list.some((e) => !Number.isFinite(e[0]) || !(e[1] <= 1))) return;
+    if (view >= 24) d.s.view = view;
     if (d.life !== life) {
       d.life = life;
       d.splits = splits;
       d.stream.reset();
     }
-    for (let i = list.length - 1; i >= 0; i--) d.stream.push(t - i * SAMPLE, { a: list[i][0], go: list[i][1], spit, seen, splits }, this.sim.now, i === 0);
+    for (let i = list.length - 1; i >= 0; i--) d.stream.push(t - i * SAMPLE, { a: list[i][0], go: list[i][1], feed, splits }, this.sim.now, i === 0);
   }
 
   drive(d, dt) {
-    const s = d.s;
-    const sim = this.sim;
-    if (d.life !== s.life % 90) return;
+    const { s } = d;
+    const { sim } = this;
+    if (d.life !== s.life % 90) {
+      s.go = 0; // just started and nothing heard yet
+      return;
+    }
     const st = d.stream;
     st.step(sim.now, dt);
     d.ack = st.at;
@@ -88,117 +57,114 @@ export class Host {
     const [a, b, f] = p;
     s.a = b ? wrapAngle(a.data.a + wrapAngle(b.data.a - a.data.a) * f) : a.data.a;
     s.go = a.data.go;
-    s.spit = a.data.spit;
-    s.seenT = Math.max(sim.t - 0.7, Math.min(sim.t, a.data.seen / 1000));
+    s.feed = a.data.feed;
     const n = (a.data.splits - d.splits + 90) % 90;
     if (n > 0 && n < 6) s.want += n;
     d.splits = a.data.splits;
   }
 
-  snap() {
-    const { sim } = this;
-    let text = ms(sim.t * 1000);
-    const crown = sim.cfg.board === 'crown';
-    for (const s of sim.figures) {
-      if (!s.alive) continue;
-      const d = this.drivers.get(s.pid);
-      const ack = d && d.life === s.life % 90 && d.ack > 0 ? 40 : 0;
-      const bits = (s.shield > 0 ? 1 : 0) + (s.speed > 0 ? 2 : 0) + (s.magnet > 0 ? 4 : 0) + (s.glue > 0 ? 8 : 0);
-      text += u(s.i) + u(s.life % 90) + u(s.cells.length + ack) + u(bits) + (ack ? ms(d.ack) : '') + (crown ? u(s.crown * 10, 2) : '');
-      for (const c of s.cells) text += u(c.id) + pos(c.x) + pos(c.y) + massText(c.m) + (ack ? u(Math.min(90, c.merge * 3)) : '');
-    }
+  card(s) {
+    return [s.i, s.life % 90, s.name, s.skin, s.pid || 0, s.kills, s.shield > 0 ? age(s.shield) : 0, s.cells.map(cellText).join('')];
+  }
+
+  line(s) {
+    const d = this.drivers.get(s.pid);
+    const ack = d && d.life === s.life % 90 && d.ack > 0;
+    let text = u(s.i, 2) + u(s.life % 90) + u(s.cells.length + (ack ? 40 : 0)) + u(s.shield > 0 ? 1 : 0) + (ack ? ms(d.ack) : '');
+    for (const c of s.cells) text += cellText(c) + (ack ? u(Math.min(91, c.melt * 2)) : '');
     return text;
   }
 
-  news() {
-    const n = this.sim.news;
-    if (!n.add.length && !n.del.length && !n.ev.length) return null;
-    const out = { t: Math.round(this.sim.t * 1000), a: n.add.filter((o) => this.sim.food[o.slot] === o).map(foodText).join(''), d: n.del.map(([slot, by]) => u(slot, 2) + u(by + 1)).join('') };
-    if (n.ev.length) out.e = n.ev;
-    this.sim.news = { add: [], del: [], ev: [] };
-    return out;
+  /** Which events do the guests need? */
+  pass(e) {
+    return e[0] !== 'e' || this.air.has(e[1]) || this.air.has(e[3]);
   }
 
-  get urgent() {
-    return this.sim.news.ev.some((e) => 'ksehqycxz'.includes(e[0])) || this.sim.news.add.some((o) => o.kind);
+  pack(news, d) {
+    if (news.eaten.length) d.e = this.eatenText(news);
   }
 
-  full() {
+  extras(parts) {
     const { sim } = this;
-    return {
-      cfg: sim.cfg, t: Math.round(sim.t * 1000), hold: sim.hold, wave: sim.wave,
-      s: sim.figures.map((s) => [s.meta, s.life, s.alive ? 1 : 0, s.kills, Math.round(s.crown * 10) / 10, s.order, Math.round(s.keep || 0), s.hearts, s.cells.map((c) => [c.id, Math.round(c.x * 100) / 100, Math.round(c.y * 100) / 100, Math.round(c.m)])]),
-      o: sim.food.filter(Boolean).map(foodText).join(''), i: sim.items.map((i) => [i.id, i.kind, i.x, i.y]), z: sim.spikes.map((s) => (s.gone ? 1 : 0)),
-    };
+    const { t } = sim;
+    parts.push({
+      z: sim.spikes.filter((k) => (k.back > t && k.back < 1e8) || k.fed).map((k) => [k.id, k.back > t ? age(k.back) : 0, k.fed]),
+      x: [...sim.extra.values()].map((k) => [k.id, k.x, k.y, k.vx, k.vy, age(t - k.t), k.fed]),
+      b: [...sim.blobs].map(([slot, b]) => [slot, age(b.x), age(b.y), age(b.vx), age(b.vy), b.c, b.by, age(t - b.t)]),
+    });
   }
 }
 
-export class Mirror {
-  constructor(full, selfId) {
-    this.selfId = selfId;
-    this.stream = new Stream(SNAP_MS);
-    this.queue = [];
-    this.clock = 0;
-    this.acc = 0;
-    this.samples = [];
+export class Mirror extends Mail {
+  constructor(first, selfId) {
+    super(first, selfId, Sim);
     this.past = [];
     this.splits = 0;
     this.fixes = 0;
-    this.load(full);
+    this.eaten = new Set();
+    for (const card of first.h) this.show(card);
+    this.sim.events = [];
   }
 
-  load(d) {
-    const sim = (this.sim = new Sim({ ...d.cfg, actors: d.s.map((e) => e[0]) }, { mirror: true }));
-    sim.t = d.t / 1000;
-    sim.hold = d.hold;
-    sim.wave = d.wave;
-    sim.meIndex = Math.max(0, sim.figures.findIndex((s) => s.pid === this.selfId));
-    d.s.forEach(([, life, alive, kills, crown, order, keep, hearts, cells], i) => {
-      const s = sim.figures[i];
-      Object.assign(s, { life, kills, crown, order, keep, hearts });
-      if (!alive || !cells.length) return;
-      sim.setAlive(s, life, cells[0][1], cells[0][2], cells[0][3]);
-      s.cells = [];
-      for (const [id, x, y, m] of cells) this.cell(s, id, x, y, m);
-      s.nextId = (cells[cells.length - 1][0] + 1) % 90;
-      sim.sum(s);
-    });
-    const r = new Reader(d.o);
-    while (r.left >= FOOD_LEN) readFood(sim, r);
-    for (const [id, kind, x, y] of d.i) sim.addItem(kind, x, y, id);
-    d.z.forEach((g, i) => { if (sim.spikes[i]) sim.spikes[i].gone = g ? 1e9 : 0; });
-    sim.events = [];
-    this.me = sim.me;
+  more(d) {
+    super.more(d);
+    const { sim } = this;
+    for (const [id, back, fed] of d.z || []) Object.assign(sim.spikes[id], { back, fed });
+    for (const [id, x, y, vx, vy, old, fed] of d.x || []) {
+      sim.shootSpike(id, x, y, vx, vy, sim.t - old);
+      sim.extra.get(id).fed = fed;
+    }
+    for (const [slot, x, y, vx, vy, c, by, old] of d.b || []) sim.putBlob(slot, { x, y, vx, vy, c, by, t: sim.t - old });
   }
 
-  cell(s, id, x, y, m) {
-    const c = { id, x, y, vx: 0, vy: 0, bx: 0, by: 0, m, r: radiusOf(m), merge: 0, born: this.sim.t, log: [], sx: 0, sy: 0 };
-    s.cells.push(c);
-    return c;
+  show([i, life, name, skin, pid, kills, shield, cells]) {
+    const { sim } = this;
+    const s = this.figure(i);
+    const r = new Reader(cells);
+    Object.assign(s, { name, skin, pid: pid || null, life });
+    sim.setAlive(s, 0, 0, s.a, 10);
+    s.cells = [];
+    while (r.left >= 9) {
+      const id = r.u();
+      sim.cell(s, id, r.pos(), r.pos(), readMass(r));
+      s.nextId = id;
+    }
+    Object.assign(s, { hot: true, kills, shield, odd: 0 });
+    sim.sum(s);
+    s.best = s.mass;
+    if (pid !== this.selfId) return;
+    sim.me = s;
+    this.samples.length = this.past.length = 0;
+    this.eaten.clear();
+    this.word = null;
+    this.massFrom = 0;
+    sim.events.push(['s', i]);
   }
 
-  onSnap(text, now) {
-    const r = new Reader(text);
-    const t = r.u(5);
-    if (!Number.isFinite(t) || this.sim.hold > 0.02) return;
-    const crown = this.sim.cfg.board === 'crown';
+  read(r) {
     const map = new Map();
-    while (r.left >= 13) {
-      const i = r.u();
+    while (r.left >= 14) {
+      const i = r.u(2);
       const life = r.u();
       const n = r.u();
-      const e = { life, bits: r.u(), ack: n >= 40 ? r.u(5) : 0, crown: crown ? r.u(2) / 10 : 0, cells: new Map() };
-      for (let k = n % 40; k > 0; k--) e.cells.set(r.u(), { x: r.pos(), y: r.pos(), m: readMass(r), merge: n >= 40 ? r.u() / 3 : 0 });
+      const ack = n >= 40;
+      const e = { life, bits: r.u(), ack: ack ? r.u(5) : 0, cells: new Map() };
+      for (let k = n % 40; k > 0; k--) e.cells.set(r.u(), { x: r.pos(), y: r.pos(), m: readMass(r), melt: ack ? r.u() / 2 : 0 });
       map.set(i, e);
     }
-    if (!this.stream.push(t, map, now)) return;
-    const mine = map.get(this.me.i);
-    if (mine && this.me.alive && mine.life === this.me.life % 90) this.correct(mine);
+    return map;
   }
 
-  /** The host's word on the own blobs, compared with what this screen showed at that moment. */
+  arrived(map) {
+    const { me } = this.sim;
+    const mine = me && map.get(me.i);
+    if (mine && me.alive && mine.life === me.life && mine.ack) this.correct(mine);
+  }
+
+  /** The host's word on the own cells, compared with what this screen showed at that moment. */
   correct(e) {
-    const { me, sim } = this;
+    const { sim } = this;
+    const { me } = sim;
     this.word = e;
     let then = null;
     for (let i = this.past.length - 1; i >= 0; i--) if (this.past[i].t <= e.ack) {
@@ -208,14 +174,16 @@ export class Mirror {
     for (const [id, h] of e.cells) {
       const c = me.cells.find((q) => q.id === id);
       if (!c) {
-        // Not guessed here (spikes, for example), or it was already swallowed on this screen.
-        if (this.eaten?.has(id)) continue;
-        const n = this.cell(me, id, h.x, h.y, h.m);
-        n.merge = h.merge;
+        // Not guessed here (a burst, for example), or it was already swallowed on this screen.
+        if (this.eaten.has(id)) continue;
+        const n = sim.cell(me, id, h.x, h.y, h.m);
+        n.melt = h.melt;
+        const mum = me.cells.filter((q) => q !== n).sort((q, w) => Math.hypot(q.x - h.x, q.y - h.y) - Math.hypot(w.x - h.x, w.y - h.y))[0];
+        if (mum) n.sx = mum.x + mum.sx - h.x, n.sy = mum.y + mum.sy - h.y;
         continue;
       }
       c.hostM = h.m;
-      if (Math.abs(c.merge - h.merge) > 0.8) c.merge = h.merge;
+      if (Math.abs(c.melt - h.melt) > 0.8) c.melt = h.melt;
       const p = then?.at.get(id);
       if (!p) {
         if (!then && Math.hypot(c.x - h.x, c.y - h.y) > 6) c.x = h.x, c.y = h.y;
@@ -226,132 +194,91 @@ export class Mirror {
       const off = Math.hypot(dx, dy);
       if (off < 0.04) continue;
       this.fixes = Math.max(this.fixes, off);
-      const k = off > 12 ? 1 : off > 2.5 ? 0.6 : 0.3;
+      const k = off > 14 ? 1 : off > 2.5 ? 0.6 : 0.3;
       dx *= k;
       dy *= k;
       c.x += dx;
       c.y += dy;
       // The picture itself follows softly.
-      if (off < 12) c.sx -= dx, c.sy -= dy;
+      if (off < 14) c.sx -= dx, c.sy -= dy;
       for (const q of this.past) if (q.at.has(id)) q.at.get(id)[0] += dx, q.at.get(id)[1] += dy;
     }
     for (const c of [...me.cells]) {
       if (e.cells.has(c.id) || me.cells.length < 2) continue;
       // Younger than the host's word: a split that is still on its way.
-      if (c.bornClock === undefined || c.bornClock < e.ack - 60) {
-        me.cells.splice(me.cells.indexOf(c), 1);
-      }
+      if (c.bornClock === undefined || c.bornClock < e.ack - 60) me.cells.splice(me.cells.indexOf(c), 1);
     }
     sim.sum(me);
   }
 
-  onNews(d) {
-    if (!d || !Number.isFinite(d.t)) return;
-    const me = this.me.i;
-    for (const e of d.e || []) {
-      if (((e[0] === 's' || e[0] === 'k') && e[1] === me) || (e[0] === 'e' && (e[1] === me || e[3] === me)) || e[0] === 'c' || e[0] === 'x' || (e[0] === 'g' && e[1] === me)) {
-        this.event(e);
-        e.done = true;
-      }
-    }
-    this.queue.push(d);
+  urgent(e) {
+    const me = this.sim.me?.i;
+    return me !== undefined && ((e[0] === 'e' && (e[1] === me || e[3] === me)) || (e[0] === 'b' && e[7] === me));
   }
 
-  event(e) {
+  other(e) {
     const { sim } = this;
-    const s = sim.figures[e[1]];
-    if (e[0] === 's' && s) {
-      if (s.alive && s.life === e[2]) return;
-      sim.setAlive(s, e[2], e[3], e[4], e[5]);
-      s.shield = s.bot ? 1.5 : 3;
-      for (const c of s.cells) c.sx = c.sy = 0;
-      if (s === this.me) {
-        this.samples.length = this.past.length = 0;
-        this.eaten = new Set();
+    if (e[0] === 'e') {
+      const v = sim.all[e[3]];
+      if (v && v === sim.me) {
+        this.eaten.add(e[4]);
+        setTimeout(() => this.eaten.delete(e[4]), 900);
       }
-    } else if (e[0] === 'k' && s) {
-      s.alive = false;
-      s.diedAt = sim.t;
-      s.order = sim.deaths = (sim.deaths || 0) + 1;
-      s.keep = sim.cfg.keep ? Math.max(START, s.best * sim.cfg.keep) : START;
-      if (sim.figures[e[2]]) sim.figures[e[2]].kills++;
-    } else if (e[0] === 'e') {
-      const v = sim.figures[e[3]];
-      if (v === this.me) (this.eaten ||= new Set()).add(e[4]), setTimeout(() => this.eaten.delete(e[4]), 900);
-      if (v && v.cells.length > 1) v.cells = v.cells.filter((c) => c.id !== e[4]);
+      if (v?.cells.length > 1) v.cells = v.cells.filter((c) => c.id !== e[4]);
       if (v) v.ghost = e[4], v.ghostT = sim.t + 0.5;
-    } else if (e[0] === 'y' && s === this.me) return;
-    else if (e[0] === 'n') sim.figures[e[2]] || sim.addActor(e[1]);
-    else if (e[0] === 'i') sim.addItem(e[2], e[3], e[4], e[1]);
-    else if (e[0] === 't') {
-      sim.items = sim.items.filter((i) => i.id !== e[1]);
-      if (sim.figures[e[2]]) sim.applyItem(sim.figures[e[2]], e[3]);
-    } else if (e[0] === 'z') {
-      if (sim.spikes[e[1]]) sim.spikes[e[1]].gone = e[2] ? 1e9 : 0;
-    } else if (e[0] === 'c') sim.hold = e[1];
-    else if (e[0] === 'x') sim.over = { won: true };
+      const by = sim.all[e[1]]?.cells.find((c) => c.id === e[2]);
+      if (by) by.pulse = 1;
+    } else if (e[0] === 'b') sim.putBlob(e[1], { x: e[2], y: e[3], vx: e[4], vy: e[5], c: e[6], by: e[7], t: sim.t });
+    else if (e[0] === 'd') sim.blobs.delete(e[1]);
+    else if (e[0] === 't') sim.spikeGone(e[1], e[2]);
+    else if (e[0] === 'x') sim.shootSpike(e[1], e[2], e[3], e[4], e[5], sim.t);
+    else if (e[0] === 'f') {
+      const k = sim.spikeOf(e[1]);
+      if (k) k.fed = e[2], (k.hit = sim.t);
+    }
     sim.events.push(e);
   }
 
-  apply(d) {
-    const { sim } = this;
-    const del = new Reader(d.d || '');
-    while (del.left >= 3) {
-      const slot = del.u(2);
-      const by = del.u() - 1;
-      const o = sim.food[slot];
-      if (o && !o.hide && by >= 0) sim.events.push(['ate', by, o.v, o.c, o.x, o.y, -1]);
-      sim.dropFood(slot);
-    }
-    const add = new Reader(d.a || '');
-    while (add.left >= FOOD_LEN) readFood(sim, add);
-    for (const e of d.e || []) if (!e.done) this.event(e);
-  }
-
   split() {
-    const { sim, me } = this;
-    if (sim.hold > 0.02 || sim.over) return;
+    const { sim } = this;
+    const { me } = sim;
     const had = new Set(me.cells.map((c) => c.id));
     if (!sim.split(me)) return;
     this.splits = (this.splits + 1) % 90;
-    for (const c of me.cells) if (!had.has(c.id)) Object.assign(c, { sx: 0, sy: 0, bornClock: this.clock, hostM: c.m });
-      else c.hostM = c.m;
-    // Masses of older snapshots do not know about the split yet.
+    for (const c of me.cells) {
+      if (!had.has(c.id)) c.bornClock = this.clock;
+      c.hostM = c.m;
+    }
+    // Masses of older messages do not know about the split yet.
     this.massFrom = this.clock;
   }
 
   frame(now, dt, steer, auto) {
-    const { sim, stream, me } = this;
-    if (sim.hold > 0) sim.hold = Math.max(0.01, sim.hold - dt);
+    const { sim, stream } = this;
     if (stream.step(now, dt)) {
-      sim.t = stream.at / 1000;
-      while (this.queue.length && (this.queue[0].t <= stream.at || this.queue.length > 30)) this.apply(this.queue.shift());
+      this.catchUp();
       this.others(dt);
     }
-    sim.R = sim.limit();
-    if (sim.zone) {
-      const top = sim.figures.filter((s) => s.alive && s.cells.some((c) => Math.hypot(c.x - sim.zone.x, c.y - sim.zone.y) < sim.zone.r)).sort((a, b) => b.mass - a.mass)[0];
-      sim.zoneBy = top ? top.i : -1;
-    }
+    sim.tide(dt);
+    const { me } = sim;
     this.acc = Math.min(0.25, this.acc + dt);
     while (this.acc >= TICK) {
       this.acc -= TICK;
       this.clock += TICK * 1000;
-      if (me.alive && !(sim.hold > 0.02) && !sim.over) this.drive(steer, auto);
+      if (me?.alive) this.drive(steer, auto);
     }
-    const fade = Math.exp(-9 * dt);
-    for (const c of me.cells) c.sx *= fade, c.sy *= fade;
-    for (const o of sim.food) if (o && o.hide) o.hide = Math.max(0, o.hide - dt);
-    for (const s of sim.figures) {
-      if (!s.alive) continue;
-      s.best = Math.max(s.best, s.mass);
-      for (const k of ['shield', 'speed', 'magnet', 'glue', 'splitWait']) if (s[k] > 0) s[k] -= dt;
-      sim.graze(s, dt);
+    if (me?.alive) {
+      const fade = Math.exp(-9 * dt);
+      for (const c of me.cells) c.sx *= fade, c.sy *= fade, this.taste(me, c);
     }
+    for (const s of sim.all) if (s.alive && s.shield > 0) s.shield -= dt;
+    for (const [slot, b] of sim.blobs) if (sim.t - b.t > 70) sim.blobs.delete(slot);
+    for (const [id, k] of sim.extra) if (sim.t - k.t > 120) sim.extra.delete(id);
   }
 
   drive(steer, auto) {
-    const { sim, me } = this;
+    const { sim } = this;
+    const { me } = sim;
     if (auto) think(sim, me, TICK), (me.want = 0);
     else steer(me);
     for (const c of me.cells) if (c.hostM && !(this.massFrom && this.word?.ack < this.massFrom)) c.m += (c.hostM - c.m) * 0.12;
@@ -364,60 +291,62 @@ export class Mirror {
     if (this.samples.length > 3) this.samples.length = 3;
   }
 
-  report() {
-    const { me, samples } = this;
-    if (!me.alive || !samples.length || this.sent === samples[0]) return null;
+  /** Food vanishes at once on the own screen; if the host disagrees it is back after a second. */
+  taste(me, c) {
+    const { sim } = this;
+    const { field } = sim;
+    const reach = c.r + 0.25;
+    field.each(c.x - reach, c.y - reach, c.x + reach, c.y + reach, sim.t, (i) => {
+      if ((field.x[i] - c.x) ** 2 + (field.y[i] - c.y) ** 2 > reach * reach) return;
+      field.gone[i] = sim.t + 1;
+      c.pulse = Math.min(1, c.pulse + 0.25 / c.r);
+      sim.events.push(['ate', me.i, field.x[i], field.y[i], 100 + field.c[i], 1]);
+    });
+  }
+
+  report(view) {
+    const { samples } = this;
+    const { me } = this.sim;
+    if (!me?.alive || !samples.length || this.sent === samples[0]) return null;
     this.sent = samples[0];
-    return u(me.life % 90) + ms(samples[0][0]) + ms(Math.max(0, this.stream.at)) + u(this.splits) + u(me.spit ? 1 : 0) + samples.map((s) => ang(s[1]) + u(s[2] * 91)).join('');
+    return u(me.life % 90) + ms(samples[0][0]) + u(this.splits) + u(me.feed ? 1 : 0) + u(view / 3.3) + samples.map((s) => ang(s[1]) + u(s[2] * 91)).join('');
   }
 
   others(dt) {
     const p = this.stream.around();
     if (!p) return;
     const [a, b, f] = p;
-    const { sim, me } = this;
+    const { sim } = this;
     const l = this.stream.list;
     const prev = b ? null : l[l.length - 2];
     const at = l.indexOf(a);
     const before = l[at - 1];
     const after = l[at + 2];
-    for (const s of sim.figures) {
+    for (const s of sim.all) {
+      if (!s.alive) continue;
       const A = a.data.get(s.i);
       const B = b?.data.get(s.i);
       const now = B || A;
-      if (now ? !s.alive || now.life !== s.life % 90 : s.alive && !A) {
-        s.odd = (s.odd || 0) + dt;
-        if (s.odd > 0.7) {
-          s.odd = 0;
-          if (now) {
-            const [q] = now.cells.values();
-            sim.setAlive(s, now.life, q.x, q.y, q.m);
-            for (const c of s.cells) c.sx = c.sy = 0;
-          } else s.alive = false;
-        }
+      if (!now || now.life !== s.life) {
+        this.missing(s, dt);
         continue;
       }
       s.odd = 0;
-      if (!now || !s.alive) continue;
-      s.crown = now.crown;
-      for (const [bit, k] of [[1, 'shield'], [2, 'speed'], [4, 'magnet'], [8, 'glue']]) s[k] = now.bits & bit ? Math.max(s[k], 0.12) : Math.min(s[k], 0.12);
-      if (s === me) continue;
-      const view = B || A;
-      for (const [id, h] of view.cells) {
+      s.shield = now.bits & 1 ? Math.max(s.shield, 0.12) : Math.min(s.shield, 0.12);
+      if (s === sim.me) continue;
+      for (const [id, h] of now.cells) {
         let c = s.cells.find((q) => q.id === id);
         const o = A?.cells.get(id);
         if (!c) {
           if (s.ghost === id && sim.t < s.ghostT) continue;
-          c = this.cell(s, id, h.x, h.y, h.m);
+          c = sim.cell(s, id, h.x, h.y, h.m);
           // A fresh half starts inside its mother.
-          const mum = !o && A ? [...s.cells].filter((q) => q !== c).sort((q, w) => Math.hypot(q.x - h.x, q.y - h.y) - Math.hypot(w.x - h.x, w.y - h.y))[0] : null;
+          const mum = !o && A ? s.cells.filter((q) => q !== c).sort((q, w) => Math.hypot(q.x - h.x, q.y - h.y) - Math.hypot(w.x - h.x, w.y - h.y))[0] : null;
           if (mum) c.x = mum.x, c.y = mum.y;
         }
-        let x = h.x;
-        let y = h.y;
-        let m = h.m;
+        let { x, y, m } = h;
         if (o && B) {
-          // A smooth curve through four snapshots instead of a zigzag through two.
+          // A smooth curve through four messages instead of a zigzag through two.
           const p0 = before?.data.get(s.i)?.cells.get(id) || o;
           const p3 = after?.data.get(s.i)?.cells.get(id) || h;
           const span = b.t - a.t;
@@ -438,18 +367,15 @@ export class Mirror {
         // Differences after guessing (or a fresh half) fade, nothing jumps.
         if ((c.guess && B) || !o) c.sx = c.x + c.sx - x, c.sy = c.y + c.sy - y;
         c.guess = !B;
-        if (Math.hypot(c.sx, c.sy) > 14) c.sx = c.sy = 0;
+        if (Math.hypot(c.sx, c.sy) > 16) c.sx = c.sy = 0;
         const fade = Math.exp(-10 * dt);
         c.sx *= fade;
         c.sy *= fade;
-        c.vx += ((x - c.x) / Math.max(dt, 0.004) - c.vx) * 0.25;
-        c.vy += ((y - c.y) / Math.max(dt, 0.004) - c.vy) * 0.25;
         c.x = x;
         c.y = y;
         c.m = m;
       }
-      if (s.cells.length > view.cells.size) s.cells = s.cells.filter((c) => view.cells.has(c.id));
-      s.a = Math.atan2(s.cells[0]?.vy || 0, s.cells[0]?.vx || 0);
+      if (s.cells.length > now.cells.size) s.cells = s.cells.filter((c) => now.cells.has(c.id));
       sim.sum(s);
     }
   }

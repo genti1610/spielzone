@@ -52,7 +52,7 @@ export function createControls(root, { actions, centre, compass = false, active,
       on(button.dataset.action, 'p' + e.pointerId, true);
       return;
     }
-    if (e.target.closest?.('button,a,input')) return;
+    if (e.target.closest?.('button,a,input,.ar-panel')) return;
     const [x, y] = local(e);
     if (e.pointerType === 'mouse') {
       Object.assign(mouse, { on: true, x, y });
@@ -134,13 +134,13 @@ export function createControls(root, { actions, centre, compass = false, active,
       const ud = (keys.has('d') ? 1 : 0) - (keys.has('u') ? 1 : 0);
       if (compass && (lr || ud)) return { a: Math.atan2(ud, lr), m: 1, turn: 0 };
       if (!compass && lr) return { a: null, m: 1, turn: lr };
-      if (stick.id !== null || last) return last ? { a: last.a, m: stick.id === null ? last.m : last.m, turn: 0 } : { a: null, m: 0, turn: 0 };
+      if (stick.id !== null || last) return last ? { a: last.a, m: last.m, turn: 0 } : { a: null, m: 0, turn: 0 };
       if (mouse.on) {
         const [cx, cy] = centre();
         const dx = mouse.x - cx;
         const dy = mouse.y - cy;
         const d = Math.hypot(dx, dy);
-        return { a: d > 6 ? Math.atan2(dy, dx) : null, m: Math.min(1, d / 120), turn: 0 };
+        return { a: d > 6 ? Math.atan2(dy, dx) : null, m: Math.min(1, d / (Math.min(root.clientWidth, root.clientHeight) * 0.34)), turn: 0 };
       }
       return { a: null, m: 0, turn: 0 };
     },

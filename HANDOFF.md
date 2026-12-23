@@ -2,15 +2,16 @@
 
 Live: https://spielzone.islamapp.workers.dev (Cloudflare Workers, **jeder Push auf `main` geht sofort live**)
 
-## Stand (23.12.2026)
+## Stand (23.12.2026, Runde 2)
 
-21 Spiele, alle im Dezember 2026 neu gebaut, dazu Startseite als Spieleregal und der Gruppenmodus.
-Snake Lab und Turbo Snake sind zu `snake` zusammengelegt; neu sind `mietkoenig` und `schiffe-versenken`.
+20 Spiele. Nach der Rückmeldung "zu kindlich" ist alles dunkler und erwachsener, Klassiker spielen sich wieder klassisch.
+Anzeigenamen weichen von den IDs ab: schlangenrevier = Serpent Ring, zellkampf = Cell Rush, mietkoenig = Skyline Tycoon,
+stapelwerk = Drop Stack, wuestensprint = Sandline, signalfolge = Echo Pads. Orbit Guard ist entfernt.
+Alle Spiele sind eigenständig gestaltet, siehe "Eigenständigkeit" in `docs/BRIEF.md`.
 
-- **Gestaltung:** `docs/BRIEF.md`. Regeln und Zahlen von Mietkönig: `docs/mietkoenig.md`,
+- **Gestaltung:** `docs/BRIEF.md`. Regeln und Zahlen von Skyline Tycoon: `docs/mietkoenig.md`,
   Test: `node docs/tests/mietkoenig.test.mjs`.
-- **Startseite:** `js/catalog.js`. Titelbilder in `assets/covers/`, gerendert mit `docs/covers/`. `js/games/covers.js`
-  ist nur noch der Ersatz, falls ein Bild fehlt.
+- **Startseite:** `js/catalog.js`. Titelbilder in `assets/covers/`, gerendert mit `docs/covers/`.
 - **Hover-Vorschauen:** `js/previews.js`, Clips in `assets/previews/`, Aufnahme mit `docs/previews/`.
 - **Umbenannte Spiele:** alte Bestwerte, Favoriten und Links übernimmt `RENAMED_IDS` in `js/app.js`.
 
@@ -19,7 +20,7 @@ Snake Lab und Turbo Snake sind zu `snake` zusammengelegt; neu sind `mietkoenig` 
 - `server/worker.js`: ein Durable Object je Raum oder Gruppe, leitet nur weiter. `js/net/group*.js` Gruppe,
   `table.js` Spiel in der Gruppe, `lobby.js` einzelner Raum, `race.js` Punkteleiste.
 - Jedes Spiel bekommt online `net`, auch bei `mode: 'race'`: Rennspiele holen sich darüber den gemeinsamen Startwert
-  und sollen ohne Menü loslegen. Ausnahme bisher: Prism Breaker zeigt noch „Lauf starten“.
+  und starten ohne Menü.
 - `net.code` ist je Gruppenrunde eindeutig (`CODE-7`) und taugt als Speicherschlüssel; `net.inviteCode` ist der Code
   zum Weitergeben. `net.sendVolatile` für Positionsdaten, die verloren gehen dürfen.
 - **Kosten:** muss im Free-Plan bleiben (100.000 Anfragen am Tag, eingehende WebSocket-Nachrichten zählen 20:1).
@@ -29,10 +30,9 @@ Snake Lab und Turbo Snake sind zu `snake` zusammengelegt; neu sind `mietkoenig` 
 
 - Nie auf echten Handys oder in Safari geprüft: Steuerung mit dem Finger, Zurück-Geste, Safe-Areas, Bildrate, Ton.
 - Ganze Runden mit mehr als 5 Personen sind ungetestet.
-- Snake: In einem Test hingen Gäste einmal am Rundenende. Ursache unklar, eine Absicherung ist eingebaut.
-- Schwierigkeit ist meist nur mit Bots geprüft (Wüstensprint evtl. zu schwer, letzter Boss in Orbit Guard evtl. zu leicht).
+- Schwierigkeit ist meist nur mit Bots geprüft (vor allem Sandline).
 - Vor einem kommerziellen Start: Markenrecherche für die Namen (DPMA, EUIPO), Impressum und Datenschutzerklärung.
-  Eine Umbenennung beseitigt nicht das Risiko wegen ähnlicher Spielgestaltung (vor allem Mietkönig und Kartensturm).
+  Eine Umbenennung beseitigt nicht das Risiko wegen ähnlicher Spielgestaltung (vor allem Skyline Tycoon und Kartensturm).
 
 ## Schnittstelle eines Spiels
 

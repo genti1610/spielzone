@@ -1,26 +1,33 @@
-# Arbeitsauftrag für alle Agents (Umbau Dezember 2026)
+# Arbeitsauftrag für alle Agents (Runde 2, ab 23.12.2026)
 
-Der Auftraggeber findet das jetzige Portal "brutal generisch": überall Schwarz mit Cyan, jedes Spiel startet hinter
-demselben grauen Fenster auf dunklem Schleier. Einige Spiele sind langweilig, zu leicht oder fehlerhaft. Ziel: jedes
-Spiel fühlt sich an wie ein eigenes, fertiges Spiel, das man freiwillig noch einmal startet.
+Rückmeldung des Auftraggebers nach Runde 1: Technik, Gruppenmodus und viele Abläufe sind stark, aber die Optik ist
+**viel zu kindlich** ("wie Kinderspielzeug"), die Farben gefallen nicht, Klassiker wurden zu stark abgewandelt.
+Ziel: für Jugendliche und Erwachsene, dunkler, hochwertig, international. **Klassiker sollen sich wie Klassiker spielen.**
+
+Unverändert bleiben (gefallen sehr gut): Wortagenten, Kritzelraten, Stadt Land Fluss, Schach, Kartensturm,
+Schiffe versenken, Ludo, Rasterbau (okay) und der Ablauf des Gruppenmodus.
 
 ## Gestaltung
 
-Leitbild: **Spieleabend**. Das Portal ist der Spieleschrank, jedes Spiel eine eigene Schachtel mit eigener Welt.
+- Dunkle, ruhige Grundflächen mit Tiefe und eigener Tönung je Spiel. Ein bis zwei kräftige Akzente, sparsam.
+- Verboten: Knete, Filz, Holzspielzeug, Figuren mit Kulleraugen, Bonbonfarben, wackelnde bunte Buchstaben, Konfetti
+  bei jeder Kleinigkeit, verniedlichende Namen und Texte ("Frau Sonne", "Lämmchen", "Kringel").
+- Ebenfalls vermeiden: beliebiges Schwarz mit Cyan-Glühen und graue Glas-Karten. Das fand er vor Runde 1 generisch.
+  Qualität kommt aus Licht, Material, Bewegung, Typografie und Lesbarkeit.
+- Kernspiel zuerst: Startbildschirm mit EINEM großen Startknopf, dazu höchstens die nötigste Auswahl. Klassischer
+  Modus ist immer vorausgewählt. Zusatzmodi dürfen bleiben, drängen sich aber nicht auf.
+- Spielfläche groß ausnutzen, nichts winzig.
+- Schriften (selbst gehostet): Anzeige `"Bricolage Grotesque"`, Text `"Figtree"`. Weitere nicht laden.
+- Sprache: Deutsch, knapp und modern, geläufige internationale Spielbegriffe sind erwünscht (Level, Highscore, Boost,
+  Combo, Skin). Du-Form, echte Umlaute, keine Gedankenstriche als Satzbau, keine Werbesprache.
+- Kontrast mindestens 4,5:1 bei Text. Zustände nie nur über Farbe. `prefers-reduced-motion` achten.
 
-- Jedes Spiel bekommt eine eigene Farbwelt mit 3–5 kräftigen, aufeinander abgestimmten Farben und EIN Material- oder
-  Stilmotiv (z. B. lackiertes Holz, Papierschnitt, Filz, Blech, Knete, Linolschnitt), das sich durch alles zieht.
-- Verboten: schwarzer/anthrazitfarbener Hintergrund als Standard, Cyan als Akzent, Neon-Glühen als Ersatz für
-  Gestaltung, graue Glas-Karten, halbtransparente dunkle Schleier über dem Spielfeld, Emojis als Grafik,
-  Großbuchstaben-Kleintext mit Sperrung über Überschriften, lila-blaue Verläufe.
-- Startbildschirm = die Spielwelt selbst (belebt, hell sichtbar) plus Titel, kurze Auswahl (Stufe/Modus) und ein
-  Startknopf im Stil des Spiels. `drawOverlayCard` aus `engine.js` in neu gestalteten Spielen nicht mehr benutzen.
-- Rückmeldung: Treffer, Punkte, Fehler haben Bewegung, Ton und Gewicht. Aber nichts, was die Lesbarkeit stört.
-- Schriften (selbst gehostet, von `styles.css` per @font-face geladen, auch in Canvas nutzbar):
-  Anzeige `"Bricolage Grotesque"` (400–800, variabel), Text `"Figtree"` (400–800, variabel). Fallback system-ui.
-  Vor Canvas-Text auf `document.fonts.ready` neu zeichnen. Weitere Schriften nicht laden.
-- Sprache: Deutsch, kurz, echte Umlaute, Du-Form. Keine Gedankenstriche als Satzbau, keine Werbesprache.
-- Kontrast mindestens 4,5:1 bei Text. Zustände nie nur über Farbe (Form/Symbol dazu). `prefers-reduced-motion` achten.
+## Eigenständigkeit (verbindlich)
+
+"Näher am Original" heißt: Spielprinzip, Steuerung, Tempo, Größenverhältnisse und Regeltiefe des Genres. Es heißt nicht:
+kopieren. Keine fremden Namen, Logos, Grafiken, Figuren, Klänge, Musik, Karten- oder Regeltexte, Straßen- oder Feldnamen,
+Farbschemata oder Bildschirmaufbauten nachbauen, auch nicht leicht verändert. Nichts Fremdes herunterladen. Alles ist
+eigene Gestaltung mit eigenem Namen. Im sichtbaren Produkt steht kein Markenname.
 
 ## Technik
 
@@ -50,11 +57,11 @@ Der Gruppenmodus (anderer Agent) reicht nur Teilnehmer bis `online.max` durch un
 
 ## Testen
 
-- Testserver: `npx wrangler dev --port 8787`. Für `/dev` vorher `docs/tools/dev.html` und `docs/tools/dev-client.js` in den
+- Testserver läuft schon auf `http://localhost:8787`: nicht beenden, keinen zweiten starten. Alte Fassung (vor Runde 1) zum Vergleich: `http://localhost:8790`, Dateien per `git show 3505fd7:<pfad>`. Für `/dev` vorher `docs/tools/dev.html` und `docs/tools/dev-client.js` in den
   Projektordner kopieren (git ignoriert sie dort).
 - Einzelspiel ohne Portal: `http://localhost:8787/dev?m=ludo-club.js&fn=mountLudoClub`. Online: `&online=host&n=2&name=A`,
   Code steht in `window.__code`; Gäste: `&online=CODE&name=B`. Danach `window.__game`, `__score`, `__net`.
-- Browser über `import { withBrowser } from 'docs/tools/browser.mjs'`, höchstens 2 gleichzeitig (8 GB RAM).
+- Browser über `import { withBrowser } from "/private/tmp/claude-501/s/972044269080/scratchpad/tools/lib.mjs"` (höchstens 2 gleichzeitig, 8 GB RAM), Skripte je unter 60 s, Fälle bündeln. Dauerhaft im Repo: `docs/tools/browser.mjs`.
 - Eigene Testskripte und Bilder nicht ins Repo.
 - Screenshots selbst mit Read ansehen und kritisch beurteilen: Desktop, Handy hochkant, Start, mitten im Spiel, Ende.
   Sieht es noch generisch oder unfertig aus, weiterarbeiten.

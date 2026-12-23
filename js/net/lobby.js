@@ -2,7 +2,8 @@
 // The portal only tells it which game and room, and mounts the game when asked to. Groups: see table.js.
 import { createRoom, joinRoom, hasSeat } from './client.js';
 import { createRaceBar } from './race.js';
-import { SHARE_NOTES, button, createSheet, el, nameField, shareLink, storeName, storedName } from './ui.js';
+import { button, createSheet, el, nameField, shareLink, shareNote, storeName, storedName } from './ui.js';
+import { field, t } from '../i18n.js';
 
 const HASH_PATTERN = /^#\/([a-z0-9-]+)\?room=([A-Za-z0-9]{8})$/;
 
@@ -44,7 +45,7 @@ export function createLobby({
   container,
   game,
   code = null,
-  soloLabel = 'Allein spielen',
+  soloLabel = t('Allein spielen'),
   onCode,
   onStart,
   onRound,
@@ -76,7 +77,7 @@ export function createLobby({
   function show(name, title, ...content) {
     screen = name;
     lobbyView = null;
-    ui.show({ title, eyebrow: game.title }, ...content);
+    ui.show({ title, eyebrow: field(game, 'title') }, ...content);
   }
 
   function setNotice(text, lasting = false) {
@@ -86,10 +87,10 @@ export function createLobby({
   // The notice that reflects the connection, as opposed to short confirmations.
   function updateNotice() {
     if (destroyed || !session || session.status === 'ended') return setNotice('', true);
-    if (session.status === 'reconnecting') return setNotice('Verbindung unterbrochen, verbinde neu …', true);
+    if (session.status === 'reconnecting') return setNotice(t('Verbindung unterbrochen, verbinde neu …'), true);
     const host = session.net.players().find((p) => p.isHost);
     if (session.status === 'online' && host && !host.connected) {
-      return setNotice('Der Host ist gerade nicht verbunden, bitte warten …', true);
+      return setNotice(t('Der Host ist gerade nicht verbunden, bitte warten …'), true);
     }
     setNotice('', true);
   }
@@ -99,11 +100,11 @@ export function createLobby({
   function showNameForm({ create }) {
     const form = el('form', 'net-form');
     const { wrap: label, input } = nameField();
-    const primary = el('button', 'btn btn-primary net-primary', create ? 'Raum erstellen' : 'Beitreten');
+    const primary = el('button', 'btn btn-primary net-primary', t(create ? 'Raum erstellen' : 'Beitreten'));
     primary.type = 'submit';
     const secondary = create
       ? button(soloLabel, 'btn-secondary', () => onExit?.('solo'))
-      : button('Abbrechen', 'btn-secondary', () => onExit?.('close'));
+      : button(t('Abbrechen'), 'btn-secondary', () => onExit?.('close'));
 
     form.append(label, primary, secondary);
     form.addEventListener('submit', (e) => {
@@ -116,15 +117,15 @@ export function createLobby({
 
     const intro = create
       ? mode === 'race'
-        ? 'Jeder spielt für sich, die Punkte aller siehst du live.'
-        : 'Erstelle einen Raum und schick den Link an deine Mitspieler.'
-      : 'Du wurdest zu einer Runde eingeladen.';
-    show(create ? 'create' : 'join', create ? 'Zusammen spielen' : 'Raum beitreten', el('p', 'net-text', intro), form);
+        ? t('Jeder spielt für sich, die Punkte aller siehst du live.')
+        : t('Erstelle einen Raum und schick den Link an deine Mitspieler.')
+      : t('Du wurdest zu einer Runde eingeladen.');
+    show(create ? 'create' : 'join', t(create ? 'Zusammen spielen' : 'Raum beitreten'), el('p', 'net-text', intro), form);
     if (!touch) requestAnimationFrame(() => input.isConnected && input.focus({ preventScroll: true }));
   }
 
   function showConnecting() {
-    show('connecting', 'Verbinde …', button('Abbrechen', 'btn-secondary', () => onExit?.('close')));
+    show('connecting', t('Verbinde …'), button(t('Abbrechen'), 'btn-secondary', () => onExit?.('close')));
   }
 
   function showLobby() {
@@ -133,24 +134,24 @@ export function createLobby({
     link.type = 'text';
     link.readOnly = true;
     link.value = roomUrl(game.id, roomCode);
-    link.setAttribute('aria-label', 'Einladungslink');
+    link.setAttribute('aria-label', t('Einladungslink'));
     link.addEventListener('focus', () => link.select());
     linkRow.appendChild(link);
 
     const shareRow = el('div', 'net-row');
-    if (navigator.share) shareRow.appendChild(button('Teilen', 'btn-secondary', () => share()));
-    shareRow.appendChild(button('Link kopieren', 'btn-secondary', () => share({ copyOnly: true })));
+    if (navigator.share) shareRow.appendChild(button(t('Teilen'), 'btn-secondary', () => share()));
+    shareRow.appendChild(button(t('Link kopieren'), 'btn-secondary', () => share({ copyOnly: true })));
 
     const count = el('p', 'net-count');
     const list = el('ul', 'net-players');
     const hint = el('p', 'net-hint');
-    const start = button('Starten', 'btn-primary net-primary', () => session?.start());
-    const leave = button('Verlassen', 'btn-secondary', () => {
+    const start = button(t('Starten'), 'btn-primary net-primary', () => session?.start());
+    const leave = button(t('Verlassen'), 'btn-secondary', () => {
       teardownSession();
       onExit?.('close');
     });
 
-    show('lobby', 'Warteraum', linkRow, shareRow, count, list, hint, start, leave);
+    show('lobby', t('Warteraum'), linkRow, shareRow, count, list, hint, start, leave);
     lobbyView = { count, list, hint, start };
     updateLobby();
   }
@@ -161,12 +162,12 @@ export function createLobby({
     const { isHost, selfId } = session.net;
     const present = players.filter((p) => p.connected).length;
 
-    lobbyView.count.textContent = `${players.length} von ${session.max} Spielern`;
+    lobbyView.count.textContent = t('{n} von {max} Spielern', { n: players.length, max: session.max });
     lobbyView.list.replaceChildren(
       ...players.map((p) => {
         const item = el('li', p.connected ? 'net-player' : 'net-player is-away');
         item.append(el('span', 'net-dot'), el('span', 'net-name', p.name));
-        const tags = [p.isHost && 'Host', p.id === selfId && 'Du', !p.connected && 'getrennt'].filter(Boolean);
+        const tags = [p.isHost && t('Host'), p.id === selfId && t('Du'), !p.connected && t('getrennt')].filter(Boolean);
         if (tags.length) item.append(el('span', 'net-tag', tags.join(' · ')));
         return item;
       }),
@@ -175,21 +176,21 @@ export function createLobby({
     const needed = session.min;
     lobbyView.start.hidden = !isHost;
     lobbyView.start.disabled = present < needed || session.status !== 'online';
-    if (!isHost) lobbyView.hint.textContent = 'Der Host startet das Spiel.';
-    else if (present < needed) lobbyView.hint.textContent = `Zum Starten braucht es ${needed} Spieler.`;
-    else lobbyView.hint.textContent = 'Alle da? Dann los. Nachzügler können später dazukommen.';
+    if (!isHost) lobbyView.hint.textContent = t('Der Host startet das Spiel.');
+    else if (present < needed) lobbyView.hint.textContent = t('Zum Starten braucht es {n} Spieler.', { n: needed });
+    else lobbyView.hint.textContent = t('Alle da? Dann los. Nachzügler können später dazukommen.');
   }
 
   function showError(reason) {
-    const [title, text] = ERRORS[reason] || ERRORS.bad;
+    const [title, text] = (ERRORS[reason] || ERRORS.bad).map((line) => t(line));
     const buttons = [];
     if (reason === 'replaced') {
-      buttons.push(button('Hier weiterspielen', 'btn-primary net-primary', () => {
+      buttons.push(button(t('Hier weiterspielen'), 'btn-primary net-primary', () => {
         showConnecting();
         session.resume();
       }));
     } else if (reason === 'unreachable' || reason === 'rate') {
-      buttons.push(button('Erneut versuchen', 'btn-primary net-primary', () => {
+      buttons.push(button(t('Erneut versuchen'), 'btn-primary net-primary', () => {
         if (!session) return showNameForm({ create: !roomCode });
         showConnecting();
         session.resume();
@@ -197,7 +198,7 @@ export function createLobby({
     } else {
       buttons.push(button(soloLabel, 'btn-primary net-primary', () => onExit?.('solo')));
     }
-    buttons.push(button('Zum Katalog', 'btn-secondary', () => onExit?.('close')));
+    buttons.push(button(t('Zur Übersicht'), 'btn-secondary', () => onExit?.('close')));
     show('error', title, el('p', 'net-text', text), ...buttons);
   }
 
@@ -282,7 +283,7 @@ export function createLobby({
     round = next;
     if (mode !== 'race') return;
     race?.newRound(round);
-    setNotice(`Runde ${round}`);
+    setNotice(t('Runde {n}', { n: round }));
     onRound?.(round);
   }
 
@@ -316,13 +317,14 @@ export function createLobby({
   async function share({ copyOnly = false } = {}) {
     if (!roomCode) return;
     const result = await shareLink({
-      title: game.title,
-      text: `Spiel mit mir ${game.title}`,
+      title: field(game, 'title'),
+      text: t('Spiel mit mir {title}', { title: field(game, 'title') }),
       url: roomUrl(game.id, roomCode),
       field: sheet.querySelector('.net-link input'),
       copyOnly,
     });
-    if (!destroyed && SHARE_NOTES[result]) setNotice(SHARE_NOTES[result]);
+    const note = shareNote(result);
+    if (!destroyed && note) setNotice(note);
   }
   const onInvite = () => share();
 

@@ -1,4 +1,5 @@
 // Small DOM helpers shared by the room, the group and the race bar.
+import { t } from '../i18n.js';
 
 const STORAGE_NAME = 'spielzone_name';
 
@@ -49,7 +50,7 @@ export function storeName(name) {
   }
 }
 
-export function nameField(label = 'Dein Name') {
+export function nameField(label = t('Dein Name')) {
   const wrap = el('label', 'net-label', label);
   const input = el('input', 'net-input');
   input.type = 'text';
@@ -63,27 +64,21 @@ export function nameField(label = 'Dein Name') {
   return { wrap, input };
 }
 
-/** 'Anna', 'Anna und Ben', 'Anna, Ben und Cem' */
+/** 'Anna', 'Anna und Ben', 'Anna, Ben und Cem', in the current language */
 export function nameList(names) {
   if (names.length < 2) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} und ${names.at(-1)}`;
+  return `${names.slice(0, -1).join(', ')} ${t('und')} ${names.at(-1)}`;
 }
 
-/** Cover of a game: the picture, or the drawn one while there is none. */
+/** Cover of a game: the picture on its own tone, or only the tone while there is none. */
 export function coverOf(game, className) {
   const box = el('div', className);
   box.setAttribute('aria-hidden', 'true');
-  const drawn = () => {
-    box.innerHTML = game.coverSvg || '';
-    box.querySelector('svg')?.setAttribute('preserveAspectRatio', 'xMidYMid slice');
-  };
-  if (!game.cover) {
-    drawn();
-    return box;
-  }
+  if (game.tone) box.style.background = game.tone[0];
+  if (!game.cover) return box;
   const img = el('img');
   img.alt = '';
-  img.addEventListener('error', drawn, { once: true });
+  img.addEventListener('error', () => img.remove(), { once: true });
   img.src = game.cover;
   box.appendChild(img);
   return box;
@@ -110,11 +105,15 @@ export async function shareLink({ title, text, url, field, copyOnly = false }) {
     field.select();
     return document.execCommand?.('copy') ? 'copied' : 'selected';
   }
-  window.prompt('Link zum Teilen', url);
+  window.prompt(t('Link zum Teilen'), url);
   return 'cancelled';
 }
 
-export const SHARE_NOTES = { copied: 'Link kopiert', selected: 'Link ist markiert, bitte kopieren' };
+/** What to say after shareLink(), or '' if nothing needs saying. */
+export function shareNote(result) {
+  if (result === 'copied') return t('Link kopiert');
+  return result === 'selected' ? t('Link ist markiert, bitte kopieren') : '';
+}
 
 /** The sheet that covers the player stage, and the notice at its top. */
 export function createSheet(container) {

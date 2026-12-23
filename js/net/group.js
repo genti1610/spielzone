@@ -1,7 +1,8 @@
 // The group on the home page: button in the header, panel above the catalog, invite and manage dialogs, notices.
 import { createGroupSession, groupUrl, parseTypedCode } from './group-session.js';
 import { avatar } from './table.js';
-import { SHARE_NOTES, button, coverOf, el, icon, nameField, nameList, shareLink, storeName } from './ui.js';
+import { button, coverOf, el, icon, nameField, nameList, shareLink, shareNote, storeName } from './ui.js';
+import { field as textOf, onLang, t } from '../i18n.js';
 
 const ENDED = {
   'not-found': 'Diese Gruppe gibt es nicht mehr. Frag nach einem neuen Link oder gründe selbst eine.',
@@ -10,8 +11,8 @@ const ENDED = {
   removed: 'Du wurdest aus der Gruppe entfernt.',
 };
 function failureText(reason) {
-  if (reason === 'rate') return 'Zu viele Anfragen. Warte kurz und versuche es noch einmal.';
-  return ENDED[reason] ?? 'Der Online-Server ist nicht erreichbar.';
+  if (reason === 'rate') return t('Zu viele Anfragen. Warte kurz und versuche es noch einmal.');
+  return t(ENDED[reason] ?? 'Der Online-Server ist nicht erreichbar.');
 }
 
 const DENIED = {
@@ -32,6 +33,7 @@ const DENIED = {
 export function createGroup({ games, openGame, getStage, scrollUp }) {
   const session = createGroupSession();
   const gameOf = (id) => games.find((g) => g.id === id) ?? null;
+  const titleOf = (entry) => textOf(entry, 'title');
 
   // The portal provides both places; make them if it does not.
   const slot =
@@ -47,7 +49,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     (() => {
       const node = el('section', 'group-panel');
       node.id = 'group-panel';
-      node.setAttribute('aria-label', 'Gruppe');
+      node.setAttribute('aria-label', t('Gruppe'));
       document.querySelector('main')?.prepend(node);
       return node;
     })();
@@ -84,13 +86,14 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
   async function share({ copyOnly = false, field = null } = {}) {
     if (!session.code) return;
     const result = await shareLink({
-      title: 'Spieleabend',
-      text: 'Komm in unsere Gruppe, wir spielen zusammen!',
+      title: t('Spieleabend'),
+      text: t('Komm in unsere Gruppe, wir spielen zusammen!'),
       url: groupUrl(session.code),
       field,
       copyOnly,
     });
-    if (SHARE_NOTES[result]) notify(SHARE_NOTES[result]);
+    const note = shareNote(result);
+    if (note) notify(note);
   }
 
   /* ---- Building blocks ---- */
@@ -101,9 +104,9 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     const value = el('strong', 'grp-code', `${code.slice(0, 3)} ${code.slice(3)}`);
     value.setAttribute('aria-label', `Code ${[...code].join(' ')}`);
     const row = el('div', 'net-row');
-    if (navigator.share) row.append(button('Link teilen', 'btn-primary', () => share()));
-    row.append(button('Link kopieren', navigator.share ? 'btn-secondary' : 'btn-primary', () => share({ copyOnly: true })));
-    box.append(el('span', 'grp-code-label', 'Euer Code'), value, row);
+    if (navigator.share) row.append(button(t('Link teilen'), 'btn-primary', () => share()));
+    row.append(button(t('Link kopieren'), navigator.share ? 'btn-secondary' : 'btn-primary', () => share({ copyOnly: true })));
+    box.append(el('span', 'grp-code-label', t('Euer Code')), value, row);
     return box;
   }
 
@@ -116,11 +119,11 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       crown.append(icon('crown'));
       face.append(crown);
     }
-    const label = el('span', 'net-name', member.id === session.selfId ? 'Du' : member.name);
+    const label = el('span', 'net-name', member.id === session.selfId ? t('Du') : member.name);
     const tags = [];
-    if (member.id === session.leader?.id) tags.push('leitet');
-    if (!member.connected) tags.push('nicht da');
-    else if (session.game?.in.includes(member.id)) tags.push('spielt');
+    if (member.id === session.leader?.id) tags.push(t('leitet'));
+    if (!member.connected) tags.push(t('nicht da'));
+    else if (session.game?.in.includes(member.id)) tags.push(t('spielt'));
     item.append(face, label, el('span', 'grp-tag', tags.join(', ')));
     return item;
   }
@@ -132,31 +135,40 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     const others = here.filter((m) => m.id !== selfId);
     if (session.phase === 'connecting') {
       return session.failed
-        ? ['Der Server antwortet gerade nicht', 'Wir versuchen es weiter. Allein spielen geht trotzdem.']
-        : ['Verbinde mit deiner Gruppe …', ''];
+        ? [t('Der Server antwortet gerade nicht'), t('Wir versuchen es weiter. Allein spielen geht trotzdem.')]
+        : [t('Verbinde mit deiner Gruppe …'), ''];
     }
     if (session.phase === 'reconnecting') {
-      return ['Verbindung unterbrochen', 'Wir verbinden dich neu. Dein Platz bleibt frei.'];
+      return [t('Verbindung unterbrochen'), t('Wir verbinden dich neu. Dein Platz bleibt frei.')];
     }
     if (game) {
-      const title = gameOf(game.game)?.title ?? 'Ein Spiel';
+      const entry = gameOf(game.game);
+      const title = t('{title} läuft', { title: entry ? titleOf(entry) : t('Ein Spiel') });
       const playing = game.in.filter((id) => id !== selfId).map((id) => session.nameOf(id));
-      const who = playing.length ? `${nameList(playing)} ${playing.length === 1 ? 'spielt' : 'spielen'} gerade.` : '';
+      const who = playing.length ? t(playing.length === 1 ? '{names} spielt gerade.' : '{names} spielen gerade.', { names: nameList(playing) }) : '';
       const free = game.players.length < game.max;
       const mine = game.players.includes(selfId);
-      if (mine) return [`${title} läuft`, `${who} Dein Platz ist noch frei.`.trim()];
-      return [`${title} läuft`, `${who} ${free ? 'Du kannst noch einsteigen.' : 'Beim nächsten Spiel bist du zuerst dran.'}`.trim()];
+      if (mine) return [title, `${who} ${t('Dein Platz ist noch frei.')}`.trim()];
+      return [title, `${who} ${t(free ? 'Du kannst noch einsteigen.' : 'Beim nächsten Spiel bist du zuerst dran.')}`.trim()];
     }
     if (!others.length) {
       return members.length > 1
-        ? ['Gerade ist niemand sonst da', `${nameList(members.filter((m) => m.id !== selfId).map((m) => m.name))} ${members.length === 2 ? 'gehört' : 'gehören'} dazu. Schick den Link noch einmal, oder spiel solange allein.`]
-        : ['Deine Gruppe steht', 'Schick den Link an alle, die mitspielen. Einmal reicht für den ganzen Abend.'];
+        ? [
+            t('Gerade ist niemand sonst da'),
+            t(
+              members.length === 2
+                ? '{names} gehört dazu. Schick den Link noch einmal, oder spiel solange allein.'
+                : '{names} gehören dazu. Schick den Link noch einmal, oder spiel solange allein.',
+              { names: nameList(members.filter((m) => m.id !== selfId).map((m) => m.name)) },
+            ),
+          ]
+        : [t('Deine Gruppe steht'), t('Schick den Link an alle, die mitspielen. Einmal reicht für den ganzen Abend.')];
     }
-    if (isLeader) return ['Was spielt ihr?', 'Tippe auf ein Spiel. Es öffnet sich dann bei allen.'];
+    if (isLeader) return [t('Was spielt ihr?'), t('Tippe auf ein Spiel. Es öffnet sich dann bei allen.')];
     if (!leader?.connected) {
-      return [`${leader?.name ?? 'Die Leitung'} ist gerade weg`, 'Gleich übernimmt jemand anderes die Leitung. Das kannst auch du sein.'];
+      return [t('{name} ist gerade weg', { name: leader?.name ?? t('Die Leitung') }), t('Gleich übernimmt jemand anderes die Leitung. Das kannst auch du sein.')];
     }
-    return [`${leader.name} sucht das nächste Spiel aus`, 'Tippe auf ein Spiel, um es vorzuschlagen.'];
+    return [t('{name} sucht das nächste Spiel aus', { name: leader.name }), t('Tippe auf ein Spiel, um es vorzuschlagen.')];
   }
 
   function runningCard() {
@@ -167,9 +179,9 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     const row = el('div', 'net-row');
     const mine = game.players.includes(selfId);
     if (mine || game.players.length < game.max) {
-      row.append(button(mine ? 'Zurück ins Spiel' : 'Mitspielen', 'btn-primary', () => session.walkIn()));
+      row.append(button(t(mine ? 'Zurück ins Spiel' : 'Mitspielen'), 'btn-primary', () => session.walkIn()));
     }
-    if (isLeader) row.append(button('Runde beenden', 'btn-secondary', () => session.end()));
+    if (isLeader) row.append(button(t('Runde beenden'), 'btn-secondary', () => session.end()));
     if (!row.children.length) return null;
     card.append(row);
     return card;
@@ -182,22 +194,22 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       .sort((a, b) => b.by.length - a.by.length);
     if (!entries.length) return null;
     const list = el('ul', 'grp-votes');
-    list.setAttribute('aria-label', 'Vorschläge');
+    list.setAttribute('aria-label', t('Vorschläge'));
     for (const { game, by, entry } of entries) {
       const item = el('li', 'grp-vote');
       const info = el('div', 'grp-vote-text');
-      const count = `${by.length} ${by.length === 1 ? 'Stimme' : 'Stimmen'}`;
-      info.append(el('strong', '', entry.title), el('span', '', `${count}: ${nameList(by.map((id) => (id === session.selfId ? 'du' : session.nameOf(id))))}`));
+      const count = t(by.length === 1 ? '{n} Stimme' : '{n} Stimmen', { n: by.length });
+      info.append(el('strong', '', titleOf(entry)), el('span', '', `${count}: ${nameList(by.map((id) => (id === session.selfId ? t('du') : session.nameOf(id))))}`));
       item.append(coverOf(entry, 'grp-thumb'), info);
       if (session.isLeader) {
-        const play = button('Spielen', 'btn-primary', () => openGame(game));
-        play.setAttribute('aria-label', `${entry.title} spielen`);
+        const play = button(t('Spielen'), 'btn-primary', () => openGame(game));
+        play.setAttribute('aria-label', t('{title} spielen', { title: titleOf(entry) }));
         item.append(play);
       } else {
         const mine = by.includes(session.selfId);
-        const vote = button(mine ? 'Dafür' : 'Auch dafür', 'btn-secondary', () => session.vote(game, !mine));
+        const vote = button(t(mine ? 'Dafür' : 'Auch dafür'), 'btn-secondary', () => session.vote(game, !mine));
         vote.setAttribute('aria-pressed', String(mine));
-        vote.setAttribute('aria-label', `Stimme für ${entry.title}`);
+        vote.setAttribute('aria-label', t('Stimme für {title}', { title: titleOf(entry) }));
         if (mine) vote.prepend(icon('check'));
         item.append(vote);
       }
@@ -209,7 +221,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
   function renderGroup() {
     const [title, text] = status();
     const known = session.members.length > 0;
-    const card = el('div', 'grp-card surface-paper');
+    const card = el('div', 'grp-card');
     const main = el('div', 'grp-main');
     const head = el('div', 'grp-head');
     const heading = el('div', 'grp-heading');
@@ -217,29 +229,29 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     heading.append(h2);
     if (text) heading.append(el('p', 'grp-text', text));
     head.append(heading);
-    if (known) head.append(button('Verwalten', 'btn-secondary grp-manage-btn', openManage));
+    if (known) head.append(button(t('Verwalten'), 'btn-secondary grp-manage-btn', openManage));
     main.append(head);
 
     if (known) {
       const faces = el('ul', 'grp-members');
-      faces.setAttribute('aria-label', 'Mitglieder');
+      faces.setAttribute('aria-label', t('Mitglieder'));
       session.members.forEach((m, i) => faces.append(memberFace(m, i)));
       const add = el('li', 'grp-member');
       const plus = button('', 'grp-add', () => openInvite());
       plus.append(icon('plus'));
-      plus.setAttribute('aria-label', 'Einladen');
-      add.append(plus, el('span', 'net-name', 'Einladen'));
+      plus.setAttribute('aria-label', t('Einladen'));
+      add.append(plus, el('span', 'net-name', t('Einladen')));
       faces.append(add);
       main.append(faces);
     } else {
-      main.append(button('Gruppe verlassen', 'btn-secondary', confirmLeave));
+      main.append(button(t('Gruppe verlassen'), 'btn-secondary', confirmLeave));
     }
     card.append(main);
 
     if (session.online) {
       const alone = !session.hasCompany;
       const takeOver =
-        !alone && !session.isLeader && !session.leader?.connected ? button('Leitung übernehmen', 'btn-primary', () => session.lead(session.selfId)) : null;
+        !alone && !session.isLeader && !session.leader?.connected ? button(t('Leitung übernehmen'), 'btn-primary', () => session.lead(session.selfId)) : null;
       const side = session.game ? runningCard() : alone ? inviteBlock() : null;
       for (const part of [takeOver, side, session.game ? null : voteList()]) if (part) card.append(part);
     }
@@ -247,28 +259,28 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
   }
 
   function renderElsewhere() {
-    const card = el('div', 'grp-card surface-paper');
+    const card = el('div', 'grp-card');
     const heading = el('div', 'grp-heading');
     heading.append(
-      el('h2', 'grp-title', 'Deine Gruppe ist in einem anderen Tab offen'),
-      el('p', 'grp-text', 'Spiel dort weiter, oder hol sie hierher.'),
+      el('h2', 'grp-title', t('Deine Gruppe ist in einem anderen Tab offen')),
+      el('p', 'grp-text', t('Spiel dort weiter, oder hol sie hierher.')),
     );
-    card.append(heading, button('Hier öffnen', 'btn-primary', () => session.takeOver()));
+    card.append(heading, button(t('Hier öffnen'), 'btn-primary', () => session.takeOver()));
     return card;
   }
 
   function renderNone() {
-    const card = el('div', 'grp-card surface-paper');
+    const card = el('div', 'grp-card');
     const heading = el('div', 'grp-heading');
     if (!form) {
       heading.append(
-        el('h2', 'grp-title', 'Mit Freunden spielen?'),
-        el('p', 'grp-text', problem || 'Gründe eine Gruppe und lade alle einmal ein. Danach spielt ihr zusammen, was ihr wollt.'),
+        el('h2', 'grp-title', t('Mit Freunden spielen?')),
+        el('p', 'grp-text', problem || t('Gründe eine Gruppe und lade alle einmal ein. Danach spielt ihr zusammen, was ihr wollt.')),
       );
       const row = el('div', 'net-row');
       row.append(
-        button('Gruppe gründen', 'btn-primary', () => openForm('found')),
-        button('Code eingeben', 'btn-secondary', () => openForm('join')),
+        button(t('Gruppe gründen'), 'btn-primary', () => openForm('found')),
+        button(t('Code eingeben'), 'btn-secondary', () => openForm('join')),
       );
       card.append(heading, row);
       return card;
@@ -276,13 +288,13 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
 
     const joining = form === 'join';
     heading.append(
-      el('h2', 'grp-title', invited ? 'Du bist eingeladen' : joining ? 'Mitmachen' : 'Neue Gruppe'),
-      el('p', 'grp-text', invited ? 'Sag kurz, wie du heißt, dann bist du dabei.' : joining ? 'Den Code siehst du bei allen, die schon in der Gruppe sind.' : 'Wie heißt du? Das sehen die anderen.'),
+      el('h2', 'grp-title', t(invited ? 'Du bist eingeladen' : joining ? 'Mitmachen' : 'Neue Gruppe')),
+      el('p', 'grp-text', t(invited ? 'Sag kurz, wie du heißt, dann bist du dabei.' : joining ? 'Den Code siehst du bei allen, die schon in der Gruppe sind.' : 'Wie heißt du? Das sehen die anderen.')),
     );
     const node = el('form', 'grp-form');
     let codeInput = null;
     if (joining && !invited) {
-      const label = el('label', 'net-label', 'Code');
+      const label = el('label', 'net-label', t('Code'));
       codeInput = el('input', 'net-input grp-code-input');
       codeInput.type = 'text';
       codeInput.name = 'code';
@@ -294,10 +306,10 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       node.append(label);
     }
     const { wrap, input } = nameField();
-    const submit = el('button', 'btn btn-primary', busy ? 'Einen Moment …' : joining ? 'Mitmachen' : 'Los geht’s');
+    const submit = el('button', 'btn btn-primary', t(busy ? 'Einen Moment …' : joining ? 'Mitmachen' : 'Los geht’s'));
     submit.type = 'submit';
     submit.disabled = busy;
-    node.append(wrap, submit, button('Abbrechen', 'btn-secondary', closeForm));
+    node.append(wrap, submit, button(t('Abbrechen'), 'btn-secondary', closeForm));
     const error = el('p', 'net-error', problem);
     error.setAttribute('role', 'alert');
     error.hidden = !problem;
@@ -305,7 +317,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       e.preventDefault();
       const code = invited ?? (codeInput ? parseTypedCode(codeInput.value) : null);
       if (joining && !code) {
-        error.textContent = 'Der Code hat sechs Zeichen, ohne 0, O, 1 und I.';
+        error.textContent = t('Der Code hat sechs Zeichen, ohne 0, O, 1 und I.');
         error.hidden = false;
         codeInput.focus();
         return;
@@ -369,9 +381,9 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       else openForm('found');
     });
     const count = session.here.length;
-    const label = !inGroup ? 'Gruppe' : session.online ? String(count) : 'Gruppe';
+    const label = inGroup && session.online ? String(count) : t('Gruppe');
     node.append(icon('group'), el('span', 'grp-slot-label', label));
-    node.setAttribute('aria-label', !inGroup ? 'Gruppe gründen' : session.online ? `Gruppe, ${count} ${count === 1 ? 'Person' : 'Personen'} da` : 'Gruppe, nicht verbunden');
+    node.setAttribute('aria-label', t(!inGroup ? 'Gruppe gründen' : !session.online ? 'Gruppe, nicht verbunden' : count === 1 ? 'Gruppe, {n} Person da' : 'Gruppe, {n} Personen da', { n: count }));
     const focused = slot.contains(document.activeElement);
     slot.replaceChildren(node);
     if (focused) node.focus({ preventScroll: true });
@@ -379,24 +391,24 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
 
   /* ---- Dialogs ---- */
 
-  function dialog(label) {
-    const node = el('dialog', 'grp-dialog surface-paper');
-    node.setAttribute('aria-label', label);
+  function dialog() {
+    const node = el('dialog', 'grp-dialog');
     node.addEventListener('click', (e) => {
       if (e.target === node) node.close(); // the backdrop
     });
     document.body.append(node);
     return node;
   }
-  const invite = dialog('Einladen');
-  const manage = dialog('Gruppe verwalten');
+  const invite = dialog();
+  const manage = dialog();
 
   function openInvite() {
+    invite.setAttribute('aria-label', t('Einladen'));
     invite.replaceChildren(
-      el('h2', 'grp-title', 'Einladen'),
-      el('p', 'grp-text', 'Link öffnen oder Code eintippen, Namen sagen, fertig. Der Link gilt für alle Spiele.'),
+      el('h2', 'grp-title', t('Einladen')),
+      el('p', 'grp-text', t('Link öffnen oder Code eintippen, Namen sagen, fertig. Der Link gilt für alle Spiele.')),
       inviteBlock(),
-      button('Schließen', 'btn-secondary', () => invite.close()),
+      button(t('Schließen'), 'btn-secondary', () => invite.close()),
     );
     if (!invite.open) invite.showModal();
   }
@@ -411,8 +423,8 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
 
   function confirmLeave() {
     asking = {
-      text: 'Gruppe verlassen? Zurück kommst du nur mit dem Link oder dem Code.',
-      label: 'Verlassen',
+      text: t('Gruppe verlassen? Zurück kommst du nur mit dem Link oder dem Code.'),
+      label: t('Verlassen'),
       run: () => {
         manage.close();
         session.leave();
@@ -423,18 +435,19 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
   }
 
   function fillManage() {
+    manage.setAttribute('aria-label', t('Gruppe verwalten'));
     if (session.phase === 'none') return manage.close();
     if (asking) {
       const { text, label, run } = asking;
       manage.replaceChildren(
-        el('h2', 'grp-title', 'Sicher?'),
+        el('h2', 'grp-title', t('Sicher?')),
         el('p', 'grp-text', text),
         button(label, 'btn-primary', () => {
           asking = null;
           run();
           if (manage.open) fillManage();
         }),
-        button('Abbrechen', 'btn-secondary', openManage),
+        button(t('Abbrechen'), 'btn-secondary', openManage),
       );
       return;
     }
@@ -444,7 +457,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     const rename = el('form', 'grp-rename');
     const { wrap, input } = nameField();
     input.value = draft ?? session.nameOf(session.selfId);
-    const save = el('button', 'btn btn-secondary', 'Speichern');
+    const save = el('button', 'btn btn-secondary', t('Speichern'));
     save.type = 'submit';
     rename.append(wrap, save);
     rename.addEventListener('submit', (e) => {
@@ -454,7 +467,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       storeName(name);
       session.rename(name);
       input.blur();
-      notifyInDialog('Name gespeichert');
+      notifyInDialog(t('Name gespeichert'));
     });
 
     const list = el('ul', 'grp-manage-list');
@@ -463,13 +476,13 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       const item = el('li', member.connected ? '' : 'is-away');
       const isLead = member.id === session.leader?.id;
       const text = el('div', 'grp-vote-text');
-      text.append(el('strong', '', member.name), el('span', '', [isLead && 'leitet', member.connected ? 'ist da' : 'nicht da'].filter(Boolean).join(', ')));
+      text.append(el('strong', '', member.name), el('span', '', [isLead && t('leitet'), t(member.connected ? 'ist da' : 'nicht da')].filter(Boolean).join(', ')));
       item.append(avatar(member, index), text);
       if (session.isLeader) {
-        const lead = button('Leitung geben', 'btn-secondary', () => session.lead(member.id));
+        const lead = button(t('Leitung geben'), 'btn-secondary', () => session.lead(member.id));
         lead.disabled = !member.connected;
-        const remove = button('Entfernen', 'btn-secondary grp-danger', () => {
-          asking = { text: `${member.name} aus der Gruppe entfernen?`, label: 'Entfernen', run: () => session.kick(member.id) };
+        const remove = button(t('Entfernen'), 'btn-secondary grp-danger', () => {
+          asking = { text: t('{name} aus der Gruppe entfernen?', { name: member.name }), label: t('Entfernen'), run: () => session.kick(member.id) };
           fillManage();
         });
         const row = el('div', 'net-row');
@@ -480,12 +493,12 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
     });
 
     manage.replaceChildren(
-      el('h2', 'grp-title', 'Gruppe verwalten'),
-      el('p', 'grp-text', session.isLeader ? 'Du leitest die Gruppe und startest die Spiele.' : `${session.leader?.name ?? ''} leitet die Gruppe und startet die Spiele.`),
+      el('h2', 'grp-title', t('Gruppe verwalten')),
+      el('p', 'grp-text', session.isLeader ? t('Du leitest die Gruppe und startest die Spiele.') : t('{name} leitet die Gruppe und startet die Spiele.', { name: session.leader?.name ?? t('Die Leitung') })),
       rename,
       ...(list.children.length ? [list] : []),
-      button('Gruppe verlassen', 'btn-secondary grp-danger', confirmLeave),
-      button('Fertig', 'btn-primary', () => manage.close()),
+      button(t('Gruppe verlassen'), 'btn-secondary grp-danger', confirmLeave),
+      button(t('Fertig'), 'btn-primary', () => manage.close()),
     );
     if (draft !== null) input.focus({ preventScroll: true });
   }
@@ -507,7 +520,7 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       if (fresh && session.isLeader && !session.inRound) {
         const [gameId, id] = fresh.split(' ');
         const entry = gameOf(gameId);
-        if (entry && id !== session.selfId) notify(`${session.nameOf(id)} möchte ${entry.title} spielen`);
+        if (entry && id !== session.selfId) notify(t('{name} möchte {title} spielen', { name: session.nameOf(id), title: titleOf(entry) }));
       }
     }
   });
@@ -517,18 +530,24 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       if (session.phase === 'none') wasLeader = null;
       return;
     }
-    if (wasLeader !== null && session.isLeader && !wasLeader) notify('Du leitest jetzt die Gruppe');
+    if (wasLeader !== null && session.isLeader && !wasLeader) notify(t('Du leitest jetzt die Gruppe'));
     wasLeader = session.isLeader;
   });
   session.onNote((kind, why) => {
     if (kind === 'ended') {
-      problem = ENDED[why] ?? '';
+      problem = ENDED[why] ? t(ENDED[why]) : '';
       rendered = '';
       render();
       if (problem) notify(problem);
     } else if (DENIED[why] && !getStage()) {
-      notify(DENIED[why]);
+      notify(t(DENIED[why]));
     }
+  });
+
+  onLang(() => {
+    problem = ''; // was written in the other language
+    rendered = '';
+    render();
   });
 
   render();
@@ -554,13 +573,13 @@ export function createGroup({ games, openGame, getStage, scrollUp }) {
       };
       if (session.phase === 'none') return ask();
       asking = {
-        text: 'Du bist schon in einer Gruppe. Wenn du der Einladung folgst, verlässt du sie.',
-        label: 'Gruppe wechseln',
+        text: t('Du bist schon in einer Gruppe. Wenn du der Einladung folgst, verlässt du sie.'),
+        label: t('Gruppe wechseln'),
         run: () => {
           manage.close();
           session.join(code).then(
-            () => notify('Du bist in der neuen Gruppe'),
-            ({ reason }) => notify(`${failureText(reason)} Du bleibst in deiner Gruppe.`),
+            () => notify(t('Du bist in der neuen Gruppe')),
+            ({ reason }) => notify(`${failureText(reason)} ${t('Du bleibst in deiner Gruppe.')}`),
           );
         },
       };

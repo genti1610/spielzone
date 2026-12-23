@@ -1,244 +1,199 @@
-// The bots of Schlangenrevier. Skill decides how fast and how far they look, the persona decides what they want.
+// Bots of Serpent Ring: look for food, feel ahead for bodies, cut others off, coil around smaller ones.
 import { wrapAngle } from '../arena/netz.js';
+import { gapTo, SPEED, BOOST_MIN, turnOf } from './sim.js';
 
-export const SKILLS = {
-  easy: { name: 'Gemütlich', hz: 5, look: 6, err: 0.3, turbo: 0.08, aggro: 0.1, wary: 0.5 },
-  normal: { name: 'Munter', hz: 8, look: 9, err: 0.15, turbo: 0.35, aggro: 0.4, wary: 0.6 },
-  hard: { name: 'Fies', hz: 12, look: 12, err: 0.06, turbo: 0.7, aggro: 0.75, wary: 0.75 },
-  brutal: { name: 'Gnadenlos', hz: 18, look: 15, err: 0.01, turbo: 1, aggro: 1, wary: 0.85 },
-};
-
-/** Every persona keeps name and colours, so you learn whom to stay away from. */
-export const CAST = [
-  { name: 'Lotte', persona: 'sammler', look: 2, about: 'sammelt in Ruhe' },
-  { name: 'Karl Kringel', persona: 'kringler', look: 3, about: 'zieht Kreise um dich' },
-  { name: 'Rempel-Rudi', persona: 'jaeger', look: 4, about: 'schneidet dir den Weg ab' },
-  { name: 'Geier-Gerda', persona: 'geier', look: 5, about: 'kommt, wenn es etwas zu holen gibt' },
-  { name: 'Fips', persona: 'scheu', look: 6, about: 'haut immer ab' },
-  { name: 'Hektik-Heike', persona: 'raser', look: 7, about: 'hat den Turbo dauernd an' },
-  { name: 'Onkel Otto', persona: 'sammler', look: 8, about: 'groß und gemütlich' },
-  { name: 'Mausi', persona: 'jaeger', look: 9, about: 'klein und gemein' },
-];
-
-/** More animals of the same kind, so no name appears twice. */
-export const cousin = (i) => (i < 8 ? CAST[i % 8] : { ...CAST[i % 8], name: ['Lutz', 'Kalle', 'Ramona', 'Gisela', 'Flori', 'Hugo', 'Otti', 'Minka'][i % 8] });
-
-const FAN = [0, 0.3, -0.3, 0.62, -0.62, 1, -1, 1.45, -1.45, 2, -2, 2.6, -2.6];
 const TAU = Math.PI * 2;
-const near = new Float32Array(3 * 900);
+const FAN = [0, 0.3, -0.3, 0.65, -0.65, 1.05, -1.05, 1.55, -1.55, 2.2, -2.2, 2.9, 99, -99]; // 99 = keep turning on the spot
 
-/** Everything solid close to the snake as circles. */
-function gather(sim, s, look) {
-  let n = 0;
-  const reach = look + s.r + 3;
-  for (const b of sim.snakes) {
-    if (b === s || !b.alive || b.shield > 1.5 || (sim.cfg.teams && b.team === s.team)) continue;
-    if (Math.hypot(b.bx - s.x, b.by - s.y) > b.br + reach) continue;
-    // Where the other head is about to be counts as body.
-    if (n < 890) {
-      near[n * 3] = b.x + Math.cos(b.a) * b.r * 2.4;
-      near[n * 3 + 1] = b.y + Math.sin(b.a) * b.r * 2.4;
-      near[n++ * 3 + 2] = b.r * 1.1;
-    }
-    for (let k = 0; k < b.n && n < 890; k += 2) {
-      if (Math.abs(b.sx[k] - s.x) > reach || Math.abs(b.sy[k] - s.y) > reach) continue;
-      near[n * 3] = b.sx[k];
-      near[n * 3 + 1] = b.sy[k];
-      near[n++ * 3 + 2] = b.r;
-    }
-  }
-  for (const p of sim.pins) {
-    if (Math.hypot(p.x - s.x, p.y - s.y) > reach + p.r || n > 890) continue;
-    near[n * 3] = p.x;
-    near[n * 3 + 1] = p.y;
-    near[n++ * 3 + 2] = p.r + 0.3;
-  }
-  if (sim.rules.hole) {
-    near[n * 3] = near[n * 3 + 1] = 0;
-    near[n++ * 3 + 2] = sim.rules.hole + 3.5;
-  }
-  return n;
+/** Everybody plays a little differently: how bold, how fast to react, how careful. */
+export function persona(sim, s) {
+  const r = sim.rand;
+  s.bold = r() ** 1.5;
+  s.slack = 0.06 + r() * r() * 0.2; // seconds between two looks
+  s.care = 0.75 + r() * 0.8;
+  s.hunger = 0.6 + r() * 0.8;
+  s.spin = r() < 0.5 ? -1 : 1;
+  s.goalT = 0;
+  s.thinkT = r() * 0.2;
+  s.preyT = 0;
 }
 
-/** Drives ahead in thought: how far does the snake get if it now turns towards angle `a`? */
-function clearance(sim, s, a, look, n) {
-  const speed = s.boosting ? 14.6 : 8.3;
-  const turn = (Math.max(2.1, 4.5 - s.r * 1.15) * (sim.rules.ice ? 0.42 : 1)) / speed;
-  const stride = Math.max(0.7, s.r * 0.8);
-  const edge = sim.R - s.r * 0.8 - 0.3;
-  let x = s.x;
-  let y = s.y;
-  let h = s.a;
-  for (let d = stride; d <= look; d += stride) {
-    h += Math.max(-turn * stride, Math.min(turn * stride, wrapAngle(a - h)));
-    x += Math.cos(h) * stride;
-    y += Math.sin(h) * stride;
-    if (x * x + y * y > edge * edge) return d - stride;
-    for (let i = 0; i < n; i++) {
-      const dx = near[i * 3] - x;
-      const dy = near[i * 3 + 1] - y;
-      const pad = near[i * 3 + 2] * 0.78 + s.r * 0.78 + 0.18;
-      if (dx * dx + dy * dy < pad * pad) return d - stride;
-    }
-    if (sim.rollers.length && sim.underRoller(x, y, 1.4, sim.t + d / speed)) return d - stride;
+/** Far away from everybody: wander, grow towards the own fate, sometimes die. */
+export function roam(sim, s, dt) {
+  s.spinV = (s.spinV || 0) * 0.94 + (sim.rand() - 0.5) * 0.12;
+  s.a = wrapAngle(s.a + Math.max(-1, Math.min(1, s.spinV)) * turnOf(s.r) * dt);
+  const out = Math.hypot(s.x, s.y);
+  let to = null;
+  if (out > sim.R * 0.86) to = Math.atan2(-s.y, -s.x);
+  else if (s.rank <= 10 && sim.watch.length) {
+    // The leaders keep an eye on the people, so they are met and not only read about.
+    const w = sim.watch[s.i % sim.watch.length];
+    if (Math.hypot(w.x - s.x, w.y - s.y) > 260) to = Math.atan2(w.y - s.y, w.x - s.x);
   }
-  return look;
+  if (to !== null) s.a = wrapAngle(s.a + Math.max(-1, Math.min(1, wrapAngle(to - s.a))) * turnOf(s.r) * 0.6 * dt);
+  s.v = SPEED;
+  s.boosting = false;
+  s.x += Math.cos(s.a) * s.v * dt;
+  s.y += Math.sin(s.a) * s.v * dt;
+  s.odo += s.v * dt;
+  s.trail.move(s.x, s.y);
+  if (s.mass < s.fate) s.mass += (1 + s.mass * (s.mass < s.fate * 0.5 ? 0.012 : 0.004)) * dt;
+  s.body = s.mass;
+  sim.shape(s);
+  if ((s.boxT -= dt) <= 0) {
+    s.boxT = 0.8;
+    sim.bound(s);
+  }
+  if (out > sim.R - 2 || (s.mass > 60 && sim.rand() < dt * (s.mass > s.fate * 1.2 ? 0.02 : 0.0018))) sim.kill(s, null);
 }
 
-function bestFood(sim, s, reach, rich) {
+function food(sim, s, near) {
+  const { field, drops } = sim;
+  const R = 22 + s.r * 5;
   let best = 0;
-  let pick = null;
-  const want = sim.colourNow();
-  const step = 1 + Math.floor(sim.dice() * 2);
-  for (let i = Math.floor(sim.dice() * step); i < sim.orbs.length; i += step) {
-    const o = sim.orbs[i];
-    if (!o) continue;
-    const dx = o.x - s.x;
-    const dy = o.y - s.y;
+  let goal = null;
+  const heads = near.filter((o) => o.mass > s.mass * 0.4);
+  const rate = (x, y, v, near) => {
+    const dx = x - s.x;
+    const dy = y - s.y;
     const d = Math.hypot(dx, dy);
-    if (d > reach || Math.hypot(o.x, o.y) > sim.R - 2) continue;
-    const turn = Math.abs(wrapAngle(Math.atan2(dy, dx) - s.a));
-    if (d < 4 && turn > 1.3) continue; // inside the turning circle
-    let w = (o.rich ? o.v * rich : o.v) / (d + 2 + turn * 2.5);
-    if (want >= 0 && o.c !== want) w *= 0.2;
+    if (d > near) return;
+    const off = Math.abs(wrapAngle(Math.atan2(dy, dx) - s.a));
+    // Right beside the head and out of reach of the turning circle: that only leads to going round in circles.
+    if (off > 1.1 && d < s.r * 7 + 3) return;
+    let w = v / (d + 5 + off * s.r * 3.5);
+    if (w <= best) return;
+    // Not where everybody else already is.
+    for (const o of heads) if ((o.x - x) ** 2 + (o.y - y) ** 2 < 300) w *= 0.55;
     if (w > best) {
       best = w;
-      pick = o;
+      goal = [x, y, v];
     }
-  }
-  return pick;
-}
-
-const ahead = (o, d) => [o.x + Math.cos(o.a) * d, o.y + Math.sin(o.a) * d];
-
-function prey(sim, s, range, k) {
-  let best = null;
-  let score = 1e9;
-  for (const o of sim.snakes) {
-    if (o === s || !o.alive || o.shield > 0 || (sim.cfg.teams && o.team === s.team)) continue;
-    let d = Math.hypot(o.x - s.x, o.y - s.y);
-    if (d > range) continue;
-    if (!o.bot) d *= 1 - 0.6 * k.aggro;
-    if (d < score) {
-      score = d;
-      best = o;
-    }
-  }
-  return best;
+  };
+  field.each(s.x - R, s.y - R, s.x + R, s.y + R, sim.t, (i) => rate(field.x[i], field.y[i], field.v[i], R));
+  const far = R * 1.9;
+  let sum = 0;
+  drops.each(s.x - far, s.y - far, s.x + far, s.y + far, (i) => {
+    sum += drops.v[i];
+    rate(drops.x[i], drops.y[i], drops.v[i] * 2.5 + 2, far);
+  });
+  s.feast = sum;
+  return goal;
 }
 
 export function think(sim, s, dt) {
-  const k = SKILLS[s.meta.skill || sim.cfg.skill || 'normal'];
-  const ai = s.ai;
-  ai.next -= dt;
-  ai.dash = Math.max(0, (ai.dash || 0) - dt);
-  if (ai.next > 0) {
-    if (ai.orbit) orbit(sim, s, ai, dt);
-    return;
+  s.thinkT -= dt;
+  s.goalT -= dt;
+  s.preyT -= dt;
+  if (s.thinkT > 0) return;
+  s.thinkT = s.slack ?? 0.15;
+  const look = 34 + s.r * 9;
+  const near = [];
+  for (const o of sim.snakes) if (o !== s && o.alive && sim.inBox(o, s.x, s.y, look)) near.push(o);
+
+  // Somebody to cut off, or to lie around.
+  if (s.preyT <= 0) {
+    s.preyT = 1.2 + sim.rand();
+    s.prey = null;
+    if (sim.rand() < (s.bold ?? 0) * 0.16 && s.mass > 30) {
+      let gap = 34 + s.r * 8;
+      for (const o of near) {
+        if (o.shield > 0 || (o.pid && sim.t - o.bornAt < 12) || o.mass > s.mass * 6) continue;
+        const d = Math.hypot(o.x - s.x, o.y - s.y);
+        if (d < gap) {
+          gap = d;
+          s.prey = o;
+        }
+      }
+      if (s.prey) s.preyT = 3 + sim.rand() * 5;
+    }
   }
-  ai.next = (0.7 + sim.dice() * 0.6) / k.hz;
-  if (sim.dice() < 0.02) ai.whim = (sim.dice() - 0.5) * 1.2;
-  const p = s.persona;
-  const human = sim.snakes.find((o) => o.alive && !o.bot);
   let goal = null;
-  let turbo = false;
-
-  if (p === 'boss') {
-    // Slow, heavy, and always somewhere between you and the food.
-    const t = human && Math.hypot(human.x - s.x, human.y - s.y) < 34 ? ahead(human, 7) : null;
-    goal = t || (ai.way && Math.hypot(ai.way[0] - s.x, ai.way[1] - s.y) > 6 ? ai.way : (ai.way = sim.place(9, 4)));
-    turbo = Boolean(t) && sim.dice() < 0.25 * k.turbo + (s.hearts === 1 ? 0.2 : 0);
-  } else if (p === 'jaeger' || (p === 'raser' && sim.dice() < k.aggro * 0.4) || (p === 'kringler' && s.len < 20 && sim.dice() < k.aggro * 0.3)) {
-    const t = sim.dice() < 0.35 + k.aggro ? prey(sim, s, 16 + 16 * k.aggro, k) : null;
-    if (t) {
-      const d = Math.hypot(t.x - s.x, t.y - s.y);
-      goal = ahead(t, 3 + d * (0.35 + 0.35 * k.aggro));
-      turbo = d < 15 && s.mass > 40 && sim.dice() < k.turbo;
+  let rush = false;
+  const p = s.prey;
+  if (p && (!p.alive || Math.hypot(p.x - s.x, p.y - s.y) > 60 + s.r * 10)) s.prey = null;
+  else if (p) {
+    const d = Math.hypot(p.x - s.x, p.y - s.y);
+    const ring = s.r * 3 + p.r * 5 + 5;
+    if (s.len > ring * TAU * 1.05 && p.mass < s.mass) {
+      // Long enough to close a ring: run around the prey, a little tighter every round.
+      const at = Math.atan2(s.y - p.y, s.x - p.x) + s.spin * Math.min(1, (s.r * 3 + 7) / Math.max(d, 4));
+      const rad = Math.max(ring * 0.75, Math.min(d, ring * 1.7) * 0.97);
+      goal = [p.x + Math.cos(at) * rad, p.y + Math.sin(at) * rad];
+      rush = d < ring * 2.4 && s.mass > 60;
+    } else {
+      const lead = 0.35 + d / 34;
+      goal = [p.x + Math.cos(p.a) * (p.v * lead + s.r * 3), p.y + Math.sin(p.a) * (p.v * lead + s.r * 3)];
+      rush = s.mass > 24 && d < 34 + s.r * 4;
     }
   }
-  if (p === 'kringler' && s.len > 16 && !ai.orbit && sim.t > (ai.calm || 0)) {
-    const t = sim.dice() < k.aggro ? prey(sim, s, 14, k) : null;
-    const rho = (s.len / TAU) * 0.86;
-    const o = t && t.mass < s.mass * 1.3 && t.r * 3 < rho ? t : bestFood(sim, s, 9, 3);
-    if (o && Math.hypot(o.x, o.y) < sim.R - rho - 4) {
-      const side = Math.sign(wrapAngle(Math.atan2(o.y - s.y, o.x - s.x) - s.a)) || 1;
-      ai.orbit = { o, x: o.x, y: o.y, rho, side, until: sim.t + (TAU * rho) / 8.3 + 2.5, loops: s.loops };
-    }
-  }
-  if (p === 'scheu' || s.mass < 45) {
-    let flee = null;
-    let close = p === 'scheu' ? 11 : 6;
-    for (const o of sim.snakes) {
-      if (o === s || !o.alive || o.mass < s.mass * 1.15) continue;
-      const d = Math.hypot(o.x - s.x, o.y - s.y);
-      if (d < close) {
-        close = d;
-        flee = o;
-      }
-    }
-    if (flee) {
-      goal = [s.x * 2 - flee.x, s.y * 2 - flee.y];
-      turbo = close < 5 && sim.dice() < k.turbo;
-    }
-  }
-  if (s.lure) goal = s.lure;
   if (!goal) {
-    const o = bestFood(sim, s, p === 'geier' ? 40 : 15 + 6 * k.aggro, p === 'geier' ? 5 : 1.6);
-    if (o) {
-      goal = [o.x, o.y];
-      turbo = o.rich && Math.hypot(o.x - s.x, o.y - s.y) > 5 && s.mass > 40 && sim.dice() < k.turbo * (p === 'geier' ? 0.8 : 0.3);
-    } else goal = [s.x * 0.4 + Math.cos(s.a) * 9, s.y * 0.4 + Math.sin(s.a) * 9];
+    if (s.goalT <= 0) {
+      s.goalT = 0.35;
+      s.goal = food(sim, s, near);
+    }
+    goal = s.goal;
+    if (goal && (s.hunger ?? 0) > 1 && s.feast > 18 + s.mass * 0.05 && s.mass > 20 && Math.hypot(goal[0] - s.x, goal[1] - s.y) > 9) rush = true;
   }
-  if (p === 'raser' && s.mass > 50 && sim.dice() < 0.5) turbo = true;
+  let to = goal ? Math.atan2(goal[1] - s.y, goal[0] - s.x) : s.a + Math.sin(sim.t * 0.5 + s.i) * 0.5;
+  if (Math.hypot(s.x, s.y) > sim.R - 30 - s.r * 8) to = Math.atan2(-s.y, -s.x);
 
-  let want = Math.atan2(goal[1] - s.y, goal[0] - s.x) + (sim.dice() - 0.5) * 2 * k.err + (ai.whim || 0) * k.err;
-  if (ai.orbit) {
-    orbit(sim, s, ai, 0);
-    if (ai.orbit) want = s.ta;
-  }
-  const look = (k.look + s.r * 2) * (s.boosting ? 1.35 : 1);
-  const n = gather(sim, s, look);
-  let best = -1e9;
-  let pick = want;
-  for (const base of [want, s.a]) {
-    for (const f of FAN) {
-      const a = base + f;
-      const turn = Math.abs(wrapAngle(a - s.a));
-      const free = clearance(sim, s, a, look, n);
-      const need = look * (p === 'boss' ? 0.42 : k.wary);
-      const v = -Math.abs(wrapAngle(a - want)) * 1.1 - (free < need ? (need - free) * 1.6 + 3 : 0) + (free / look) * 1.6 - turn * 0.12;
-      if (v > best) {
-        best = v;
-        pick = a;
+  // Feel ahead: every direction costs for turning away and for how soon something is in the way.
+  let best = 1e9;
+  let pick = to;
+  let free = 1;
+  const fast = Math.max(s.v, SPEED);
+  const bend = 1 / turnOf(s.r); // seconds per radian
+  const care = s.care ?? 1;
+  const wide = s.r * 0.55 + 0.25;
+  let hard = wide;
+  const margin = wide + (s.r * 0.5 + 0.9) * care;
+  const reachD = s.r * 5 + fast * (0.95 + 0.45 * care);
+  // The way the head takes: first round the bend, then straight on.
+  for (const f of FAN) {
+    const round = Math.abs(f) > 9;
+    const off = round ? (Math.sign(f) * reachD) / (bend * fast) : wrapAngle(to + f - s.a);
+    const arc = Math.abs(off) * bend * fast * (s.v > SPEED * 1.4 ? 0.75 : 1);
+    let clear = reachD;
+    let squeeze = 0; // passing close by
+    let x = s.x + Math.cos(s.a) * s.r * 0.7;
+    let y = s.y + Math.sin(s.a) * s.r * 0.7;
+    let a = s.a;
+    for (let d = 0; d < reachD; ) {
+      let gap = Math.min(5, sim.R - Math.hypot(x, y));
+      for (const o of near) {
+        if (sim.inBox(o, x, y, 1)) gap = Math.min(gap, gapTo(o, x, y, gap));
+        if (o === p && !(o.mass > s.mass * 2)) continue;
+        // Where that head will be when we get there.
+        const h = Math.min(0.9, d / fast);
+        gap = Math.min(gap, Math.hypot(o.x + Math.cos(o.a) * o.v * h - x, o.y + Math.sin(o.a) * o.v * h - y) - o.r - 0.5);
       }
+      // Already very close: what counts is whether it gets closer still.
+      if (d === 0) hard = Math.min(wide, Math.max(s.r * 0.42, gap * 0.85));
+      else if (d < 5) hard = Math.min(wide, hard + 0.12);
+      if (gap < hard) {
+        clear = d;
+        break;
+      }
+      const go = Math.max(0.6, Math.min(gap - hard, 4));
+      if (gap < margin) squeeze += ((margin - gap) / margin) * go * (1.2 - d / reachD);
+      a = s.a + off * Math.min(1, arc > 0 ? (d + go / 2) / arc : 1);
+      x += Math.cos(a) * go;
+      y += Math.sin(a) * go;
+      d += go;
+    }
+    const k = clear / reachD;
+    const cost = (round ? 2.4 : Math.abs(f) + Math.abs(off) * 0.2) + (1 - k) ** 1.5 * 13 + Math.min(4, squeeze * 0.3) + Math.min(0.5, Math.abs(wrapAngle(to + f - (s.last ?? to))) * 0.35);
+    if (cost < best) {
+      best = cost;
+      pick = round ? s.a + Math.sign(f) * 2.4 : to + f;
+      free = k;
     }
   }
-  if (Math.abs(wrapAngle(pick - want)) > 0.9 && ai.orbit) {
-    ai.orbit = null;
-    ai.calm = sim.t + 2;
-  }
-  s.ta = wrapAngle(pick);
-  const front = clearance(sim, s, s.a, look, n);
-  if (turbo && front > 6) ai.dash = 0.3 + sim.dice() * 0.5;
-  if (front < 3.5 && ai.dash > 0) ai.dash = 0;
-  s.turbo = ai.dash > 0 && s.mass > 26;
-}
-
-/** Drive a circle around a point until the ring is closed. */
-function orbit(sim, s, ai, dt) {
-  const o = ai.orbit;
-  if (sim.t > o.until || s.loops > o.loops || (o.o.alive === false)) {
-    ai.orbit = null;
-    ai.calm = sim.t + 1.5 + sim.dice() * 3;
-    return;
-  }
-  if (o.o.alive) {
-    o.x += (o.o.x - o.x) * Math.min(1, dt * 2);
-    o.y += (o.o.y - o.y) * Math.min(1, dt * 2);
-  }
-  const dx = s.x - o.x;
-  const dy = s.y - o.y;
-  const d = Math.hypot(dx, dy) || 1;
-  const pull = Math.max(-1.1, Math.min(1.1, (d - o.rho) * 0.55));
-  s.ta = wrapAngle(Math.atan2(dy, dx) + o.side * (Math.PI / 2 + pull));
+  s.last = pick;
+  s.want = wrapAngle(pick);
+  s.turn = 0;
+  // Boost only where there is room for it.
+  s.turbo = rush && free > 0.8;
+  if (s.mass < BOOST_MIN + 4) s.turbo = false;
 }

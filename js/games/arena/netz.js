@@ -22,10 +22,11 @@ export function u(v, n = 1) {
   return s;
 }
 const HALF = LIMIT[3] >> 1;
-/** Position: 3 characters, half a millimetre steps, +-190 units. */
-export const pos = (v) => u(v * 2000 + HALF, 3);
-/** Rough position: 2 characters, 0.03 steps, +-126 units. */
-export const spot = (v) => u(v / 0.03 + 4232, 2);
+/** Position: 3 characters, steps of 0.006, +-2330 units. */
+export const pos = (v) => u(v / 0.006 + HALF, 3);
+/** Rough position: 2 characters, steps of 0.55, +-2320 units. */
+export const spot = (v) => u(v / 0.55 + 4232, 2);
+export const roughly = (v) => Math.round(v / 0.55) * 0.55;
 export const ang = (a) => u((((a % TAU) + TAU) % TAU) / TAU * LIMIT[2], 2);
 /** Milliseconds, five characters. */
 export const ms = (t) => u(t, 5);
@@ -45,10 +46,10 @@ export class Reader {
     return v;
   }
   pos() {
-    return (this.u(3) - HALF) / 2000;
+    return (this.u(3) - HALF) * 0.006;
   }
   spot() {
-    return (this.u(2) - 4232) * 0.03;
+    return (this.u(2) - 4232) * 0.55;
   }
   ang() {
     const a = (this.u(2) / LIMIT[2]) * TAU;

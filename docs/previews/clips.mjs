@@ -275,14 +275,6 @@ export const clips = {
     css: '.pb > :not(.pb-stage)',
     async play(h) { await h.js(() => { const d = window.__game.debug; d.play(0); d.bot(); }); await h.wait(700); },
   },
-  'orbit-guard': {
-    m: 'orbit-guard.js', fn: 'mountOrbitGuard',
-    css: '.og > :not(.og-stage)', crop: [832, 520, 144, 85],
-    async play(h) {
-      await h.js(() => { const d = window.__game.debug; d.night(14); d.auto(); const s = d.sim; s.hp = s.maxHp = 40; });
-      await h.until(() => window.__game.debug.sim.boss, 40000); await h.wait(3500);
-    },
-  },
   'cyber-duel': {
     m: 'cyber-duel.js', fn: 'mountCyberDuel',
     css: '.cd > :not(.cd-stage)',

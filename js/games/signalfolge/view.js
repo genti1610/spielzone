@@ -1,292 +1,278 @@
-// Signalfolge picture: a wooden music box with big push buttons, lamps on the front and a dancing listener.
+// The instrument: a dark metal case with lit pads. Three.js scene, no rules here.
 import { THREE, createStage, addLights, canvasTexture } from '../three-kit.js';
-import { fitView, toScreen, makeFigure, grain, calm, clamp } from '../spielzeug/kit.js';
 
-export const FLOOR = '#9a6ddb';
-export const PADS = [
-  { name: 'Rot', color: '#e8291f', sign: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z' },
-  { name: 'Gelb', color: '#ffc814', sign: 'M12 2 15 8.800 22.500 9.500 16.800 14.500 18.500 22 12 18 5.500 22 7.200 14.500 1.500 9.500 9 8.800Z' },
-  { name: 'Grün', color: '#12a883', sign: 'M12 3 22 20.500H2Z' },
-  { name: 'Blau', color: '#2a6fe8', sign: 'M4 4h16v16H4Z' },
-  { name: 'Rosa', color: '#ff7eb3', sign: 'M12 21.500C4 15.500 1.500 11.500 1.500 7.800 1.500 4.600 3.900 2.500 6.700 2.500c2.200 0 4.200 1.200 5.300 3.300 1.100-2.100 3.100-3.300 5.300-3.300 2.800 0 5.200 2.100 5.200 5.300 0 3.700-2.500 7.700-10.500 13.700Z' },
-  { name: 'Weiß', color: '#f7ecd9', sign: 'M9 2h6v7h7v6h-7v7H9v-7H2V9h7Z' },
-  { name: 'Orange', color: '#ff7a1a', sign: 'M14 2a10 10 0 1 0 8 15A8.500 8.500 0 0 1 14 2Z' },
-  { name: 'Violett', color: '#5b2bb5', sign: 'M12 1.500 22 12 12 22.500 2 12Z' },
-];
-const GAP = 3.05;
-const R = 1.16;
-const LIGHT_SIGN = new Set([0, 2, 3, 7]);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// One light colour per pad. The first four are as far apart as possible.
+export const COLORS = ['#ff7238', '#ffdcae', '#9a63ff', '#2cc4bd', '#ff4f86', '#ffb52e', '#e07bff', '#5d9bff', '#a5cf6a'];
+const ORDER = { 4: [0, 1, 2, 3], 6: [0, 5, 1, 4, 2, 3], 9: [0, 5, 1, 4, 6, 8, 2, 7, 3] };
 
-export function createView(host, keys) {
-  const stage = createStage(host, { background: FLOOR, fov: 30, continuous: true, environment: 0.5 });
-  const { scene } = stage;
-  stage.renderer.toneMapping = THREE.NeutralToneMapping;
-  addLights(scene, { radius: 11, key: 1.8, fill: 0.35, position: [-0.6, 1.5, 0.45], color: 0xfff0e0, fillColor: 0xd8c0ff });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), new THREE.ShadowMaterial({ color: '#2f0f66', opacity: 0.36 }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -1.25;
-  floor.receiveShadow = true;
-  scene.add(floor);
-  const quiet = calm();
+export function gridFor(count, w, h) {
+  if (count === 4) return [2, 2];
+  if (count === 9) return [3, 3];
+  return w >= h ? [3, 2] : [2, 3];
+}
 
-  const woodMat = new THREE.MeshPhysicalMaterial({ color: '#eebf82', map: grain(512, 256, 0.8, 11, 26), roughness: 0.45, clearcoat: 0.35 });
-  const walnut = new THREE.MeshPhysicalMaterial({ color: '#7d4729', map: grain(256, 256, 0.9, 17, 18), roughness: 0.45, clearcoat: 0.4 });
-  const plateMat = new THREE.MeshPhysicalMaterial({ color: '#ff9c80', roughness: 0.6, clearcoat: 0.15 });
+/** Rounded frame shape, used for the case and the wells. */
+function plate(w, h, r) {
+  const s = new THREE.Shape();
+  const x = w / 2;
+  const y = h / 2;
+  s.moveTo(-x + r, -y);
+  s.lineTo(x - r, -y); s.absarc(x - r, -y + r, r, -Math.PI / 2, 0);
+  s.lineTo(x, y - r); s.absarc(x - r, y - r, r, 0, Math.PI / 2);
+  s.lineTo(-x + r, y); s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI);
+  s.lineTo(-x, -y + r); s.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5);
+  return s;
+}
 
-  const machine = new THREE.Group();
-  scene.add(machine);
-  let body = null;
-  let plate = null;
-  let lamps = [];
-  let knob = null;
-  let pads = []; // { i, group, dome, ring, hit, lit, press, shake, mark, home, from, to }
-  let size = { w: 7, d: 7 };
-  let cols = 2;
-  let rows = 2;
+export function createView(host) {
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const stage = createStage(host, { background: '#140a10', fov: 24, environment: 0.16, maxDpr: 2 });
+  const { scene, camera, renderer } = stage;
+  renderer.toneMappingExposure = 1.05;
+  const { sun, back } = addLights(scene, { radius: 7, key: 1.5, fill: 0.8, color: 0xffdccb, fillColor: 0xb0567f, position: [-0.75, 1.5, 0.5], mapSize: phone ? 1024 : 2048 });
+  scene.add(sun.target, back.target);
 
-  // Dome with its sign painted on top (texture seen from above).
-  const domeGeo = new THREE.SphereGeometry(R, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2);
-  domeGeo.scale(1, 0.56, 1);
-  {
-    const p = domeGeo.attributes.position;
-    const uv = domeGeo.attributes.uv;
-    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / R / 2 + 0.5, 0.5 - p.getZ(i) / R / 2);
-  }
-  const ringGeo = new THREE.LatheGeometry([[1.52, 0.02], [1.48, 0.22], [1.34, 0.3], [1.22, 0.22], [1.17, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
-  const poolGeo = new THREE.CircleGeometry(2.3, 40).rotateX(-Math.PI / 2);
-  const poolTex = canvasTexture(128, 128, (g) => { const a = g.createRadialGradient(64, 64, 26, 64, 64, 64); a.addColorStop(0, 'rgba(255,255,255,.95)'); a.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = a; g.fillRect(0, 0, 128, 128); });
-  const markTex = {};
-  const mark = (kind) => (markTex[kind] ??= canvasTexture(128, 128, (g) => {
-    g.lineCap = 'round';
-    g.lineWidth = 30; g.strokeStyle = '#2e1457';
-    const draw = () => { g.beginPath(); if (kind === 'x') { g.moveTo(34, 34); g.lineTo(94, 94); g.moveTo(94, 34); g.lineTo(34, 94); } else g.arc(64, 64, 42, 0, 7); g.stroke(); };
-    draw(); g.lineWidth = 16; g.strokeStyle = '#fff'; draw();
-  }));
+  // Two lamps are enough: one follows the pad that shines, one the pad before it.
+  const lamps = [0, 1].map(() => { const l = new THREE.PointLight(0xffffff, 0, 7, 1.6); scene.add(l); return { light: l, pad: null }; });
 
-  function paintDome(i) {
-    return canvasTexture(256, 256, (g) => {
-      g.fillStyle = PADS[i].color;
-      g.fillRect(0, 0, 256, 256);
-      g.fillStyle = LIGHT_SIGN.has(i) ? 'rgba(255,255,255,.9)' : 'rgba(96,30,10,.62)';
-      g.save();
-      g.translate(128, 120);
-      g.scale(4.1, 4.1);
-      g.translate(-12, -12);
-      g.fill(new Path2D(PADS[i].sign));
-      g.restore();
-      if (keys) {
-        g.font = '800 30px "Bricolage Grotesque", system-ui, sans-serif';
-        g.textAlign = 'center';
-        g.fillText(String(i + 1), 128, 212);
-      }
-    });
-  }
+  const brushed = canvasTexture(512, 512, (g) => {
+    g.fillStyle = '#808080';
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 2600; i++) {
+      const v = 128 + (Math.random() - 0.5) * 70;
+      g.strokeStyle = `rgba(${v},${v},${v},.35)`;
+      g.lineWidth = 0.6 + Math.random();
+      const y = Math.random() * 512;
+      const x = Math.random() * 512 - 128;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + 60 + Math.random() * 260, y); g.stroke();
+    }
+  });
+  brushed.colorSpace = THREE.NoColorSpace;
+  brushed.wrapS = brushed.wrapT = THREE.RepeatWrapping;
+  brushed.repeat.set(0.22, 0.22);
+  const glowMap = canvasTexture(256, 256, (g) => {
+    const f = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+    f.addColorStop(0, 'rgba(255,255,255,.75)');
+    f.addColorStop(0.35, 'rgba(255,255,255,.3)');
+    f.addColorStop(0.7, 'rgba(255,255,255,.07)');
+    f.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = f;
+    g.fillRect(0, 0, 256, 256);
+  });
+  // light inside of a pad: bright in the middle, darker at the rim
+  const coreMap = canvasTexture(256, 256, (g) => {
+    g.fillStyle = '#4a4a4a';
+    g.fillRect(0, 0, 256, 256);
+    const f = g.createRadialGradient(128, 128, 8, 128, 128, 178);
+    f.addColorStop(0, '#fff');
+    f.addColorStop(0.5, '#bdbdbd');
+    f.addColorStop(1, '#3c3c3c');
+    g.fillStyle = f;
+    g.fillRect(0, 0, 256, 256);
+  });
 
-  const spot = (k) => new THREE.Vector3((k % cols - (cols - 1) / 2) * GAP, 0, (Math.floor(k / cols) - (rows - 1) / 2) * GAP);
+  const table = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: '#3d142b', roughness: 0.7, metalness: 0 }));
+  table.position.z = -0.62;
+  table.receiveShadow = true;
+  scene.add(table);
 
-  function build(n, wide) {
-    const c = n === 4 ? 2 : wide ? n / 2 : 2;
-    if (pads.length === n && c === cols) return;
-    const order = pads.length === n ? pads.map((p) => p.slot) : null;
-    cols = c;
-    rows = n / c;
-    clear();
-    size = { w: cols * GAP + 1, d: rows * GAP + 1 };
-    body = new THREE.Mesh(new THREE.RoundedBoxGeometry(size.w, 1.25, size.d, 5, 0.42), woodMat);
-    body.position.y = -0.63;
-    plate = new THREE.Mesh(new THREE.RoundedBoxGeometry(size.w - 0.5, 0.2, size.d - 0.5, 4, 0.1), plateMat);
-    plate.position.y = -0.04;
-    for (const m of [body, plate]) { m.castShadow = true; m.receiveShadow = true; machine.add(m); }
-    const lampN = Math.floor((size.w - 2.6) / 0.62);
-    lamps = Array.from({ length: lampN }, (_, i) => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), new THREE.MeshPhysicalMaterial({ color: '#5c4a4a', roughness: 0.3, clearcoat: 0.6 }));
-      m.position.set(-size.w / 2 + 0.95 + i * 0.62, -0.62, size.d / 2 + 0.02);
-      machine.add(m);
+  let device = null;
+  let pads = [];
+  let leds = [];
+  let count = 0;
+  let size = [1, 1];
+  let shape = '';
+
+  function build(n, W, H) {
+    const [cols, rows] = gridFor(n, W, H);
+    // The pads take the shape of the free space, so the case always fills it.
+    const strip = 0.34;
+    const free = W / H;
+    const aspect = clamp((free * rows) / cols * 1.02, 0.64, 1.8);
+    const id = `${n}|${cols}|${aspect.toFixed(2)}`;
+    if (id === shape) return;
+    shape = id;
+    count = n;
+    if (device) {
+      scene.remove(device);
+      device.traverse((o) => {
+        o.geometry?.dispose();
+        for (const m of [].concat(o.material || [])) { if (m.userData.own) m.map?.dispose(); m.dispose(); }
+      });
+    }
+    device = new THREE.Group();
+    scene.add(device);
+    const k = 4 / Math.max(cols * aspect, rows);
+    const pw = aspect * k;
+    const ph = k;
+    const gap = 0.17;
+    const edge = 0.3;
+    const w = cols * pw + (cols - 1) * gap + edge * 2;
+    const h = rows * ph + (rows - 1) * gap + edge * 2 + strip;
+    size = [w, h];
+    const metal = new THREE.MeshPhysicalMaterial({ color: '#3a2430', metalness: 0.7, roughness: 0.46, bumpMap: brushed, bumpScale: 0.35, clearcoat: 0.25, clearcoatRoughness: 0.5 });
+    const dark = new THREE.MeshStandardMaterial({ color: '#0b0609', roughness: 0.55, metalness: 0.2 });
+
+    // case with openings
+    const top = plate(w, h, 0.26);
+    const holes = [];
+    const spots = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const x = -w / 2 + edge + pw / 2 + c * (pw + gap);
+      const y = h / 2 - strip - edge - ph / 2 - r * (ph + gap);
+      spots.push([x, y]);
+      const hole = plate(pw + 0.05, ph + 0.05, 0.17);
+      holes.push(new THREE.Path(hole.getPoints(8).map((p) => new THREE.Vector2(p.x + x, p.y + y))));
+    }
+    top.holes = holes;
+    const body = new THREE.Mesh(new THREE.ExtrudeGeometry(top, { depth: 0.42, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 4, curveSegments: 10 }), metal);
+    body.position.z = -0.47;
+    body.castShadow = body.receiveShadow = true;
+    device.add(body);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.2, h - 0.2), dark);
+    floor.position.z = -0.4;
+    device.add(floor);
+
+    // a row of small lamps for the length of the sequence
+    const n0 = 16;
+    const ledGeo = new THREE.CapsuleGeometry(0.026, 0.1, 4, 8).rotateZ(Math.PI / 2);
+    leds = Array.from({ length: n0 }, (_, i) => {
+      const m = new THREE.Mesh(ledGeo, new THREE.MeshStandardMaterial({ color: '#120a0e', emissive: '#ffe3c8', emissiveIntensity: 0, roughness: 0.4 }));
+      const room = Math.min(w - edge * 2, 4.2);
+      m.position.set((i - (n0 - 1) / 2) * (room / n0), h / 2 - 0.3, 0.005);
+      device.add(m);
       return m;
     });
-    knob = new THREE.Group();
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.44, 0.34, 28), new THREE.MeshPhysicalMaterial({ color: '#5b2bb5', roughness: 0.35, clearcoat: 0.5 }));
-    cap.rotation.x = Math.PI / 2;
-    const line = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.3, 0.04), new THREE.MeshBasicMaterial({ color: '#fff' }));
-    line.position.set(0, 0.16, 0.19);
-    knob.add(cap, line);
-    knob.position.set(size.w / 2 - 0.95, -0.6, size.d / 2 + 0.14);
-    cap.castShadow = true;
-    machine.add(knob);
 
-    pads = Array.from({ length: n }, (_, i) => {
-      const slot = order?.[i] ?? i;
-      const group = new THREE.Group();
-      const map = paintDome(i);
-      const dome = new THREE.Mesh(domeGeo, new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.18, clearcoat: 0.9, clearcoatRoughness: 0.12 }));
-      dome.castShadow = true;
-      dome.receiveShadow = true;
-      const ring = new THREE.Mesh(ringGeo, walnut);
-      ring.castShadow = true;
-      ring.receiveShadow = true;
-      const light = new THREE.Mesh(poolGeo, new THREE.MeshBasicMaterial({ map: poolTex, color: PADS[i].color, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
-      light.position.y = 0.075;
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, toneMapped: false }));
-      flag.position.y = 1.0;
-      flag.visible = false;
-      flag.renderOrder = 5;
-      const hit = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.5, 20), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.y = 0.3;
-      hit.userData.pad = i;
-      group.add(dome, ring, light, flag, hit);
-      group.position.copy(spot(slot));
-      machine.add(group);
-      return { i, slot, group, dome, light, flag, hit, lit: 0, glow: 0, press: 0, held: false, shake: 0 };
+    pads = spots.map(([x, y], i) => {
+      const color = new THREE.Color(COLORS[ORDER[n][i]]);
+      const geo = new THREE.RoundedBoxGeometry(pw, ph, 0.44, 5, 0.13);
+      const mat = new THREE.MeshPhysicalMaterial({ color: color.clone().lerp(new THREE.Color('#12080d'), 0.8), roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.4, emissive: color, emissiveMap: coreMap, emissiveIntensity: 0.07 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, -0.1);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.i = i;
+      device.add(mesh);
+      // number, engraved
+      const label = canvasTexture(64, 64, (g) => { g.font = '600 44px Figtree, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(String(i + 1), 32, 34); });
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: label, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false }));
+      tag.material.userData.own = true;
+      tag.position.set(-pw / 2 + 0.24, ph / 2 - 0.24, 0.226);
+      mesh.add(tag);
+      // light under the rim of the pad
+      const rim = new THREE.Mesh(new THREE.ShapeGeometry(plate(pw + 0.05, ph + 0.05, 0.17), 8), new THREE.MeshBasicMaterial({ color: color.clone().multiplyScalar(0.55), toneMapped: false }));
+      rim.position.set(x, y, -0.2);
+      device.add(rim);
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(pw * 2.3, ph * 2.3), new THREE.MeshBasicMaterial({ map: glowMap, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false }));
+      glow.position.set(x, y, 0.3);
+      glow.renderOrder = 3;
+      device.add(glow);
+      // signs for "wrong" and "this one": never by colour alone
+      const sign = (draw) => {
+        const s = Math.min(pw, ph) * 0.62;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ map: canvasTexture(256, 256, draw), transparent: true, depthWrite: false, toneMapped: false }));
+        m.material.userData.own = true;
+        m.position.z = 0.23;
+        m.visible = false;
+        m.renderOrder = 4;
+        mesh.add(m);
+        return m;
+      };
+      const cross = sign((g) => { g.strokeStyle = '#fff'; g.lineWidth = 26; g.lineCap = 'round'; g.beginPath(); g.moveTo(66, 66); g.lineTo(190, 190); g.moveTo(190, 66); g.lineTo(66, 190); g.stroke(); });
+      const ring = sign((g) => { g.strokeStyle = '#1d0912'; g.lineWidth = 20; g.beginPath(); g.arc(128, 128, 82, 0, 7); g.stroke(); });
+      return { mesh, mat, rim, glow, color, cross, ring, x, y, level: 0, hold: 0, down: 0, press: false };
     });
-  }
-  function clear() {
-    for (const o of [...machine.children]) {
-      o.traverse((m) => {
-        if (!m.isMesh) return;
-        if (![domeGeo, ringGeo, poolGeo].includes(m.geometry)) m.geometry.dispose();
-        if (![woodMat, walnut, plateMat].includes(m.material)) { if (m.material.map && m.material.map !== poolTex && !Object.values(markTex).includes(m.material.map)) m.material.map.dispose(); m.material.dispose(); }
-      });
-      machine.remove(o);
-    }
-    pads = [];
+    lamps.forEach((l) => { l.pad = null; l.light.intensity = 0; });
   }
 
-  const figure = makeFigure({ body: '#5b2bb5', extra: 'phones', extraColor: '#ff5a35' });
-  scene.add(figure.group);
-
-  /* Notes that jump out of the buttons */
-  const noteMat = PADS.map((p) => new THREE.MeshPhysicalMaterial({ color: p.color, roughness: 0.35, clearcoat: 0.5 }));
-  const headGeo = new THREE.SphereGeometry(0.26, 16, 12).scale(1.2, 0.85, 0.7).rotateZ(0.35);
-  const stemGeo = new THREE.CylinderGeometry(0.045, 0.045, 1.1, 8).translate(0.26, 0.55, 0);
-  const flagGeo = new THREE.CapsuleGeometry(0.07, 0.34, 4, 8).rotateZ(0.75).translate(0.42, 0.93, 0);
-  const notes = Array.from({ length: 14 }, () => {
-    const g = new THREE.Group();
-    for (const geo of [headGeo, stemGeo, flagGeo]) { const m = new THREE.Mesh(geo, noteMat[0]); m.castShadow = true; g.add(m); }
-    g.visible = false;
-    scene.add(g);
-    return { g, t: 9, v: new THREE.Vector3() };
-  });
-  let noteIndex = 0;
-  function fly(i, big = 1) {
-    if (quiet) return;
-    const o = notes[noteIndex++ % notes.length];
-    o.g.children.forEach((m) => { m.material = noteMat[i]; });
-    pads[i].group.getWorldPosition(o.g.position);
-    o.g.position.y = 0.8;
-    o.v.set((Math.random() - 0.5) * 2.2, 4.2, -0.6 - Math.random());
-    o.t = 0;
-    o.big = big;
-    o.g.visible = true;
+  let inset = { l: 0, r: 0, t: 0, b: 0 };
+  /** n pads inside of the free rectangle of the stage. */
+  function layout(n, area) {
+    inset = area;
+    const W = Math.max(1, host.clientWidth);
+    const H = Math.max(1, host.clientHeight);
+    const fw = Math.max(60, W - inset.l - inset.r);
+    const fh = Math.max(60, H - inset.t - inset.b);
+    build(n, fw, fh);
+    const tilt = 0.24;
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    // distance at which the case fits into the rectangle, with some air for the perspective
+    const need = Math.max((size[1] * Math.cos(tilt) + 0.42) / fh, (size[0] * 1.035 + 0.1) / fw) * H;
+    const dist = need / 2 / tan;
+    camera.clearViewOffset();
+    camera.aspect = W / H;
+    camera.position.set(0, -Math.sin(tilt) * dist, Math.cos(tilt) * dist);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(0, 0, -0.1);
+    camera.setViewOffset(W, H, W / 2 - (inset.l + fw / 2), H / 2 - (inset.t + fh / 2), W, H);
+    camera.updateProjectionMatrix();
+    stage.invalidate();
   }
 
-  let swapT = 1;
-  let swapTime = 1;
-  let lampState = { n: 0, on: 0, bad: -1 };
-  let time = 0;
-
-  function setView(screen, n, wide, inset) {
-    build(n, wide);
-    const w = size.w / 2 + 0.1;
-    const d = size.d / 2 + 0.1;
-    const p = [];
-    for (const x of [-w, w]) for (const z of [-d, d]) p.push(new THREE.Vector3(x, 0.4, z), new THREE.Vector3(x, -1.25, z));
-    const g = figure.group;
-    const s = wide ? 1.05 : 0.95;
-    g.scale.setScalar(s);
-    g.position.set(wide ? size.w * 0.3 : size.w * 0.24, -1.25, -d - 1.0);
-    p.push(new THREE.Vector3(g.position.x - 1.4, 2.7 * s - 0.6, g.position.z), new THREE.Vector3(g.position.x + 1.4, 2.7 * s - 0.6, g.position.z));
-    g.rotation.x = -0.28;
-    machine.rotation.y = 0;
-    const dir = screen === 'start' ? new THREE.Vector3(wide ? 0.42 : 0.25, 1, 1.1) : new THREE.Vector3(0, 1, wide ? 0.72 : 0.6);
-    fitView(stage, p, dir, inset);
-    figure.look(0, 0.25);
+  function light(i, seconds, power = 1) {
+    const p = pads[i];
+    if (!p) return;
+    p.level = power;
+    p.hold = seconds;
+    const lamp = lamps.find((l) => l.pad === p) || lamps.reduce((a, b) => ((a.pad?.level ?? 0) <= (b.pad?.level ?? 0) ? a : b));
+    lamp.pad = p;
+    lamp.light.color.copy(p.color);
+    lamp.light.position.set(p.x, p.y, 0.9);
+    stage.invalidate();
   }
 
   stage.onFrame((dt) => {
-    time += dt;
-    if (swapT < 1) {
-      swapT = Math.min(1, swapT + dt / swapTime);
-      const k = swapT * swapT * (3 - 2 * swapT);
-      pads.forEach((p, i) => {
-        if (!p.from) return;
-        p.group.position.lerpVectors(p.from, p.to, k);
-        const far = p.from.distanceTo(p.to);
-        p.group.position.y = far > 0.1 ? Math.sin(k * Math.PI) * (0.7 + (i % 2) * 0.9) : 0;
-        if (swapT === 1) p.from = null;
-      });
-    }
+    let busy = false;
     for (const p of pads) {
-      p.lit = Math.max(0, p.lit - dt);
-      p.glow += ((p.lit > 0 ? 1 : 0) - p.glow) * (1 - Math.exp(-dt * (p.lit > 0 ? 45 : 16)));
-      p.press = Math.max(0, p.press - dt);
-      const down = p.held || p.press > 0 || p.lit > 0;
-      p.dome.position.y += ((down ? -0.2 : 0.1) - p.dome.position.y) * (1 - Math.exp(-dt * (down ? 40 : 14)));
-      p.dome.material.emissiveIntensity = p.glow * 0.95 + (p.hint ? 0.35 + Math.sin(time * 10) * 0.2 : 0);
-      p.light.material.opacity = p.glow * 0.85;
-      p.shake = Math.max(0, p.shake - dt);
-      p.dome.position.x = p.shake > 0 && !quiet ? Math.sin(time * 55) * 0.09 : 0;
-      if (p.flag.visible) p.flag.quaternion.copy(stage.camera.quaternion);
+      if (p.hold > 0) { p.hold -= dt; busy = true; } else if (p.level > 0) { p.level = Math.max(0, p.level - dt * 5.5); busy = true; }
+      const want = p.press || p.hold > 0 ? 1 : 0;
+      const d = p.down + (want - p.down) * Math.min(1, dt * (want ? 38 : 16));
+      if (Math.abs(d - p.down) > 0.0005) busy = true;
+      p.down = Math.abs(want - d) < 0.002 ? want : d;
+      const k = p.level ** 1.4;
+      p.mesh.position.z = -0.1 - p.down * 0.07;
+      p.mat.emissiveIntensity = 0.07 + k * 1.05;
+      p.glow.material.opacity = k * 0.34;
+      p.rim.material.color.copy(p.color).multiplyScalar(0.5 + k * 0.9);
     }
-    lamps.forEach((l, i) => {
-      const { n, on, bad } = lampState;
-      const from = n > lamps.length ? Math.floor((i * n) / lamps.length) : i;
-      const live = from < n;
-      const lit = live && from < on;
-      l.visible = true;
-      l.material.color.set(!live ? '#8a6a55' : from === bad ? '#e8291f' : lit ? '#ffd23a' : '#4c3a44');
-      l.material.emissive.set(lit ? '#ffb400' : '#000');
-      l.material.emissiveIntensity = lit ? 0.6 : 0;
-    });
-    for (const o of notes) {
-      if (!o.g.visible) continue;
-      o.t += dt;
-      if (o.t > 1.15) { o.g.visible = false; continue; }
-      o.v.y -= 2.6 * dt;
-      o.g.position.addScaledVector(o.v, dt);
-      o.g.rotation.set(0, Math.sin(o.t * 4) * 0.4, Math.sin(o.t * 6) * 0.25);
-      o.g.scale.setScalar(o.big * clamp(Math.min(o.t * 9, (1.15 - o.t) * 4), 0.01, 1));
-    }
-    figure.update(dt);
-    return true;
+    for (const l of lamps) l.light.intensity = l.pad ? l.pad.level ** 1.4 * 5 : 0;
+    return busy;
   });
 
   return {
-    stage, figure, setView,
-    get count() { return pads.length; },
-    light(i, secs, { dark = false } = {}) {
-      if (dark) return;
-      pads[i].lit = secs;
-      fly(i);
+    stage, layout, light,
+    get count() { return count; },
+    pick(e) {
+      const hit = stage.pick(e, pads.map((p) => p.mesh), false)[0];
+      return hit ? hit.object.userData.i : -1;
     },
-    press(i, held) { pads[i].press = 0.12; pads[i].held = held; },
-    release() { pads.forEach((p) => { p.held = false; }); },
-    wrong(i) { pads[i].shake = 0.45; pads[i].flag.material.map = mark('x'); pads[i].flag.material.needsUpdate = true; pads[i].flag.visible = true; },
-    right(i) { pads[i].flag.material.map = mark('o'); pads[i].flag.material.needsUpdate = true; pads[i].flag.visible = true; pads[i].hint = true; },
-    unmark() { pads.forEach((p) => { p.flag.visible = false; p.hint = false; }); },
-    lamps(n, on, bad = -1) { lampState = { n, on, bad }; },
-    knobTurn(k) { if (knob) knob.rotation.z = -k; },
-    /** Buttons change places; every one of them moves. */
-    swap(rnd, secs) {
-      const slots = pads.map((p) => p.slot);
-      let next;
-      let guard = 60;
-      do {
-        next = [...slots];
-        for (let i = next.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [next[i], next[j]] = [next[j], next[i]]; }
-      } while (guard-- && next.some((s, i) => s === slots[i]));
-      pads.forEach((p, i) => { p.from = p.group.position.clone().setY(0); p.slot = next[i]; p.to = spot(p.slot); });
-      swapT = 0;
-      swapTime = quiet ? 0.25 : secs;
+    /** -1 .. 1, for the sound */
+    side: (i) => (pads[i] ? pads[i].x / (size[0] / 2) : 0),
+    press(i, on) { if (pads[i]) { pads[i].press = on; stage.invalidate(); } },
+    release() { pads.forEach((p) => { p.press = false; }); stage.invalidate(); },
+    signs(wrong = -1, right = -1) {
+      pads.forEach((p, i) => { p.cross.visible = i === wrong; p.ring.visible = i === right; });
+      stage.invalidate();
     },
-    home() { pads.forEach((p, i) => { p.slot = i; p.from = null; p.group.position.copy(spot(i)); }); swapT = 1; },
-    pick(e) { return stage.pick(e, pads.map((p) => p.hit), false)[0]?.object.userData.pad ?? -1; },
-    at(i) { return toScreen(stage, pads[i].group.position.clone().setY(0.6)); },
-    confetti() { pads.forEach((_, i) => { for (let k = 0; k < 2; k++) setTimeout(() => pads[i] && fly(i, 1.3), k * 260 + i * 60); }); },
-    repaint() { pads.forEach((p) => { const old = p.dome.material.map; const map = paintDome(p.i); p.dome.material.map = map; p.dome.material.emissiveMap = map; p.dome.material.needsUpdate = true; old.dispose(); }); },
-    destroy() {
-      clear();
-      [domeGeo, ringGeo, poolGeo, poolTex, woodMat, walnut, plateMat, headGeo, stemGeo, flagGeo, ...noteMat, ...Object.values(markTex)].forEach((o) => o.dispose());
-      stage.destroy();
+    /** total steps and how many are done; more than one row counts on from the start. */
+    steps(total, done) {
+      const n = leds.length;
+      const page = Math.floor(Math.max(0, done - 1) / n);
+      leds.forEach((m, i) => {
+        const at = page * n + i;
+        const v = at < done ? 1.5 : at < total ? 0.16 : 0;
+        m.material.emissiveIntensity = v;
+        m.visible = at < total;
+      });
+      // the used lamps stay in the middle
+      const used = Math.max(1, Math.min(n, total - page * n));
+      const gap = Math.min(size[0] - 0.7, 4.2) / n;
+      leds.forEach((m, i) => { m.position.x = (i - (used - 1) / 2) * gap; });
+      stage.invalidate();
     },
+    /** Labels are painted with the web font once it is there. */
+    repaint() { shape = ''; },
+    destroy() { [brushed, glowMap, coreMap].forEach((t) => t.dispose()); stage.destroy(); },
   };
 }

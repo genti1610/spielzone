@@ -1,5 +1,5 @@
 /* Playing together: sheets and notices in the player, race bar, and the group on the home page.
-   Colours come from the portal tokens in styles.css; .net-sheet, .net-toast and .surface-paper are paper there. */
+   Colours come from the portal tokens in styles.css. In the player those are dyed in the tone of the game. */
 
 .net-layer {
   position: absolute;
@@ -15,7 +15,7 @@
 
 /* The game keeps running behind the question. */
 .net-layer.is-over {
-  background: none;
+  background: rgba(10, 7, 13, 0.6);
 }
 
 .net-layer[hidden],
@@ -35,7 +35,6 @@
   padding: 20px;
   border-radius: var(--radius-panel);
   background: var(--card);
-  box-shadow: 0 6px 0 var(--paper-shade), 0 18px 34px rgba(3, 30, 22, 0.35);
 }
 
 .net-sheet > *,
@@ -124,8 +123,8 @@
   padding: 0 12px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--bg-deep);
-  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+  background: rgba(8, 5, 10, 0.38);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
   color: var(--text);
   font: inherit;
   font-size: 16px; /* smaller text makes iOS zoom into the field */
@@ -215,8 +214,9 @@
   transform: translateX(-50%);
   padding: 10px 16px;
   border-radius: var(--radius-control);
-  background: var(--card);
-  box-shadow: 0 3px 0 var(--paper-shade), 0 12px 24px rgba(3, 30, 22, 0.35);
+  background: var(--text);
+  box-shadow: 0 10px 30px rgba(6, 3, 8, 0.5);
+  color: #17121c;
   font-size: 15px;
   line-height: 20px;
   font-weight: 600;
@@ -228,7 +228,6 @@
 
 .player-stage.net-with-bar {
   flex-direction: column;
-  gap: 8px;
 }
 
 .player-stage.net-with-bar > .game-mount {
@@ -243,6 +242,8 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
+  padding: 0 10px 6px;
+  background: var(--bg-deep);
 }
 
 .net-scores {
@@ -336,7 +337,6 @@
   padding: 20px 24px;
   border-radius: var(--radius-panel);
   background: var(--card);
-  box-shadow: 0 6px 0 var(--paper-shade), 0 14px 26px rgba(3, 30, 22, 0.28);
 }
 
 .group-panel:focus {
@@ -400,9 +400,9 @@
   color: var(--text-secondary);
 }
 
-/* Game pieces: a coloured disc with a darker rim. Dark letters keep at least 4.5:1 on every colour. */
+/* One colour per seat. Dark letters keep at least 4.5:1 on every one of them. */
 .grp-avatar {
-  --piece: #ffc02e;
+  --piece: #ff9d7a;
   position: relative;
   display: inline-grid;
   flex-shrink: 0;
@@ -411,21 +411,20 @@
   height: 48px;
   border-radius: 50%;
   background: var(--piece);
-  box-shadow: 0 4px 0 color-mix(in srgb, var(--piece) 68%, #000);
-  color: #16281f;
+  color: #1c1220;
   font-family: var(--display);
   font-size: 21px;
   line-height: 1;
   font-weight: 700;
 }
 
-.grp-avatar[data-seat="1"] { --piece: #ff8a6e; }
-.grp-avatar[data-seat="2"] { --piece: #7cc4e8; }
-.grp-avatar[data-seat="3"] { --piece: #a8d468; }
-.grp-avatar[data-seat="4"] { --piece: #f2a3c4; }
-.grp-avatar[data-seat="5"] { --piece: #6fd0b4; }
-.grp-avatar[data-seat="6"] { --piece: #d3b48a; }
-.grp-avatar[data-seat="7"] { --piece: #bda9ea; }
+.grp-avatar[data-seat="1"] { --piece: #9fb8ff; }
+.grp-avatar[data-seat="2"] { --piece: #f3b8d8; }
+.grp-avatar[data-seat="3"] { --piece: #8fd3c0; }
+.grp-avatar[data-seat="4"] { --piece: #e8c49a; }
+.grp-avatar[data-seat="5"] { --piece: #c4a4f5; }
+.grp-avatar[data-seat="6"] { --piece: #a9d3f0; }
+.grp-avatar[data-seat="7"] { --piece: #d8d2cc; }
 
 .is-away .grp-avatar {
   background: none;
@@ -442,8 +441,9 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--text);
-  color: #ffc02e;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--card);
+  color: var(--accent-ink);
 }
 
 .grp-card .grp-add {
@@ -451,8 +451,7 @@
   height: 48px;
   padding: 0;
   border-radius: 50%;
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+  background: var(--raised);
 }
 
 .grp-invite {
@@ -598,19 +597,18 @@
   justify-content: flex-start;
   height: 52px;
   padding: 0 12px 0 8px;
-  background: none;
-  box-shadow: inset 0 0 0 2px var(--hairline-strong);
+  background: rgba(8, 5, 10, 0.25);
+  color: var(--text-secondary);
 }
 
 .net-sheet .grp-chip[aria-pressed="true"] {
   background: var(--raised);
-  box-shadow: inset 0 0 0 2px var(--accent);
+  color: var(--text);
 }
 
 :is(.grp-chip, .grp-manage-list, .grp-row) .grp-avatar {
   width: 34px;
   height: 34px;
-  box-shadow: none;
   font-size: 16px;
 }
 
@@ -647,7 +645,7 @@
   border: 0;
   border-radius: var(--radius-panel);
   background: var(--card);
-  box-shadow: 0 6px 0 var(--paper-shade), 0 24px 50px rgba(3, 30, 22, 0.45);
+  color: var(--text);
 }
 
 .grp-dialog[open] {
@@ -657,7 +655,7 @@
 }
 
 .grp-dialog::backdrop {
-  background: rgba(4, 40, 29, 0.7);
+  background: rgba(10, 7, 13, 0.8);
 }
 
 .grp-dialog > * {
@@ -714,8 +712,8 @@
 
 @media (max-width: 640px) {
   .grp-card {
-    gap: 16px;
-    padding: 18px 16px;
+    gap: 14px;
+    padding: 16px 14px;
   }
 
   .grp-member {

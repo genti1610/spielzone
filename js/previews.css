@@ -1,4 +1,4 @@
-/* Hover video previews on the box fronts. Loaded after styles.css. */
+/* Hover clips on the tiles. Loaded after styles.css. */
 
 .media > video.card-preview {
   position: absolute;

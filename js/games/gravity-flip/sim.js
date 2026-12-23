@@ -5,8 +5,8 @@ export const DT = 1 / 120;
 export const R = { hw: 0.27, h: 1.2, G: 38, V0: 4, VMAX: 17, coyote: 0.08, buffer: 0.12 };
 export const DIFFS = {
   leicht: { name: 'Leicht', speed: 0.88, lives: 99, flags: true, text: 'Etwas langsamer, beliebig viele Versuche' },
-  normal: { name: 'Normal', speed: 1, lives: 5, flags: true, text: 'Fünf Versuche je Stufe' },
-  schwer: { name: 'Schwer', speed: 1.14, lives: 3, flags: false, text: 'Schneller, drei Versuche, keine Fähnchen' },
+  normal: { name: 'Normal', speed: 1, lives: 5, flags: true, text: 'Fünf Versuche je Level' },
+  schwer: { name: 'Schwer', speed: 1.14, lives: 3, flags: false, text: 'Schneller, drei Versuche, keine Checkpoints' },
 };
 
 export function rng(seed) {

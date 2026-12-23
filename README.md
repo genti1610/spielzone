@@ -3,16 +3,16 @@
 Werbefreie Browser-Spieleplattform: sofort spielbar, ohne Tracking, Popups oder Build-Step.
 Reines HTML, CSS und ES-Module ohne Build. Einzige Bibliothek ist Three.js, gebündelt in `js/vendor/`.
 
-## Enthaltene Spiele (21)
+## Enthaltene Spiele (20)
 
 | Kategorie | Spiele |
 | --- | --- |
 | Action & 3D | Kistenkampf |
 | Party & Online | Wortagenten, Kritzelraten, Stadt Land Fluss |
-| Arena .io | Schlangenrevier, Snake, Zellkampf |
-| Puzzle | Rasterbau, Stapelwerk, Signalfolge |
-| Brett & Karten | Schach, Kartensturm, Mietkönig, Schiffe versenken, Ludo |
-| Arcade | Wüstensprint, Gravity Flip, Neon Drift, Prism Breaker, Orbit Guard, Cyber Duel |
+| Arena .io | Serpent Ring, Snake, Cell Rush |
+| Puzzle | Rasterbau, Drop Stack, Echo Pads |
+| Brett & Karten | Schach, Kartensturm, Skyline Tycoon, Schiffe versenken, Ludo |
+| Arcade | Sandline, Gravity Flip, Neon Drift, Prism Breaker, Cyber Duel |
 
 ## Zusammen spielen
 
@@ -31,7 +31,8 @@ Technik: `server/worker.js` (ein Durable Object pro Raum oder Gruppe, reines Rel
 
 ## Portal
 
-- Startseite: ein Regal mit Spieleschachteln, darüber die eigene Gruppe
+- Startseite: gleich große Kacheln, darüber die eigene Gruppe. Umschalter DE/EN (`js/i18n.js`)
+- „Neue Spiele“: Ideen, für die jeder Besucher einmal stimmen kann (`js/wishes.js`, Durable Object `Wishes`)
 - Am Desktop: Beim Hovern über eine Karte spielt eine kurze stumme Gameplay-Vorschau (`assets/previews/<id>.mp4`, lädt erst beim ersten Hover; nicht bei reduzierter Bewegung, Save-Data oder Touch)
 - Suche, Kategorien, Favoriten, Zufallsspiel und Bestwerte (alles nur im `localStorage` des Geräts)
 - Jedes Spiel hat einen eigenen Link, z. B. `#/stapelwerk`. Die Zurück-Taste schließt das Spiel.

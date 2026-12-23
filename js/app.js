@@ -4,7 +4,8 @@ import { createLobby, parseRoomHash } from './net/lobby.js';
 import { createGroup } from './net/group.js';
 import { parseGroupHash } from './net/group-session.js';
 import { createTable } from './net/table.js';
-import { initCatalog, renderCatalog, getFilteredGames, metaParts, starIcon } from './catalog.js';
+import { applyTone, initCatalog, renderCatalog, getFilteredGames, metaParts, starIcon } from './catalog.js';
+import { field, lang, locale, onLang, setLang, t, translateDom } from './i18n.js';
 
 const STORAGE_BEST = 'spielzone_best';
 const STORAGE_FAVS = 'spielzone_favs';
@@ -63,7 +64,9 @@ const els = {
   randomBtn: document.getElementById('random-btn'),
   globalMuteBtn: document.getElementById('global-mute-btn'),
   categoryTabs: document.getElementById('category-tabs'),
-  spotlight: document.getElementById('spotlight'),
+  langBtn: document.getElementById('lang-btn'),
+  catalogHead: document.getElementById('catalog-head'),
+  wishBoard: document.getElementById('wish-board'),
   catalogTitle: document.getElementById('catalog-title'),
   catalogCount: document.getElementById('catalog-count'),
   gameGrid: document.getElementById('game-grid'),
@@ -135,9 +138,16 @@ function loadFavs() {
   return favs;
 }
 
+// Removed games keep their stored record and star without showing them; a link leads to the home page.
+const REMOVED_IDS = new Set(['orbit-guard']);
+
 // '#/<old id>' and '#/<old id>?room=CODE' become the current id before anything reads the address.
 function upgradeHash() {
   const match = /^#\/([a-z0-9-]+)(\?.*)?$/.exec(location.hash);
+  if (match && REMOVED_IDS.has(match[1])) {
+    history.replaceState(null, '', catalogUrl());
+    return;
+  }
   const id = match && RENAMED_IDS.get(match[1]);
   if (id) history.replaceState(history.state, '', `#/${id}${match[2] || ''}`);
 }
@@ -174,7 +184,7 @@ function syncPlayerFavButton() {
   els.playerFavBtn.setAttribute('aria-pressed', String(isFav));
   els.playerFavBtn.firstElementChild.innerHTML = starIcon(isFav);
   els.pauseFavBtn.setAttribute('aria-pressed', String(isFav));
-  els.pauseFavBtn.innerHTML = `${starIcon(isFav)}<span>Favorit</span>`;
+  els.pauseFavBtn.innerHTML = `${starIcon(isFav)}<span>${t('Favorit')}</span>`;
 }
 
 function syncPauseButton() {
@@ -185,7 +195,7 @@ function syncPauseButton() {
 function syncFullscreenButton() {
   const isFs = Boolean(document.fullscreenElement);
   els.playerFullscreenBtn.firstElementChild.innerHTML = isFs ? ICON_MINIMIZE : ICON_MAXIMIZE;
-  els.pauseFullscreenBtn.textContent = isFs ? 'Vollbild beenden' : 'Vollbild';
+  els.pauseFullscreenBtn.textContent = isFs ? t('Vollbild beenden') : t('Vollbild');
 }
 
 function toggleFavorite(gameId) {
@@ -210,11 +220,11 @@ function toggleFavorite(gameId) {
 function setScore(score) {
   if (!state.activeGame) return;
   const numeric = Math.max(0, Math.floor(Number(score) || 0));
-  els.hudScore.textContent = numeric.toLocaleString('de-DE');
+  els.hudScore.textContent = numeric.toLocaleString(locale());
   const prevBest = state.best[state.activeGame.id] || 0;
   if (numeric > prevBest) {
     state.best[state.activeGame.id] = numeric;
-    els.hudBest.textContent = numeric.toLocaleString('de-DE');
+    els.hudBest.textContent = numeric.toLocaleString(locale());
     els.hudBest.classList.add('is-new-best');
     saveJson(STORAGE_BEST, state.best);
   }
@@ -308,7 +318,7 @@ async function mountGame(net) {
     els.gameMount.classList.remove('is-loading');
     const message = document.createElement('p');
     message.className = 'mount-error';
-    message.textContent = 'Dieses Spiel konnte auf diesem Gerät nicht gestartet werden';
+    message.textContent = t('Dieses Spiel konnte auf diesem Gerät nicht gestartet werden.');
     els.gameMount.replaceChildren(message);
   }
 }
@@ -337,7 +347,7 @@ function roomIsBusy() {
 function syncOnlineUi() {
   const lobby = state.lobby;
   const inRoom = Boolean(lobby?.code);
-  const label = inRoom ? 'Einladen' : group.session.phase === 'none' ? 'Zusammen spielen' : 'Mit der Gruppe spielen';
+  const label = t(inRoom ? 'Einladen' : group.session.phase === 'none' ? 'Zusammen spielen' : 'Mit der Gruppe spielen');
   const button = els.playerOnlineBtn;
   button.classList.toggle('hidden', !state.activeGame?.online || Boolean(lobby && !inRoom));
   button.setAttribute('aria-pressed', String(inRoom));
@@ -355,7 +365,7 @@ function openLobby(game, code) {
     container: els.playerStage,
     game,
     code,
-    soloLabel: game.category === 'party' ? 'An diesem Gerät spielen' : 'Allein spielen',
+    soloLabel: t(game.category === 'party' ? 'An diesem Gerät spielen' : 'Allein spielen'),
     onCode: (room) => {
       history.replaceState(history.state, '', `#/${game.id}?room=${room}`);
       syncOnlineUi();
@@ -388,7 +398,6 @@ const group = createGroup({
 const playerGroupBtn = document.createElement('button');
 playerGroupBtn.type = 'button';
 playerGroupBtn.className = 'btn btn-primary player-group-btn hidden';
-playerGroupBtn.textContent = 'Zur Gruppe';
 els.playerOnlineBtn.before(playerGroupBtn);
 playerGroupBtn.addEventListener('click', () => {
   if (!state.lobby?.askToLeave?.()) els.dialog.close();
@@ -399,7 +408,7 @@ function openTable(game) {
     container: els.playerStage,
     game,
     group: group.session,
-    soloLabel: game.category === 'party' ? 'An diesem Gerät spielen' : 'Allein spielen',
+    soloLabel: t(game.category === 'party' ? 'An diesem Gerät spielen' : 'Allein spielen'),
     inviteBlock: group.inviteBlock,
     share: group.share,
     notify: group.notify,
@@ -447,9 +456,9 @@ function followRound(round, over) {
     if (!table || !(table.started || table.benched)) return;
     const wasPlaying = table.started;
     els.dialog.close();
-    if (over?.reason === 'host-left') group.notify(`${over.by ?? 'Jemand'} ist raus, damit ist die Runde vorbei`);
-    else if (over?.reason === 'ended' && wasPlaying && !group.session.isLeader) group.notify('Runde beendet. Weiter geht es in der Gruppe');
-    else if (!over && group.session.online) group.notify('Die Runde ist inzwischen vorbei');
+    if (over?.reason === 'host-left') group.notify(t('{name} ist raus, damit ist die Runde vorbei.', { name: over.by ?? t('Jemand') }));
+    else if (over?.reason === 'ended' && wasPlaying && !group.session.isLeader) group.notify(t('Runde beendet. Weiter geht es in der Gruppe.'));
+    else if (!over && group.session.online) group.notify(t('Die Runde ist inzwischen vorbei.'));
     return;
   }
   const game = group.gameOf(round.game);
@@ -459,14 +468,14 @@ function followRound(round, over) {
     // Never tear somebody out of a round with other people.
     if (group.session.inRound) {
       group.session.walkOut();
-      group.notify(`Deine Gruppe spielt ${game.title}`, { label: 'Mitspielen', run: () => group.session.walkIn() });
+      group.notify(t('Deine Gruppe spielt {title}.', { title: field(game, 'title') }), { label: t('Mitspielen'), run: () => group.session.walkIn() });
     }
     return;
   }
   if (group.session.inRound) return enterRound(game);
   if (round.players.includes(group.session.selfId)) return; // walked out before
   if (!els.dialog.open || table) enterRound(game);
-  else group.notify(`Die Gruppe spielt ${game.title}. Du bist beim nächsten Mal zuerst dran`);
+  else group.notify(t('Die Gruppe spielt {title}. Du bist beim nächsten Mal zuerst dran.', { title: field(game, 'title') }));
 }
 group.session.onRound(followRound);
 // Coming back into a running round by button does not change the round, only who is in it.
@@ -488,14 +497,13 @@ function playSolo() {
 function showGame(game, { solo = false, table = false } = {}) {
   destroyActiveGame();
   state.activeGame = game;
-
-
-  document.title = `${game.title} · ${BASE_TITLE}`;
-  els.playerTitle.textContent = game.title;
+  applyTone(els.dialog, game);
+  document.title = `${field(game, 'title')} · ${BASE_TITLE}`;
+  els.playerTitle.textContent = field(game, 'title');
   els.playerBadge.textContent = metaParts(game).join(' · ');
-  els.controlsHint.textContent = game.controls || '';
+  els.controlsHint.textContent = field(game, 'controls');
   els.hudScore.textContent = '0';
-  els.hudBest.textContent = (state.best[game.id] || 0).toLocaleString('de-DE');
+  els.hudBest.textContent = (state.best[game.id] || 0).toLocaleString(locale());
   els.hudBest.classList.remove('is-new-best');
 
   syncPlayerFavButton();
@@ -704,7 +712,7 @@ els.playerCloseBtn.addEventListener('click', (e) => {
     return;
   }
   const othersDependOnMe = state.lobby?.isHost && state.lobby.otherCount > 0;
-  if (othersDependOnMe && !window.confirm('Raum schließen? Alle Mitspieler werden getrennt.')) e.preventDefault();
+  if (othersDependOnMe && !window.confirm(t('Raum schließen? Alle Mitspieler werden getrennt.'))) e.preventDefault();
 });
 
 els.playerOnlineBtn.addEventListener('click', (e) => {
@@ -740,6 +748,7 @@ els.playerStage.addEventListener('contextmenu', (e) => {
 
 els.search.addEventListener('input', (e) => {
   state.query = e.target.value;
+  if (state.query.trim() && state.category === 'wishes') activateCategoryTab('all'); // search is for games
   els.searchWrap?.classList.toggle('has-value', Boolean(state.query));
   renderCatalog();
 });
@@ -890,19 +899,31 @@ if (!document.fullscreenEnabled) {
   els.pauseFullscreenBtn.classList.add('hidden');
 }
 
-// No keyboard hints in tooltips on touch screens.
-if (coarseQuery.matches) {
-  for (const el of document.querySelectorAll('[title*="("]')) {
-    el.title = el.title.replace(/\s*\(.*\)$/, '');
+// Everything the markup and the portal itself say. The catalog and the group redraw themselves.
+function applyLang() {
+  translateDom();
+  // No keyboard hints in tooltips on touch screens.
+  if (coarseQuery.matches) {
+    for (const el of document.querySelectorAll('[title*="("]')) el.title = el.title.replace(/\s*\(.*\)$/, '');
   }
+  playerGroupBtn.textContent = t('Zur Gruppe');
+  els.langBtn.setAttribute('aria-label', t('Sprache: Deutsch. Auf Englisch umstellen'));
+  els.langBtn.title = lang === 'de' ? 'English' : 'Deutsch';
+  syncPlayerFavButton();
+  syncFullscreenButton();
 }
+els.langBtn.addEventListener('click', () => setLang(lang === 'de' ? 'en' : 'de'));
+onLang(() => {
+  applyLang();
+  renderCatalog();
+  syncRailEdge();
+});
 
 initCatalog({ state, els, openGame, toggleFavorite });
+applyLang();
 syncSearchShortcutLabel();
 syncMuteButtons();
-syncPlayerFavButton();
 syncPauseButton();
-syncFullscreenButton();
 renderCatalog();
 initRoute();
 

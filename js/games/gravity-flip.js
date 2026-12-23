@@ -3,13 +3,17 @@ import { DT, DIFFS, buildLevel, clone, createCourse, createRun, extendEndless, r
 import { LEVELS, WORLDS, COINS } from './gravity-flip/chunks.js';
 import { createView, LOOKS } from './gravity-flip/view.js';
 import { CSS, svg } from './gravity-flip/style.js';
+import { EN } from './gravity-flip/texts.js';
+import { addStrings, locale, onLang, t } from '../i18n.js';
+
+addStrings(EN);
 
 const KEY = 'spielzone_gravity_v1';
 const PER = 6;
-const fmt = (n) => Math.round(n).toLocaleString('de-DE');
+const fmt = (n) => Math.round(n).toLocaleString(locale());
 const ZONE_TEXT = {
-  hoch: 'Hier fällst du immer nach oben', runter: 'Hier fällst du immer nach unten', sturz: 'Talfahrt: Du wirst immer schneller', steig: 'Bergauf: Du wirst langsamer',
-  leicht: 'Federleicht: Du kannst in der Luft drehen', schwer: 'Bleischwer: Du fällst doppelt so schnell', sperre: 'Gesperrt: Hier kannst du nicht drehen',
+  hoch: 'Zone: Es geht immer nach oben', runter: 'Zone: Es geht immer nach unten', sturz: 'Gefälle: Du wirst immer schneller', steig: 'Steigung: Du wirst langsamer',
+  leicht: 'Schwerelos: Du kannst in der Luft drehen', schwer: 'Doppelte Schwerkraft: Du fällst schneller', sperre: 'Gesperrt: Hier kannst du nicht drehen',
 };
 const WHY = { stachel: 'Aufgespießt', wand: 'Gegen die Wand', kugel: 'Überrollt', klemme: 'Eingeklemmt', sturz: 'Ins Leere gefallen' };
 
@@ -24,7 +28,7 @@ function readSave() {
   }
 }
 
-export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
+export function mountGravityFlip(container, { onScore, sound, net }) {
   const save = readSave();
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* private mode */ } };
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -117,8 +121,8 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
     view.setLook(endless ? 0 : Math.floor(level / PER));
     view.setRun(run);
     onScore(0);
-    banner(endless ? 'Lauf!' : LEVELS[level].n, endless ? '' : `Stufe ${level + 1}`);
-    if (save.flips < 4) say(touch ? 'Tippen dreht die Schwerkraft um' : 'Leertaste oder Klick dreht die Schwerkraft um', 6);
+    if (!endless) banner(t(LEVELS[level].n), t('Level {n}', { n: level + 1 }));
+    if (save.flips < 4) say(t(touch ? 'Tippen dreht die Schwerkraft um' : 'Leertaste oder Klick dreht die Schwerkraft um'), 6);
   }
 
   function again() {
@@ -152,8 +156,8 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
     sound.noise(0.18, 0.12, 700);
     [0, 70, 130, 210].forEach((d, i) => later(() => sound.tone(300 + ((i * 137) % 260), 0.05, 'triangle', 0.07, 160), 120 + d));
     if (navigator.vibrate) navigator.vibrate(40);
-    if (lives > 0) banner(WHY[run.dead], lives > 50 ? '' : lives === 1 ? 'Letzter Versuch' : `Noch ${lives} Versuche`);
-    else banner(WHY[run.dead]);
+    if (lives > 0) banner(t(WHY[run.dead]), lives > 50 ? '' : lives === 1 ? t('Letzter Versuch') : t('Noch {n} Versuche', { n: lives }));
+    else banner(t(WHY[run.dead]));
   };
   const timers = new Set();
   function later(fn, ms) {
@@ -174,15 +178,15 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
       coins += big ? 5 : 1;
       const f = 660 * 2 ** ((coins % 8) / 12);
       sound.tone(f, 0.09, 'triangle', 0.07, f * 1.5);
-      if (big) { sound.tone(f * 1.5, 0.25, 'triangle', 0.07, f * 2); banner('Sterntaler', '+5 Münzen'); }
-    } else if (e.k === 'ring') { sound.powerup(); say('Einmal in der Luft drehen', 2); }
+      if (big) { sound.tone(f * 1.5, 0.25, 'triangle', 0.07, f * 2); banner('+5'); }
+    } else if (e.k === 'ring') { sound.powerup(); say(t('Ein Flip in der Luft'), 2); }
     else if (e.k === 'schalter') { sound.tone(180, 0.07, 'square', 0.06, 240); sound.tone(520, 0.12, 'triangle', 0.07, 780); }
     else if (e.k === 'trampolin') sound.tone(170, 0.25, 'sine', 0.12, 620);
     else if (e.k === 'tempo') sound.tone(e.g > 1 ? 300 : 500, 0.25, 'triangle', 0.06, e.g > 1 ? 700 : 250);
     else if (e.k === 'zone') {
       sound.tone(240, 0.3, 'sine', 0.06, 360);
-      if ((save.seen[e.zone] || 0) < 3) { save.seen[e.zone] = (save.seen[e.zone] || 0) + 1; say(ZONE_TEXT[e.zone], 2.4); }
-    } else if (e.k === 'twin') { sound.tone(500, 0.2, 'triangle', 0.07, 900); if ((save.seen.twin || 0) < 3) { save.seen.twin = (save.seen.twin || 0) + 1; say('Jetzt lauft ihr zu zweit. Beide müssen durchkommen', 3); } }
+      if ((save.seen[e.zone] || 0) < 3) { save.seen[e.zone] = (save.seen[e.zone] || 0) + 1; say(t(ZONE_TEXT[e.zone]), 2.4); }
+    } else if (e.k === 'twin') { sound.tone(500, 0.2, 'triangle', 0.07, 900); if ((save.seen.twin || 0) < 3) { save.seen.twin = (save.seen.twin || 0) + 1; say(t('Ihr lauft jetzt zu zweit. Beide müssen durchkommen'), 3); } }
     else if (e.k === 'goal') [0, 4, 7, 12, 16].forEach((n, i) => later(() => sound.tone(392 * 2 ** (n / 12), 0.2, 'triangle', 0.08), i * 80));
     else if (e.k === 'dead') fallen();
   }
@@ -200,11 +204,11 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
       if (endless) {
         if (course.w < run.x + 60) extendEndless(course, rand);
       }
-      // flags: the next attempt starts here
+      // checkpoints: the next attempt starts here
       const flag = endless ? (diff() === 'leicht' ? course.parts.find((p) => p.x0 + 1 > mark.run.x + 0.5 && p.x0 + 1 <= run.x)?.x0 : undefined) : DIFFS[diff()].flags && course.flags.find((f) => f > mark.run.x && f <= run.x);
       if (flag && run.a.ground && !run.dead && !run.b) {
         mark = { run: clone(run), coins };
-        if (!endless) { banner('Fähnchen'); sound.tone(523, 0.12, 'triangle', 0.07, 784); }
+        if (!endless) { banner(t('Checkpoint')); sound.tone(523, 0.12, 'triangle', 0.07, 784); }
       }
     }
     if (run.ev.length) {
@@ -239,7 +243,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
   function drawHud(dt) {
     if (screen !== 'play') return;
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.add('off');
-    const caps = lives > 9 ? '' : `<div class="gf-tag gf-lives" aria-label="${lives} Versuche">${endless ? (lives > 1 ? svg('muetze').repeat(lives) : '') : Array.from({ length: DIFFS[diff()].lives }, (_, i) => svg('muetze', i < lives ? '' : 'no')).join('')}</div>`;
+    const caps = lives > 9 ? '' : `<div class="gf-tag gf-lives" role="img" aria-label="${t('{n} Versuche', { n: lives })}">${endless ? (lives > 1 ? svg('leben').repeat(lives) : '') : Array.from({ length: DIFFS[diff()].lives }, (_, i) => svg('leben', i < lives ? '' : 'no')).join('')}</div>`;
     const id = `${coins}|${lives}|${endless}`;
     if (id !== shown) {
       shown = id;
@@ -272,7 +276,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
 
   /* ---- Screens ---- */
 
-  const stars = (n) => `<div class="gf-stars" role="img" aria-label="${n} von 3 Sternen">${[0, 1, 2].map((i) => svg('stern', i < n ? 'on' : '')).join('')}</div>`;
+  const stars = (n) => `<div class="gf-stars" role="img" aria-label="${t('{n} von {m} Sternen', { n, m: 3 })}">${[0, 1, 2].map((i) => svg('stern', i < n ? 'on' : '')).join('')}</div>`;
   const mine = () => (save.stars[save.diff] ||= {});
 
   function enter(name) {
@@ -291,33 +295,30 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
     if (!plan) demo();
     const next = Math.min(save.next, LEVELS.length - 1);
     const sum = Object.values(mine()).reduce((a, b) => a + b, 0);
-    const best = Math.max(save.best[diff()] || 0, net ? getBest?.() || 0 : 0);
+    const best = save.best[diff()] || 0;
+    if (net) return; // a race starts by itself
+    const travel = mode === 'reise';
     ui.innerHTML = `<div class="gf-screen">
       <div class="gf-title" role="heading" aria-level="1" aria-label="Gravity Flip"><span aria-hidden="true">Gravity</span><span aria-hidden="true">Flip</span></div>
       <div class="gf-card">
-        ${net ? `<h2>Endlos-Rennen</h2><p>Alle laufen dieselbe Strecke. Dein bester Lauf zählt.</p>` : `
-        <div class="gf-two" role="group" aria-label="Spielart">
-          <button class="gf-mode" data-mode="reise" aria-pressed="${mode === 'reise'}"><b>Reise</b><small>${LEVELS.length} Stufen, ${sum} von ${LEVELS.length * 3} Sternen</small></button>
-          <button class="gf-mode" data-mode="endlos" aria-pressed="${mode === 'endlos'}"><b>Endlos</b><small>${best ? `Rekord ${fmt(best)}` : 'Immer neue Strecke, immer schneller'}</small></button>
-        </div>
-        <div class="gf-seg" role="group" aria-label="Schwierigkeit">${Object.entries(DIFFS).map(([id, d]) => `<button data-diff="${id}" aria-pressed="${save.diff === id}">${d.name}</button>`).join('')}</div>
-        <p class="gf-note">${mode === 'reise' ? DIFFS[save.diff].text : save.diff === 'leicht' ? 'Etwas langsamer, drei Versuche' : save.diff === 'normal' ? 'Ein Versuch' : 'Schneller, ein Versuch'}</p>`}
-        <button class="gf-main" data-go="start">${mode === 'endlos' ? 'Loslaufen' : `Stufe ${next + 1} spielen`}</button>
-        ${mode === 'reise' ? '<div class="gf-row"><button class="gf-quiet" data-go="map">Alle Stufen</button></div>' : ''}
+        <button class="gf-main" data-go="start">${travel ? t('Level {n} spielen', { n: next + 1 }) : t('Start')}</button>
+        <div class="gf-seg" role="group" aria-label="${t('Spielart')}"><button data-mode="reise" aria-pressed="${travel}">Level</button><button data-mode="endlos" aria-pressed="${!travel}">${t('Endlos')}</button></div>
+        <div class="gf-seg" role="group" aria-label="${t('Schwierigkeit')}">${Object.entries(DIFFS).map(([id, d]) => `<button data-diff="${id}" aria-pressed="${save.diff === id}">${t(d.name)}</button>`).join('')}</div>
+        <p class="gf-note">${t(travel ? DIFFS[save.diff].text : save.diff === 'leicht' ? 'Etwas langsamer, drei Versuche' : save.diff === 'normal' ? 'Ein Versuch' : 'Schneller, ein Versuch')}</p>
+        ${travel ? `<div class="gf-row"><button class="gf-quiet" data-go="map">${t('Alle Level')}<span style="color:var(--soft)">${t('{n} von {m} Sternen', { n: sum, m: LEVELS.length * 3 })}</span></button></div>` : best ? `<p>${t('Highscore {n}', { n: fmt(best) })}</p>` : ''}
       </div></div>`;
   }
 
   function showMap() {
     enter('map');
     ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-map">
-      <header><button class="gf-quiet gf-back" data-go="menu" aria-label="Zurück">${svg('zurueck')}</button><h2>Stufen</h2><b>${DIFFS[save.diff].name}</b></header>
+      <header><button class="gf-quiet gf-back" data-go="menu" aria-label="${t('Zurück')}">${svg('zurueck')}</button><h2>${t('Alle Level')}</h2><b>${t(DIFFS[save.diff].name)}</b></header>
       <div class="gf-worlds">${WORLDS.map((w, i) => {
         const l = LOOKS[i];
-        const [li, de] = i === 3 ? ['#22300a', '#fff'] : ['#2a1052', '#fff'];
-        return `<section class="gf-world"><h3>${w.name}</h3><p>${w.text}</p><div class="gf-lvs" style="--wb:${l.bg};--wl:${l.light};--wd:${i === 3 ? '#526a08' : l.dark};--wi:${li};--we:${de}">${LEVELS.slice(i * PER, (i + 1) * PER).map((lv, k) => {
+        return `<section class="gf-world" style="--wb:${l.stone};--wl:${l.edge}"><h3>${t(w.name)}</h3><p>${t(w.text)}</p><div class="gf-lvs">${LEVELS.slice(i * PER, (i + 1) * PER).map((lv, k) => {
           const id = i * PER + k;
           const open = id < save.open;
-          return `<button class="gf-lv" data-level="${id}" ${open ? '' : 'disabled'} aria-label="Stufe ${id + 1}, ${lv.n}${open ? '' : ', noch zu'}">${open ? id + 1 + stars(mine()[id] || 0) : svg('schloss')}</button>`;
+          return `<button class="gf-lv" data-level="${id}" ${open ? '' : 'disabled'} aria-label="${t('Level {n}', { n: id + 1 })}, ${t(lv.n)}${open ? '' : `, ${t('gesperrt')}`}">${open ? id + 1 + stars(mine()[id] || 0) : svg('schloss')}</button>`;
         }).join('')}</div></section>`;
       }).join('')}</div></div></div>`;
     ui.querySelector(`[data-level="${Math.min(save.next, LEVELS.length - 1)}"]`)?.scrollIntoView({ block: 'center' });
@@ -338,11 +339,11 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
     const last = level === LEVELS.length - 1;
     const row = (ok, text, value) => `${svg(ok ? 'haken' : 'kreuz', ok ? '' : 'no')}<span>${text}</span><b>${value}</b>`;
     ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-end">
-      <h2>${won ? (last ? 'Du hast alles umgedreht!' : 'Im Ziel!') : 'Keine Versuche mehr'}</h2>
+      <h2>${t(won ? (last ? 'Alle Level geschafft' : 'Geschafft') : 'Game over')}</h2>
       ${won ? stars(n) : ''}
-      <div class="gf-facts">${won ? row(true, 'Ins Ziel gelaufen', '') : row(false, 'Bis zum Ziel', `${Math.floor((run.x / run.course.goal) * 100)} %`)}${row(coins >= need, `Münzen, Ziel ${need}`, coins)}${row(won && falls === 0, 'Ohne Sturz', falls ? `${falls} ${falls === 1 ? 'Sturz' : 'Stürze'}` : '')}</div>
-      <button class="gf-main" data-go="${won && !last ? 'next' : 'again'}">${won && !last ? 'Nächste Stufe' : 'Noch einmal'}</button>
-      <div class="gf-row">${won && !last ? '<button class="gf-quiet" data-go="again">Noch einmal</button>' : ''}<button class="gf-quiet" data-go="map">Stufen</button><button class="gf-quiet" data-go="menu">Menü</button></div></div></div>`;
+      <div class="gf-facts">${won ? row(true, t('Ziel erreicht'), '') : row(false, t('Weg bis zum Ziel'), `${Math.floor((run.x / run.course.goal) * 100)} %`)}${row(coins >= need, t('Münzen, Ziel {n}', { n: need }), coins)}${row(won && falls === 0, t('Ohne Fehlversuch'), falls || '')}</div>
+      <button class="gf-main" data-go="${won && !last ? 'next' : 'again'}">${t(won && !last ? 'Nächstes Level' : 'Nochmal')}</button>
+      <div class="gf-row">${won && !last ? `<button class="gf-quiet" data-go="again">${t('Nochmal')}</button>` : ''}<button class="gf-quiet" data-go="map">${t('Alle Level')}</button><button class="gf-quiet" data-go="menu">${t('Menü')}</button></div></div></div>`;
   }
 
   function endRun() {
@@ -353,9 +354,9 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
     persist();
     onScore(s);
     ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-end">
-      <h2>${s > old && old ? 'Neuer Rekord!' : 'Ausgelaufen'}</h2><div class="gf-num gf-total">${fmt(s)}</div>
-      <div class="gf-facts">${svg('haken')}<span>Strecke</span><b>${fmt(run.x)} Klötze</b>${svg('muenze')}<span>Münzen</span><b>${coins}</b>${svg('stern')}<span>Rekord</span><b>${fmt(Math.max(old, s))}</b></div>
-      <button class="gf-main" data-go="again">Noch einmal</button><div class="gf-row"><button class="gf-quiet" data-go="menu">Menü</button></div></div></div>`;
+      <h2>${t(s > old && old ? 'Neuer Highscore' : 'Game over')}</h2><div class="gf-num gf-total">${fmt(s)}</div>
+      <div class="gf-facts">${svg('haken')}<span>${t('Strecke')}</span><b>${fmt(run.x)} m</b>${svg('muenze')}<span>${t('Münzen')}</span><b>${coins}</b>${svg('stern')}<span>${t('Highscore')}</span><b>${fmt(Math.max(old, s))}</b></div>
+      <button class="gf-main" data-go="again">${t('Nochmal')}</button>${net ? '' : `<div class="gf-row"><button class="gf-quiet" data-go="menu">${t('Menü')}</button></div>`}</div></div>`;
   }
 
   function go(where) {
@@ -418,6 +419,7 @@ export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
   const observer = new ResizeObserver(layout);
   observer.observe(root);
   layout();
+  offs.push(onLang(() => { shown = ''; if (screen === 'start') showStart(); else if (screen === 'map') showMap(); }));
   showStart();
   if (net) {
     if (seeded) race();

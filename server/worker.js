@@ -3,6 +3,7 @@
 // membership (ids, names, seats), stamps sender ids and enforces limits.
 //   Room   one game, invited by '#/<game>?room=CODE' (8 characters), gone after some hours
 //   Group  people who stay together for many games, '#/gruppe/CODE' (6 characters), gone after 30 unused days
+// Besides that one small object counts the votes for future games (Wishes).
 import { DurableObject } from 'cloudflare:workers';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols: no modulo bias, no 0/O/1/I
@@ -52,6 +53,15 @@ const MEMBER_SEAT_AFTER = 10 * MINUTE; // full group: a newcomer replaces somebo
 // Actions that write to storage have their own, much smaller budget per connection.
 const ACTION_BURST = 20;
 const ACTIONS_PER_SECOND = 0.2;
+
+// Votes for future games. Only these ids exist; the texts are in js/wishes.js. Keep both lists in step.
+const WISH_IDS = new Set([
+  'battle-royale', 'kart-race', 'tower-defense', 'saboteur', 'street-soccer', 'mini-golf', 'pool-hall', 'poker-night',
+  'quiz-night', 'map-guess', 'coop-escape', 'artillery', 'blast-maze', 'horde-night', 'darts', 'sudoku',
+]);
+const WISH_CACHE = 30 * SECOND; // one answer per Worker instance, so most visitors never reach the Durable Object
+const WISH_BURST = 200;
+const WISH_WRITES_PER_SECOND = 0.25; // for all visitors together: about 20,000 a day, far below the free 100,000
 
 // Nobody has to see a write confirmed before they get the next message: waiting would hold back game traffic.
 const LAZY = { allowUnconfirmed: true };
@@ -179,14 +189,61 @@ async function createRoom(request, env) {
   return json({ error: 'busy' }, 503);
 }
 
+let wishCache = { at: 0, votes: null };
+
+/** GET: { votes: { id: count } }. The numbers are public and the same for everybody. */
+async function readWishes(env) {
+  if (!env.WISHES) return json({ error: 'off' }, 503);
+  const now = Date.now();
+  if (!wishCache.votes || now - wishCache.at >= WISH_CACHE) {
+    try {
+      wishCache = { at: now, votes: await env.WISHES.getByName('all').list() };
+    } catch {
+      // Daily limit or a restart: older numbers are better than none.
+      if (!wishCache.votes) return json({ error: 'busy' }, 503);
+    }
+  }
+  return json({ votes: wishCache.votes });
+}
+
+/** POST { device, idea, on }: one vote per device and idea, which can be taken back. */
+async function voteWish(request, env) {
+  if (!env.WISHES) return json({ error: 'off' }, 503);
+  if (!(await underLimit(env.WISH_LIMITER, request))) return json({ error: 'rate' }, 429);
+  if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'bad' }, 415);
+  const length = Number(request.headers.get('Content-Length'));
+  if (!(length > 0 && length <= 512)) return json({ error: 'bad' }, 413);
+  let body;
+  try {
+    body = (await request.json()) ?? {};
+  } catch {
+    return json({ error: 'bad' }, 400);
+  }
+  const { device, idea, on } = body;
+  if (typeof device !== 'string' || !SECRET_PATTERN.test(device)) return json({ error: 'bad' }, 400);
+  if (!WISH_IDS.has(idea) || typeof on !== 'boolean') return json({ error: 'bad' }, 400);
+  let result;
+  try {
+    result = await env.WISHES.getByName('all').vote(await sha256(device), idea, on);
+  } catch {
+    return json({ error: 'busy' }, 503);
+  }
+  if (!result) return json({ error: 'rate' }, 429);
+  wishCache = { at: Date.now(), votes: result };
+  return json({ votes: result });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    // Browsers send no Origin with a plain GET to the own site, and these numbers are no secret.
+    if (url.pathname === '/api/wishes' && request.method === 'GET') return readWishes(env);
     if (!isSameOrigin(request, url)) return json({ error: 'origin' }, 403);
 
     if (url.pathname === '/api/rooms' && request.method === 'POST') return createRoom(request, env);
     if (url.pathname === '/api/groups' && request.method === 'POST') return createGroup(request, env);
+    if (url.pathname === '/api/wishes' && request.method === 'POST') return voteWish(request, env);
 
     const match = ROOM_PATH.exec(url.pathname) || GROUP_PATH.exec(url.pathname);
     if (match && request.method === 'GET') {
@@ -1022,5 +1079,42 @@ class Group {
     else due.push(Math.max(...data.members.map((m) => m.awaySince ?? now)) + GROUP_MAX_IDLE);
     for (const time of [this.leadDue(), this.roundDue()]) if (time !== null) due.push(time);
     await hub.wakeAt(Math.min(...due));
+  }
+}
+
+/** One object for the whole site: which device wants which idea, and a running count per idea. */
+export class Wishes extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.tokens = WISH_BURST;
+    this.refilledAt = Date.now();
+    this.sql.exec('CREATE TABLE IF NOT EXISTS votes (device TEXT NOT NULL, idea TEXT NOT NULL, PRIMARY KEY (device, idea)) WITHOUT ROWID');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS counts (idea TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID');
+    // Counted on the fly, so waking up reads a handful of rows and not every vote.
+    this.counts = new Map(this.sql.exec('SELECT idea, n FROM counts').toArray().map((row) => [row.idea, row.n]));
+  }
+
+  list() {
+    return Object.fromEntries([...WISH_IDS].map((id) => [id, this.counts.get(id) ?? 0]));
+  }
+
+  /** Returns the new counts, or null if too much is being written. Repeating a vote changes nothing. */
+  vote(device, idea, on) {
+    const now = Date.now();
+    this.tokens = Math.min(WISH_BURST, this.tokens + ((now - this.refilledAt) / SECOND) * WISH_WRITES_PER_SECOND);
+    this.refilledAt = now;
+    if (this.tokens < 1) return null;
+    const known = this.sql.exec('SELECT 1 FROM votes WHERE device = ? AND idea = ?', device, idea).toArray().length > 0;
+    if (known === on) return this.list();
+    this.tokens -= 1;
+    const count = Math.max(0, (this.counts.get(idea) ?? 0) + (on ? 1 : -1));
+    this.ctx.storage.transactionSync(() => {
+      if (on) this.sql.exec('INSERT INTO votes (device, idea) VALUES (?, ?)', device, idea);
+      else this.sql.exec('DELETE FROM votes WHERE device = ? AND idea = ?', device, idea);
+      this.sql.exec('INSERT INTO counts (idea, n) VALUES (?, ?) ON CONFLICT (idea) DO UPDATE SET n = excluded.n', idea, count);
+    });
+    this.counts.set(idea, count);
+    return this.list();
   }
 }

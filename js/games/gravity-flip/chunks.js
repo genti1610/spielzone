@@ -1,5 +1,5 @@
 // Building blocks of all courses. Eight rows from ceiling to floor, one character per block.
-//   # block   ^ v spike on the floor / ceiling   o coin   S big star coin   O ring (one flip in mid-air)
+//   # block   ^ v spike on the floor / ceiling   o coin   S diamond   O ring (one flip in mid-air)
 //   A block that is there until the switch, B block that appears with it, s switch, j trampoline (flips you)
 //   > faster   < slower   = normal pace (the whole column)
 // m: things that move (position depends on how far the runner is, so every attempt is the same)
@@ -508,37 +508,37 @@ export function mirrored(c) {
 export const chunk = (name) => (name[0] === '!' ? mirrored(CHUNKS[name.slice(1)]) : CHUNKS[name]);
 
 export const WORLDS = [
-  { name: 'Bauklotzhausen', text: 'Boden, Decke und was dazwischen steht' },
-  { name: 'Schalterwerk', text: 'Schalter, Lifte und Stampfer' },
-  { name: 'Windmühlental', text: 'Hier zieht die Schwerkraft, wohin sie will' },
-  { name: 'Zirkus Kopfstand', text: 'Zu zweit, schnell und alles auf einmal' },
+  { name: 'Halle', text: 'Boden, Decke und was dazwischen steht' },
+  { name: 'Maschinenraum', text: 'Schalter, Aufzüge und Stampfer' },
+  { name: 'Strömung', text: 'Die Schwerkraft zieht, wohin sie will' },
+  { name: 'Spiegelsaal', text: 'Zu zweit, schnell und alles auf einmal' },
 ];
-// v: blocks per second. | marks a flag to continue from.
+// v: blocks per second. | marks a checkpoint to continue from.
 export const LEVELS = [
-  { n: 'Erster Kopfstand', v: 7, c: 'start luecke !luecke stacheln | !stacheln luecken stufe !luecke' },
-  { n: 'Treppenwitz', v: 7.3, c: 'start stufe treppe slalom | !treppe luecken stacheln tore' },
+  { n: 'Erster Flip', v: 7, c: 'start luecke !luecke stacheln | !stacheln luecken stufe !luecke' },
+  { n: 'Stufen', v: 7.3, c: 'start stufe treppe slalom | !treppe luecken stacheln tore' },
   { n: 'Zickzack', v: 7.6, c: 'start slalom luecken !slalom | tore !stufe slalom lochblech' },
-  { n: 'Tor auf, Tor zu', v: 7.8, c: 'start tore brett !tore | gang zahn tore !brett' },
-  { n: 'Kugelbahn', v: 8, c: 'start kugeln zahn !kugeln | tore kugelhagel !slalom kugeln' },
-  { n: 'Der goldene Ring', v: 8, c: 'start ring !zahn sandwich | !ring zacken ring lochblech' },
-  { n: 'Schalter an', v: 8, c: 'start schalter slalom !schalter | tore schalter kugelhagel !schalter' },
-  { n: 'Aufzug fährt', v: 8, c: 'start lift zahn schalter | !lift tore lifte !lift' },
-  { n: 'Weichensteller', v: 8.2, c: 'start weiche zacken !weiche | bruecke !kugeln weiche !bruecke' },
+  { n: 'Tore', v: 7.8, c: 'start tore brett !tore | gang zahn tore !brett' },
+  { n: 'Rollende Kugeln', v: 8, c: 'start kugeln zahn !kugeln | tore kugelhagel !slalom kugeln' },
+  { n: 'Luftring', v: 8, c: 'start ring !zahn sandwich | !ring zacken ring lochblech' },
+  { n: 'Schalter', v: 8, c: 'start schalter slalom !schalter | tore schalter kugelhagel !schalter' },
+  { n: 'Aufzüge', v: 8, c: 'start lift zahn schalter | !lift tore lifte !lift' },
+  { n: 'Weichen', v: 8.2, c: 'start weiche zacken !weiche | bruecke !kugeln weiche !bruecke' },
   { n: 'Stampfwerk', v: 8.3, c: 'start stampfer slalom presse | !lift stempelreihe brett !stampfer' },
-  { n: 'Doppelt geschaltet', v: 8.4, c: 'start doppelschalter lifte schachbrett | weiche !stampfer !doppelschalter bruecke' },
-  { n: 'Presswerk', v: 8.6, c: 'start presse !schalter zahn stempelreihe | schaltlift !presse schachbrett !schaltlift' },
-  { n: 'Nach oben fallen', v: 8.4, c: 'start hoch lochblech !hoch | sprung !zacken hoch !sprung' },
-  { n: 'Federleicht', v: 8.4, c: 'start leicht tore schweben | luftschaukel !hoch leicht !schweben' },
-  { n: 'Trampolin', v: 8.6, c: 'start trampolin !zahn !trampolin kugelhagel | pingpong sprung !pingpong zacken trampolin' },
-  { n: 'Talfahrt', v: 8.6, c: 'start sturz zacken steig lochblech | !sturz !steig sprung kugelhagel sturz' },
-  { n: 'Bleifüße', v: 8.8, c: 'start schwer sperre zahn !schwer | steig !sperre kriechgang schwer' },
-  { n: 'Quirlwind', v: 8.8, c: 'start quirl sturz muehle | !quirl luftschaukel !muehle schweben' },
-  { n: 'Zwei Köpfe', v: 8.8, c: 'start zwilling lochblech !zwilling | zwillingstor zacken zwillingslauf !zwillingslift' },
+  { n: 'Doppelschaltung', v: 8.4, c: 'start doppelschalter lifte schachbrett | weiche !stampfer !doppelschalter bruecke' },
+  { n: 'Presse', v: 8.6, c: 'start presse !schalter zahn stempelreihe | schaltlift !presse schachbrett !schaltlift' },
+  { n: 'Freier Fall', v: 8.4, c: 'start hoch lochblech !hoch | sprung !zacken hoch !sprung' },
+  { n: 'Schwerelos', v: 8.4, c: 'start leicht tore schweben | luftschaukel !hoch leicht !schweben' },
+  { n: 'Rebound', v: 8.6, c: 'start trampolin !zahn !trampolin kugelhagel | pingpong sprung !pingpong zacken trampolin' },
+  { n: 'Gefälle', v: 8.6, c: 'start sturz zacken steig lochblech | !sturz !steig sprung kugelhagel sturz' },
+  { n: 'Bleischwer', v: 8.8, c: 'start schwer sperre zahn !schwer | steig !sperre kriechgang schwer' },
+  { n: 'Rotoren', v: 8.8, c: 'start quirl sturz muehle | !quirl luftschaukel !muehle schweben' },
+  { n: 'Doppelgänger', v: 8.8, c: 'start zwilling lochblech !zwilling | zwillingstor zacken zwillingslauf !zwillingslift' },
   { n: 'Vollgas', v: 9, c: 'start schnell lochblech !schnell zacken | langsam kriechgang schnell sandwich' },
-  { n: 'Ringkampf', v: 9, c: 'start ringe gang inseln | ring engpass !ringe kriechgang' },
-  { n: 'Hochseil', v: 9.2, c: 'start leiter inseln zwillingslift | engpass !leiter schaltlift !inseln' },
-  { n: 'Generalprobe', v: 9.4, c: 'start zacken presse sturz schachbrett | doppelschalter muehle !pingpong stempelreihe | zwillingslauf ringe !kriechgang' },
-  { n: 'Große Vorstellung', v: 9.7, c: 'start finale luftschaukel !weiche inseln | !finale zwillingslauf stempelreihe lifte | kugelhagel engpass !ringe kriechgang finale' },
+  { n: 'Ringfolge', v: 9, c: 'start ringe gang inseln | ring engpass !ringe kriechgang' },
+  { n: 'Drahtseil', v: 9.2, c: 'start leiter inseln zwillingslift | engpass !leiter schaltlift !inseln' },
+  { n: 'Grenzlast', v: 9.4, c: 'start zacken presse sturz schachbrett | doppelschalter muehle !pingpong stempelreihe | zwillingslauf ringe !kriechgang' },
+  { n: 'Finale', v: 9.7, c: 'start finale luftschaukel !weiche inseln | !finale zwillingslauf stempelreihe lifte | kugelhagel engpass !ringe kriechgang finale' },
 ];
 /** Coins for the second star: 65 % of what one run can collect (measured by the test). */
 export const COINS = [18, 23, 26, 23, 25, 21, 15, 18, 23, 17, 20, 15, 19, 22, 17, 21, 15, 12, 6, 10, 10, 12, 12, 17];
