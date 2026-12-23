@@ -1,13 +1,14 @@
-// Records the hover previews from real gameplay. Test server must run on http://localhost:8787 (dev.html).
+// Records the hover previews from real gameplay. First copy docs/tools/dev.html and dev-client.js to the project folder (git ignores them there) and run
+// `npx wrangler dev --port 8787`.
 //   node docs/previews/record.mjs <id…|all> [--draft] [--probe] [--out dir] [--lib path/to/lib.mjs]
 // --probe: one picture and the DOM outline right before the recording. --draft: writes only to --out, not to assets/.
 // What is recorded is described per game in clips.mjs. Every clip dissolves into its own beginning, so it loops.
-import fs from 'node:fs'; import path from 'node:path'; import { execFileSync, spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync, spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { clips } from './clips.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, '../..');
 const a = process.argv.slice(2); const opt = (n, d) => { const i = a.indexOf('--' + n); return i < 0 ? d : a.splice(i, 2)[1]; };
-const work = path.resolve(opt('out', '/private/tmp/claude-501/s/972044269080/scratchpad/clips'));
-const { withBrowser } = await import(opt('lib', '/private/tmp/claude-501/s/972044269080/scratchpad/tools/lib.mjs'));
+const work = path.resolve(opt('out', path.join(os.tmpdir(), 'spielzone-clips')));
+const { withBrowser } = await import(opt('lib', '../tools/browser.mjs'));
 process.setMaxListeners(40);
 const draft = a.includes('--draft'), probe = a.includes('--probe');
 let ids = a.filter((x) => !x.startsWith('--')); if (ids.includes('all')) ids = Object.keys(clips);

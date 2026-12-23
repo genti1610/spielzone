@@ -27,6 +27,7 @@ export const games = [
     online: { min: 2, max: 8, mode: 'game' },
     load: () => import('./kistenkampf.js').then((m) => m.mountKistenkampf),
     coverSvg: covers.kistenkampf,
+    preview: 'assets/previews/kistenkampf.mp4',
   },
   {
     id: 'chess-royal',
@@ -40,6 +41,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./chess-royal.js').then((m) => m.mountChessRoyal),
     coverSvg: covers.chessRoyal,
+    preview: 'assets/previews/chess-royal.mp4',
   },
   {
     id: 'rasterbau',
@@ -53,6 +55,7 @@ export const games = [
     online: RACE,
     load: () => import('./rasterbau.js').then((m) => m.mountRasterbau),
     coverSvg: covers.rasterbau,
+    preview: 'assets/previews/rasterbau.mp4',
   },
   {
     id: 'word-agents',
@@ -66,6 +69,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./word-agents.js').then((m) => m.mountWordAgents),
     coverSvg: covers.wordAgents,
+    preview: 'assets/previews/word-agents.mp4',
   },
   {
     id: 'scribble',
@@ -79,6 +83,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./scribble.js').then((m) => m.mountScribble),
     coverSvg: covers.scribble,
+    preview: 'assets/previews/scribble.mp4',
   },
   {
     id: 'stadt-land',
@@ -92,6 +97,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./stadt-land.js').then((m) => m.mountStadtLand),
     coverSvg: covers.stadtLand,
+    preview: 'assets/previews/stadt-land.mp4',
   },
   {
     id: 'stapelwerk',
@@ -105,6 +111,7 @@ export const games = [
     online: { min: 2, max: 6, mode: 'game' },
     load: () => import('./stapelwerk.js').then((m) => m.mountStapelwerk),
     coverSvg: covers.stapelwerk,
+    preview: 'assets/previews/stapelwerk.mp4',
   },
   {
     id: 'schlangenrevier',
@@ -118,6 +125,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./schlangenrevier.js').then((m) => m.mountSchlangenrevier),
     coverSvg: covers.schlangenrevier,
+    preview: 'assets/previews/schlangenrevier.mp4',
   },
   {
     id: 'snake',
@@ -131,6 +139,7 @@ export const games = [
     online: { min: 2, max: 8, mode: 'game' },
     load: () => import('./snake.js').then((m) => m.mountSnake),
     coverSvg: covers.snakeLab,
+    preview: 'assets/previews/snake.mp4',
   },
   {
     id: 'zellkampf',
@@ -144,6 +153,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./zellkampf.js').then((m) => m.mountZellkampf),
     coverSvg: covers.zellkampf,
+    preview: 'assets/previews/zellkampf.mp4',
   },
   {
     id: 'kartensturm',
@@ -157,6 +167,7 @@ export const games = [
     online: { min: 2, max: 6, mode: 'game' },
     load: () => import('./kartensturm.js').then((m) => m.mountKartensturm),
     coverSvg: covers.kartensturm,
+    preview: 'assets/previews/kartensturm.mp4',
   },
   {
     id: 'mietkoenig',
@@ -170,6 +181,7 @@ export const games = [
     controls: 'Alles per Klick oder Tippen · Leertaste: Hauptaktion oder Animation überspringen',
     online: { min: 2, max: 6, mode: 'game' },
     load: () => import('./mietkoenig/index.js').then((m) => m.mountMietkoenig),
+    preview: 'assets/previews/mietkoenig.mp4',
   },
   {
     id: 'schiffe-versenken',
@@ -182,6 +194,7 @@ export const games = [
     controls: 'Schiffe ziehen, Antippen dreht · Feld anklicken schießt · Pfeiltasten und Leertaste',
     online: { min: 2, max: 2, mode: 'game' },
     load: () => import('./schiffe-versenken.js').then((m) => m.mountSchiffeVersenken),
+    preview: 'assets/previews/schiffe-versenken.mp4',
   },
   {
     id: 'ludo-club',
@@ -195,6 +208,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./ludo-club.js').then((m) => m.mountLudoClub),
     coverSvg: covers.ludoClub,
+    preview: 'assets/previews/ludo-club.mp4',
   },
   {
     id: 'wuestensprint',
@@ -208,6 +222,7 @@ export const games = [
     online: RACE,
     load: () => import('./wuestensprint.js').then((m) => m.mountWuestensprint),
     coverSvg: covers.wuestensprint,
+    preview: 'assets/previews/wuestensprint.mp4',
   },
   {
     id: 'gravity-flip',
@@ -221,6 +236,7 @@ export const games = [
     online: RACE,
     load: () => import('./gravity-flip.js').then((m) => m.mountGravityFlip),
     coverSvg: covers.gravityFlip,
+    preview: 'assets/previews/gravity-flip.mp4',
   },
   {
     id: 'neon-drift',
@@ -234,6 +250,7 @@ export const games = [
     online: RACE,
     load: () => import('./neon-drift.js').then((m) => m.mountNeonDrift),
     coverSvg: covers.neonDrift,
+    preview: 'assets/previews/neon-drift.mp4',
   },
   {
     id: 'prism-break',
@@ -247,6 +264,7 @@ export const games = [
     online: RACE,
     load: () => import('./prism-break.js').then((m) => m.mountPrismBreak),
     coverSvg: covers.prismBreak,
+    preview: 'assets/previews/prism-break.mp4',
   },
   {
     id: 'orbit-guard',
@@ -260,6 +278,7 @@ export const games = [
     online: RACE,
     load: () => import('./orbit-guard.js').then((m) => m.mountOrbitGuard),
     coverSvg: covers.orbitGuard,
+    preview: 'assets/previews/orbit-guard.mp4',
   },
   {
     id: 'cyber-duel',
@@ -273,6 +292,7 @@ export const games = [
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./cyber-duel.js').then((m) => m.mountCyberDuel),
     coverSvg: covers.cyberDuel,
+    preview: 'assets/previews/cyber-duel.mp4',
   },
   {
     id: 'signalfolge',
@@ -286,5 +306,6 @@ export const games = [
     online: RACE,
     load: () => import('./signalfolge.js').then((m) => m.mountSignalfolge),
     coverSvg: covers.signalfolge,
+    preview: 'assets/previews/signalfolge.mp4',
   },
 ];

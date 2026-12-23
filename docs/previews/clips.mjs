@@ -255,7 +255,7 @@ export const clips = {
   },
   'gravity-flip': {
     m: 'gravity-flip.js', fn: 'mountGravityFlip',
-    css: '.gf > :not(.gf-stage)', crop: [840, 525, 60, 88],
+    css: '.gf > :not(.gf-stage)', crop: [840, 525, 0, 88],
     async play(h) { await h.js(() => { const d = window.__game.debug; d.play(20); d.auto(); }); await h.wait(9000); },
   },
   'neon-drift': {

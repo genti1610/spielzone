@@ -50,15 +50,12 @@ Der Gruppenmodus (anderer Agent) reicht nur Teilnehmer bis `online.max` durch un
 
 ## Testen
 
-- Testserver läuft: `http://localhost:8787` (liefert dein Arbeitsverzeichnis direkt aus, inkl. `/api`). NICHT beenden,
-  keinen zweiten starten (Ausnahme: Gruppenmodus-Agent, eigener Port und eigenes `--persist-to`).
+- Testserver: `npx wrangler dev --port 8787`. Für `/dev` vorher `docs/tools/dev.html` und `docs/tools/dev-client.js` in den
+  Projektordner kopieren (git ignoriert sie dort).
 - Einzelspiel ohne Portal: `http://localhost:8787/dev?m=ludo-club.js&fn=mountLudoClub`. Online: `&online=host&n=2&name=A`,
   Code steht in `window.__code`; Gäste: `&online=CODE&name=B`. Danach `window.__game`, `__score`, `__net`.
-- Browser NUR über `/private/tmp/claude-501/s/972044269080/scratchpad/tools/`:
-  `node shot.mjs <url> <out.png> [--mobile] [--wait ms] [--js "code"]` oder eigene Skripte mit
-  `import { withBrowser } from '…/tools/lib.mjs'` (höchstens 2 Browser gleichzeitig auf dem Rechner, 8 GB RAM; deshalb
-  Skripte unter ca. 60 s halten, mehrere Fälle in einem Browserlauf bündeln). `context.close()` nicht vergessen.
-- Eigene Testskripte und Bilder nach `/private/tmp/claude-501/s/972044269080/scratchpad/<dein-name>/`, nicht ins Repo.
+- Browser über `import { withBrowser } from 'docs/tools/browser.mjs'`, höchstens 2 gleichzeitig (8 GB RAM).
+- Eigene Testskripte und Bilder nicht ins Repo.
 - Screenshots selbst mit Read ansehen und kritisch beurteilen: Desktop, Handy hochkant, Start, mitten im Spiel, Ende.
   Sieht es noch generisch oder unfertig aus, weiterarbeiten.
 
