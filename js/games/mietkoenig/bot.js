@@ -1,16 +1,17 @@
-// Computergegner für Mietkönig. chooseAction() ist rein und nutzt nur, was auch am Tisch offen liegt.
+// Computergegner für Skyline Tycoon. chooseAction() ist rein und nutzt nur, was auch am Tisch offen liegt.
 //   leicht  kauft fast alles, baut ohne Rücklage, beurteilt Tauschgeschäfte nur nach dem aufgedruckten Preis
-//   mittel  hält Reserve, baut auf vollständigen Gruppen, kennt den Wert der letzten fehlenden Straße
-//   schwer  rechnet mit Landehäufigkeit, Mietertrag und Häuservorrat, bietet bis zum echten Wert und fädelt Tausch ein
-import { SPACES, GROUPS } from "./data.js";
-import { legal, checkTrade, groupOwned, maxRaise, propsOf, rentFor } from "./engine.js";
+//   mittel  hält Reserve, baut auf vollständigen Gruppen, kennt den Wert des letzten fehlenden Grundstücks
+//   schwer  rechnet mit Landehäufigkeit, Mietertrag und Gebäudevorrat, bietet bis zum echten Wert und fädelt Tausch ein
+import { SPACES, SIZE, GROUPS } from "./data.js";
+import { legal, checkTrade, groupOwned, loanFee, maxRaise, propsOf, rentFor, taxFor, tradesTo, BID_STEP } from "./engine.js";
 
-// Wie oft ein Zug auf dem Feld endet, in Prozent (Gefängnis, Karten und Pasch eingerechnet).
+// Wie oft ein Zug auf dem Feld endet, in Prozent (Prüfamt, Karten und Pasch eingerechnet).
 const VISITS = [
-  3.1, 2.13, 1.88, 2.16, 2.33, 2.96, 2.26, 0.87, 2.32, 2.3, 2.27, 2.7, 2.6, 2.37, 2.46, 2.92, 2.79, 2.59, 2.94, 3.09,
-  2.88, 2.84, 1.05, 2.74, 3.19, 3.06, 2.71, 2.68, 2.81, 2.59, 0, 2.68, 2.62, 2.37, 2.5, 2.43, 0.87, 2.19, 2.18, 2.63,
+  2.83, 2.88, 2.5, 2.54, 2.71, 2.49, 2.47, 2.65, 2.44, 6.33, 2.38, 2.56, 3.01, 2.75, 2.77, 3.0, 3.05, 3.07,
+  2.96, 2.98, 2.83, 3.3, 3.07, 2.69, 2.75, 2.81, 3.24, 0.0, 2.89, 2.8, 2.86, 2.59, 2.49, 2.44, 2.5, 2.39,
 ];
-const STREET_GROUPS = Object.keys(GROUPS).filter((key) => GROUPS[key].spaces.length !== 4 && key !== "werk");
+const isStreet = (i) => SPACES[i].type === "street";
+const STREET_GROUPS = Object.keys(GROUPS).filter((key) => isStreet(GROUPS[key].spaces[0]));
 
 const rivalsOf = (s, me) => s.order.filter((pid) => pid !== me && !s.players[pid].out);
 const sum = (list, fn) => list.reduce((total, item) => total + fn(item), 0);
@@ -31,7 +32,7 @@ function whim(s, me, salt) {
 function position(s, me) {
   const player = s.players[me];
   const rivals = rivalsOf(s, me).length || 1;
-  const visits = 0.0118 * rivals * (42 / Math.sqrt(rivals)); // erwartete Besuche je Prozentpunkt über die Restpartie
+  const visits = 0.0118 * rivals * (38 / Math.sqrt(rivals)); // erwartete Besuche je Prozentpunkt über die Restpartie
   let value = player.money + player.jailCards.length * 35;
   if (player.money < 150) value -= (150 - player.money) * 0.6;
   let budget = Math.max(0, player.money - 80) + 350;
@@ -41,7 +42,7 @@ function position(s, me) {
     const space = SPACES[i];
     value += space.price * (prop.mortgaged ? 0.38 : 0.8);
     if (space.type !== "street") {
-      if (!prop.mortgaged) value += visits * VISITS[i] * rentFor(s, i, 7) * 0.8;
+      if (!prop.mortgaged) value += visits * VISITS[i] * rentFor(s, i, 7) * 0.8 + (prop.houses ? space.house * 0.5 : 0);
     } else if (!groupOwned(s, me, space.group)) {
       value += visits * VISITS[i] * space.rent[0];
       const { spaces } = GROUPS[space.group];
@@ -78,7 +79,7 @@ function sketch(s) {
   for (const pid of s.order) players[pid] = { ...s.players[pid], jailCards: [...s.players[pid].jailCards] };
   const props = {};
   for (const key in s.props) props[key] = { ...s.props[key] };
-  return { order: s.order, rules: s.rules, players, props };
+  return { order: s.order, rules: s.rules, market: null, players, props };
 }
 
 function afterTrade(s, from, to, give, take) {
@@ -88,7 +89,7 @@ function afterTrade(s, from, to, give, take) {
     h.players[b].money += side.money;
     for (const i of side.props) {
       h.props[i].owner = b;
-      if (h.props[i].mortgaged) h.players[b].money -= Math.ceil(SPACES[i].mortgage / 10);
+      if (h.props[i].mortgaged) h.players[b].money -= loanFee(i);
     }
     h.players[b].jailCards.push(...h.players[a].jailCards.splice(0, side.jailCards));
   };
@@ -160,19 +161,22 @@ function likely(s, other, me, give, take) {
   return bot === "mittel" || tradeScore(s, other, me, give, take).score >= 30;
 }
 
-function answerTrade(s, me, kind, can) {
-  const { trade } = s;
+function answerTrade(s, me, kind, can, trade) {
+  const accept = (can.acceptTrade || []).find((entry) => entry.id === trade.id);
   // Aus meiner Sicht: ich gebe, was verlangt wird, und bekomme, was geboten wird.
-  if (can.acceptTrade && wantsTrade(s, me, kind, trade.from, trade.take, trade.give)) return can.acceptTrade[0];
-  if (kind === "schwer" && !s.players[trade.from].bot && can.offerTrade && !s.offers[me] && trade.take.props.length) {
+  if (accept && wantsTrade(s, me, kind, trade.from, trade.take, trade.give)) return accept;
+  // Menschen bekommen statt eines Neins möglichst eine Zahl, bei der es klappen würde.
+  if (kind !== "leicht" && !s.players[trade.from].bot && can.offerTrade && (s.offers[me] || 0) < 4 && trade.take.props.length) {
     for (const extra of [25, 50, 100, 150, 200, 300, 400, 600]) {
-      const take = { ...trade.give, money: trade.give.money + extra };
-      const offer = { type: "offerTrade", to: trade.from, give: trade.take, take };
+      const paid = Math.min(extra, trade.take.money);
+      const give = { ...trade.take, money: trade.take.money - paid };
+      const take = { ...trade.give, money: trade.give.money + extra - paid };
+      const offer = { type: "offerTrade", to: trade.from, give, take };
       if (!checkTrade(s, me, offer).ok) break;
-      if (wantsTrade(s, me, kind, trade.from, trade.take, take)) return offer;
+      if (wantsTrade(s, me, kind, trade.from, give, take)) return offer;
     }
   }
-  return can.rejectTrade[0];
+  return can.rejectTrade.find((entry) => entry.id === trade.id);
 }
 
 // Schon abgelehnt? Dann erst nach einigen Runden wieder um dieselben Felder bitten, mit jedem Nein doppelt so lang.
@@ -185,7 +189,7 @@ function refused(s, me, to, props) {
 }
 
 const freeProps = (s, pid) =>
-  propsOf(s, pid).filter((i) => SPACES[i].type !== "street" || GROUPS[SPACES[i].group].spaces.every((n) => !s.props[n] || !s.props[n].houses));
+  propsOf(s, pid).filter((i) => !isStreet(i) ? !s.props[i].houses : GROUPS[SPACES[i].group].spaces.every((n) => !s.props[n] || !s.props[n].houses));
 
 function proposeTrade(s, me, kind) {
   if ((s.offers[me] || 0) >= (kind === "schwer" ? 2 : 1)) return null;
@@ -193,6 +197,7 @@ function proposeTrade(s, me, kind) {
   const { money } = s.players[me];
   let best = null;
   for (const other of rivalsOf(s, me)) {
+    if (s.trades.some((trade) => [trade.from, trade.to].includes(me) && [trade.from, trade.to].includes(other))) continue;
     const theirs = freeProps(s, other);
     for (const group of [...STREET_GROUPS, "bahnhof"]) {
       const { spaces } = GROUPS[group];
@@ -283,8 +288,9 @@ const refusedSale = (s, me, to, i) =>
 function danger(s, me) {
   let worst = 0;
   for (let steps = 2; steps <= 12; steps += 1) {
-    const i = (s.players[me].pos + steps) % 40;
+    const i = (s.players[me].pos + steps) % SIZE;
     const prop = s.props[i];
+    if (SPACES[i].type === "tax") worst = Math.max(worst, taxFor(s, me, i) * 0.8);
     if (!prop || prop.owner === me) continue;
     const odds = (6 - Math.abs(7 - steps)) / 36;
     worst = Math.max(worst, rentFor(s, i, steps) * Math.min(1, odds * 7));
@@ -306,6 +312,7 @@ function raiseCash(s, me, kind, can) {
   if (kind === "leicht") return sales[0] || mortgages[0] || null;
   const lost = (entry) => {
     const { space, refund } = entry;
+    if (entry.type === "sell" && !isStreet(space)) return (VISITS[space] * rentFor(s, space, 7) * 0.5 + refund * 0.35) / refund;
     if (entry.type === "sell") {
       const drop = sum(Object.keys(entry.changes).map(Number), (i) => {
         const level = entry.changes[i] === 5 ? topLevel(s) + 1 : entry.changes[i];
@@ -315,7 +322,7 @@ function raiseCash(s, me, kind, can) {
     }
     const { group } = SPACES[space];
     const near = GROUPS[group].spaces.filter((i) => s.props[i] && s.props[i].owner === me).length;
-    const whole = groupOwned(s, me, group) && SPACES[space].type === "street";
+    const whole = groupOwned(s, me, group) && isStreet(space);
     return (VISITS[space] * rentFor(s, space, 7) + (whole ? 400 : near > 1 ? 40 : 0)) / refund;
   };
   if (kind === "mittel" && mortgages.length) {
@@ -385,7 +392,7 @@ function decideBid(s, me, kind, can) {
   if (auction.by === me && auction.kind !== "space") limit = Math.max(limit, bid.min);
   limit = Math.floor(limit);
   if (limit < bid.min) return can.pass[0];
-  const step = kind === "schwer" ? 5 : 10;
+  const step = kind === "schwer" ? BID_STEP : BID_STEP * 2;
   const jump = auction.high === 0 && kind !== "leicht" ? Math.floor(limit * 0.3) : auction.high + step;
   const amount = Math.max(bid.min, Math.min(limit, jump));
   return spot === undefined ? { type: "bid", amount } : { type: "bid", amount, space: spot };
@@ -403,12 +410,14 @@ function decideBuild(s, me, kind, can) {
   if (kind === "leicht") return whim(s, me, 5) > 0.35 ? payable[Math.floor(whim(s, me, 6) * payable.length)] : null;
   if (kind === "mittel") return payable.reduce((a, b) => (SPACES[b.space].price > SPACES[a.space].price ? b : a));
   const rivalNeeds = rivalsOf(s, me).some((pid) => STREET_GROUPS.some((group) => groupOwned(s, pid, group)));
-  const rate = (entry) => (VISITS[entry.space] * (SPACES[entry.space].rent[entry.houses] - rentFor(s, entry.space, 7))) / entry.cost;
+  // Beim Ausbau von Knoten und Versorgern verdoppelt sich die Miete, die Differenz ist also die jetzige Miete.
+  const rate = ({ space, houses, cost }) => (VISITS[space] * (isStreet(space) ? SPACES[space].rent[houses] - rentFor(s, space, 7) : rentFor(s, space, 7))) / cost;
   let best = null;
   for (const entry of payable) {
     // Vier Häuser stehen lassen, solange das anderen den Nachschub abdreht.
     if (entry.houses === 5 && rivalNeeds && s.bank.houses < 8 && money < 1500) continue;
     const level = levelOf(s, entry.space);
+    if (!isStreet(entry.space) && (rate(entry) < 1.1 || money - entry.cost < keep + 200)) continue;
     if (level >= 3 && money - entry.cost < keep + 150) continue;
     if (!best || rate(entry) > rate(best)) best = entry;
   }
@@ -422,7 +431,7 @@ function manage(s, me, kind, can) {
 
   if (kind === "schwer") {
     // Unwichtiges beleihen, um eine eigene Gruppe rasch auf drei Häuser zu bringen.
-    const next = (can.build || []).concat(openBuilds(s, me)).find((entry) => levelOf(s, entry.space) < 3);
+    const next = (can.build || []).filter((entry) => isStreet(entry.space)).concat(openBuilds(s, me)).find((entry) => levelOf(s, entry.space) < 3);
     const keep = reserve(s, me, kind);
     if (next && money - next.cost < keep) {
       const spare = (can.mortgage || []).filter(({ space }) => !groupOwned(s, me, SPACES[space].group)
@@ -431,14 +440,14 @@ function manage(s, me, kind, can) {
     }
   }
 
-  if (can.offerTrade && s.current === me) {
+  if (can.offerTrade && s.current === me && s.phase !== "debt") {
     const offer = proposeTrade(s, me, kind);
     if (offer) return offer;
   }
 
   const lifts = can.unmortgage || [];
   if (lifts.length && kind !== "leicht") {
-    const urgent = lifts.find((entry) => SPACES[entry.space].type === "street" && groupOwned(s, me, SPACES[entry.space].group));
+    const urgent = lifts.find((entry) => isStreet(entry.space) && groupOwned(s, me, SPACES[entry.space].group));
     if (urgent && money - urgent.cost >= reserve(s, me, kind)) return urgent;
     const rich = lifts.reduce((a, b) => (rentLifted(s, b.space) / b.cost > rentLifted(s, a.space) / a.cost ? b : a));
     if (money - rich.cost >= reserve(s, me, kind) + 350) return rich;
@@ -479,8 +488,8 @@ export function chooseAction(state, playerId) {
   const can = {};
   for (const entry of legal(s, playerId)) (can[entry.type] = can[entry.type] || []).push(entry);
 
-  if (can.rejectTrade) return answerTrade(s, playerId, kind, can);
-  if (can.cancelTrade) return can.cancelTrade[0];
+  const [trade] = tradesTo(s, playerId);
+  if (trade) return answerTrade(s, playerId, kind, can, trade);
   if (can.ackCard) return can.ackCard[0];
   if (can.pass) return decideBid(s, playerId, kind, can);
   if (can.decline) return decideBuy(s, playerId, kind, can);

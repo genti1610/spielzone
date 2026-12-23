@@ -1,25 +1,30 @@
-// Mietkönig: Einbau ins Portal, Ablauf, Eingaben, Speichern und Online-Spiel.
+// Skyline Tycoon: Einbau ins Portal, Ablauf, Eingaben, Speichern und Online-Spiel.
 // Der Rechner (lokal oder der Host) hält den echten Stand T und rechnet mit engine.act. Alle anderen bekommen
-// Ereignisse plus Stand. S ist der gezeigte Stand, er läuft den Ereignissen beim Abspielen hinterher.
-import { SPACES, TOKENS, COLORS } from './data.js';
-import { createGame, act, legal, waitingFor, publicView, netWorth, checkTrade, endByTime, propsOf, DEFAULT_RULES } from './engine.js';
+// Ereignisse plus Stand. S ist der gezeigte Stand, er läuft den Ereignissen beim Abspielen hinterher. L ist der neueste
+// bekannte Stand: Bauen, Beleihen und Handeln rechnen immer mit L und gehen deshalb auch während fremder Züge.
+import { SPACES, GROUPS, TOKENS, COLORS } from './data.js';
+import { createGame, act, legal, waitingFor, tradesTo, publicView, netWorth, checkTrade, endByTime, propsOf, DEFAULT_RULES, BID_STEP } from './engine.js';
 import { chooseAction } from './bot.js';
 import { CSS } from './ui.css.js';
 import * as ui from './ui.js';
 
-const SPEICHER = 'mietkoenig_partie';
-const RUNDE = 'mietkoenig_runde';
-const OPTIONEN = 'mietkoenig_einstellungen';
-const TEMPO = { gemuetlich: 0.65, normal: 1, schnell: 2.2, sofort: 40 };
-const BOTNAMEN = ['Kaja', 'Ole', 'Frieda', 'Mats', 'Jette', 'Emil'];
+// Schlüssel mit Versionsnummer: Stände des früheren Regelwerks passen nicht mehr und werden nicht angefasst.
+const SPEICHER = 'mietkoenig_partie_2';
+const RUNDE = 'mietkoenig_runde_2';
+const OPTIONEN = 'mietkoenig_einstellungen_2';
+const TEMPO = { normal: 1, schnell: 2.2, sofort: 40 };
+const BOTNAMEN = ['Mara', 'Viktor', 'Ines', 'Samir', 'Lena', 'Noel'];
 const WEG_FRIST = 20000; // so lange wartet der Tisch auf eine getrennte Person
 const GEBOT_FRIST = 25000;
-const AKTIONEN = new Set(['roll', 'payJail', 'useJailCard', 'buy', 'decline', 'bid', 'pass', 'ackCard', 'build', 'sell', 'mortgage', 'unmortgage', 'offerTrade', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'payDebt', 'bankrupt', 'endTurn', 'resign']);
-const OHNE_VERSION = new Set(['bid', 'offerTrade', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'resign']); // prüft die Engine selbst
+const PROTOKOLL = 120;
+// Aktionen des Hauptablaufs gelten nur für den Schritt, in dem sie geklickt wurden (state.tick).
+const ABLAUF = new Set(['roll', 'payJail', 'useJailCard', 'buy', 'decline', 'bid', 'pass', 'ackCard', 'payDebt', 'bankrupt', 'endTurn']);
+const AKTIONEN = new Set([...ABLAUF, 'build', 'sell', 'mortgage', 'unmortgage', 'manage', 'offerTrade', 'acceptTrade', 'rejectTrade', 'cancelTrade', 'resign']);
+const ANTWORTEN = ['acceptTrade', 'rejectTrade'];
 
 // Haltezeit nach einem Ereignis, damit man es lesen kann (ms bei normalem Tempo)
-const HALT = { dice: 350, move: 260, jump: 200, rent: 750, tax: 750, buy: 500, build: 380, sell: 260, mortgage: 260, jail: 450, auctionStart: 900, bid: 420, pass: 260, auctionEnd: 1100, trade: 650, bankrupt: 1700, turn: 260, over: 900 };
-const DENKEN = { roll: 450, buy: 650, decline: 650, bid: 520, pass: 420, endTurn: 260, build: 320, offerTrade: 700, acceptTrade: 900, rejectTrade: 900, payDebt: 700 };
+const HALT = { dice: 220, move: 120, jump: 150, rent: 560, tax: 560, buy: 300, build: 160, sell: 120, mortgage: 100, jail: 300, auctionStart: 500, bid: 260, pass: 140, auctionEnd: 700, trade: 320, market: 900, mission: 900, bankrupt: 1200, turn: 60, over: 600 };
+const DENKEN = { roll: 240, buy: 380, bid: 300, endTurn: 160, payDebt: 380, handel: 800 };
 
 const lesen = (lager, key) => { try { return JSON.parse(lager().getItem(key)); } catch { return null; } };
 const schreiben = (lager, key, wert) => { try { if (wert === null) lager().removeItem(key); else lager().setItem(key, JSON.stringify(wert)); } catch { /* ohne Speicher geht nur das Weiterspielen verloren */ } };
@@ -45,10 +50,10 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   const online = Boolean(net);
   const host = online && net.isHost;
   const gast = online && !host;
-  const raumKey = online ? `mietkoenig_raum_${net.code || 'x'}` : '';
+  const raumKey = online ? `mietkoenig_raum2_${net.code || 'x'}` : '';
   const hostId = () => net.players().find((p) => p.isHost)?.id;
 
-  const opt = { tempo: 'normal', kamera: 'auto', autoende: false, ...lesen(lokal, OPTIONEN) };
+  const opt = { tempo: 'normal', autoende: false, flach: false, ...lesen(lokal, OPTIONEN) };
   if (!TEMPO[opt.tempo]) opt.tempo = 'normal';
 
   let modus = 'vor'; // 'vor' | 'spiel'
@@ -69,19 +74,24 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   let eilig = false; // laufende Ereignisse überspringen
   let vorspulen = false;
   let satz = '';
-  let frist = null; // { pid, rest }
+  let frist = null; // { pid, rest, tick }
   let gesperrt = 0; // Gast wartet auf Antwort
   let botZaehler = { zug: 0, n: 0 };
 
   let bogen = null;
   let bestaetigen = null;
   let entwurf = null; // Handel in Arbeit
-  let wartend = null; // Angebot, das rausgeht, sobald es erlaubt ist
+  let plan = { levels: {}, loans: {} }; // Bauplan in Arbeit
+  let filter = 'alle';
+  let gegen = null; // Gegenangebot, das sich gleich von selbst zeigt
+  let autoBis = null; // Automatik in der Versteigerung bis zu diesem Betrag
+  let letzteHand = null; // am geteilten Gerät: wer zuletzt dran war
   let gebot = '';
   let gebotFeld = null;
   let endeGezeigt = false;
   let platzOffen = null;
   let regelnAuf = false;
+  let leuteAuf = false;
   let bilder = null;
   let gehoert = 0;
 
@@ -100,25 +110,27 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   root.tabIndex = -1;
   root.innerHTML = `<style>${CSS}</style>
     <div class="mk-board"></div>
-    <h2 class="mk-sr">Mietkönig</h2>
-    <button type="button" class="mk-ort" data-tu="ort" data-k="ort" hidden></button>
     <div class="mk-buehne"></div>
+    <div class="mk-kamera" role="group" aria-label="Kamera" hidden></div>
     <div class="mk-spalte" hidden>
-      <div class="mk-spieler" role="group" aria-label="Spielerinnen und Spieler"></div>
-      <section class="mk-prot mk-papier" aria-label="Protokoll"><button type="button" class="mk-prot-kopf" data-tu="protauf" data-k="protauf" aria-expanded="true">Protokoll<span>einklappen</span></button><ul class="mk-prot-liste"></ul></section>
-      <section class="mk-aktion mk-papier" aria-label="Was jetzt geht"><div class="mk-lage"></div><div class="mk-tun"></div></section>
+      <div class="mk-kopf"><div class="mk-spieler" role="group" aria-label="Spielerinnen und Spieler"></div><div class="mk-markt"></div></div>
+      <div class="mk-fuss">
+        <section class="mk-prot" aria-label="Zugprotokoll"><ul class="mk-prot-liste" tabindex="0"></ul></section>
+        <div class="mk-eingang" role="region" aria-label="Eingegangene Angebote"></div>
+        <section class="mk-aktion" aria-label="Was jetzt geht"><div class="mk-lage"></div><div class="mk-tun"></div></section>
+        <nav class="mk-leiste" aria-label="Spiel"></nav>
+      </div>
     </div>
-    <div class="mk-tools" hidden></div>
-    <section class="mk-vor" aria-label="Vorbereitung"><div class="mk-vor-leib"></div><div class="mk-vor-fuss"></div></section>
-    <section class="mk-bogen" role="dialog" aria-labelledby="mk-bogen-titel" hidden><header class="mk-bogen-kopf"><h2 id="mk-bogen-titel" tabindex="-1"></h2><button type="button" class="mk-tool" data-tu="zu" data-k="zu" aria-label="Schließen">${ui.ZEICHEN.zu}</button></header><div class="mk-bogen-leib"></div><div class="mk-bogen-fuss"></div></section>
+    <section class="mk-vor" aria-label="Vorbereitung"><header class="mk-vor-kopf"><h2>Skyline <span>Tycoon</span></h2></header><div class="mk-vor-leib"></div><div class="mk-vor-fuss"></div></section>
+    <section class="mk-bogen" role="dialog" aria-labelledby="mk-bogen-titel" hidden><header class="mk-bogen-kopf"><h2 id="mk-bogen-titel" tabindex="-1"></h2><button type="button" class="mk-zu" data-tu="zu" data-k="zu" aria-label="Schließen">${ui.ZEICHEN.zu}</button></header><button type="button" class="mk-bogen-dran" data-tu="zu" data-k="dran" hidden></button><div class="mk-bogen-leib"></div><div class="mk-bogen-fuss"></div></section>
     <p class="mk-meldung" role="status" hidden></p>
     <div class="mk-sr" aria-live="polite"></div>`;
   container.appendChild(root);
   const $ = (sel) => root.querySelector(sel);
   const el = {
-    board: $('.mk-board'), buehne: $('.mk-buehne'), ort: $('.mk-ort'), spalte: $('.mk-spalte'), spieler: $('.mk-spieler'), prot: $('.mk-prot'), protListe: $('.mk-prot-liste'),
-    aktion: $('.mk-aktion'), lage: $('.mk-lage'), tun: $('.mk-tun'), tools: $('.mk-tools'), vor: $('.mk-vor'), vorLeib: $('.mk-vor-leib'), vorFuss: $('.mk-vor-fuss'),
-    bogen: $('.mk-bogen'), bogenTitel: $('#mk-bogen-titel'), bogenLeib: $('.mk-bogen-leib'), bogenFuss: $('.mk-bogen-fuss'), meldung: $('.mk-meldung'), live: $('[aria-live]'),
+    board: $('.mk-board'), buehne: $('.mk-buehne'), kamera: $('.mk-kamera'), spalte: $('.mk-spalte'), kopf: $('.mk-kopf'), spieler: $('.mk-spieler'), markt: $('.mk-markt'), fuss: $('.mk-fuss'),
+    protListe: $('.mk-prot-liste'), eingang: $('.mk-eingang'), aktion: $('.mk-aktion'), lage: $('.mk-lage'), tun: $('.mk-tun'), leiste: $('.mk-leiste'), vor: $('.mk-vor'), vorLeib: $('.mk-vor-leib'), vorFuss: $('.mk-vor-fuss'),
+    bogen: $('.mk-bogen'), bogenTitel: $('#mk-bogen-titel'), bogenDran: $('.mk-bogen-dran'), bogenLeib: $('.mk-bogen-leib'), bogenFuss: $('.mk-bogen-fuss'), meldung: $('.mk-meldung'), live: $('[aria-live]'),
   };
 
   /** Schreibt nur bei Änderung und behält Fokus samt Schreibmarke. */
@@ -151,9 +163,8 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       t.ms -= dt;
       if (t.ms <= 0) { timers = timers.filter((x) => x !== t); t.fn(); if (tot) return; }
     }
-    if (frist && frist.rest > 0) {
-      frist.rest -= dt;
-      uhrZeigen();
+    if (frist) {
+      if (frist.rest > 0) { frist.rest -= dt; uhrZeigen(); }
       if (frist.rest <= 0 && !gast && !laeuft && T) {
         const { pid } = frist;
         frist = null;
@@ -177,7 +188,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     }
   }
   const spaeter = (ms, fn) => { const t = { ms, fn }; timers.push(t); return t; };
-  const faktor = () => (vorspulen ? 7 : TEMPO[opt.tempo]);
+  const faktor = () => (vorspulen ? 7 : TEMPO[opt.tempo] * (S?.players[S.current]?.bot ? 1.45 : 1)); // Bots spielen zügiger als Menschen
   const hurtig = () => eilig || vorspulen || opt.tempo === 'sofort' || document.hidden;
   let wecker = [];
   const schlaf = (ms) => new Promise((fertig) => {
@@ -191,6 +202,8 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
 
   const menschen = (st) => st.order.filter((pid) => !st.players[pid].bot);
   const reihum = () => !online && S && menschen(S).length > 1;
+  /** Angebote, die an diesem Gerät beantwortet werden können. */
+  const post = (st = L) => (st && st.phase !== 'over' ? (reihum() ? menschen(st).flatMap((pid) => tradesTo(st, pid)) : ich(st) ? tradesTo(st, ich(st)) : []) : []);
   /** Person, aus deren Sicht erzählt wird (Du-Form), am geteilten Gerät niemand. */
   function ich(st = S) {
     if (!st) return null;
@@ -198,12 +211,14 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const m = menschen(st);
     return m.length === 1 ? m[0] : null;
   }
-  /** Person, die jetzt an diesem Gerät handeln darf. */
+  /** Person, die an diesem Gerät gerade handelt. Am geteilten Gerät: wer dran ist, sonst wer zuletzt dran war. */
   function hand(st = L) {
     if (!st) return null;
-    if (ich(st)) return ich(st);
-    if (online) return null;
-    return waitingFor(st).find((pid) => !st.players[pid].bot) || (st.players[st.current]?.bot ? null : st.current);
+    if (online || menschen(st).length < 2) return ich(st);
+    const da = (pid) => pid && st.players[pid] && !st.players[pid].bot && !st.players[pid].out;
+    const jetzt = waitingFor(st).find(da) || (da(st.current) ? st.current : null);
+    if (jetzt) letzteHand = jetzt;
+    return jetzt || (da(letzteHand) ? letzteHand : menschen(st).find(da) || null);
   }
   const kann = (st, pid) => {
     const out = {};
@@ -230,6 +245,8 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     else if (e.t === 'sell' || e.t === 'mortgage') sound?.click();
     else if (e.t === 'bid') sound?.tone(440, 0.05, 'triangle', 0.07, 560);
     else if (e.t === 'auctionStart' || e.t === 'auctionEnd') ton.hammer();
+    else if (e.t === 'trade' && e.status === 'offered' && post().some((t) => t.id === e.id)) sound?.card();
+    else if (e.t === 'mission') ton.plus();
     else if (e.t === 'jail' && e.in) sound?.hit();
     else if (e.t === 'bankrupt') sound?.gameover();
     else if (e.t === 'over') sound?.powerup();
@@ -253,7 +270,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       case 'jail': p.jail = e.in ? 1 : 0; break;
       case 'card': S.card = { deck: e.deck, id: e.id, text: e.text, pid: e.pid }; S.phase = 'card'; break;
       case 'auctionStart': S.phase = 'auction'; S.auction = { kind: e.kind, space: e.space, high: 0, highBy: null, min: e.min, active: S.order.filter((pid) => !S.players[pid].out), turn: null }; break;
-      case 'bid': if (S.auction) Object.assign(S.auction, { high: e.amount, highBy: e.pid, min: e.amount + 1, turn: null }); break;
+      case 'bid': if (S.auction) Object.assign(S.auction, { high: e.amount, highBy: e.pid, min: e.amount + BID_STEP, turn: null }); break;
       case 'pass': if (S.auction) S.auction.active = S.auction.active.filter((pid) => pid !== e.pid); break;
       case 'auctionEnd': S.auction = null; break;
       case 'bankrupt': p.out = true; S.debt = null; break;
@@ -272,7 +289,8 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (e.t === 'dice') sagen(e.pid === mich ? 'Du würfelst.' : `${S.players[e.pid].name} würfelt.`, true);
     else if (text && !spaet) sagen(text);
     // Antworten auf ein eigenes Angebot dürfen nicht im nächsten Satz untergehen
-    if (text && e.t === 'trade' && ['accepted', 'rejected', 'counter'].includes(e.status) && mich && [e.from, e.to].includes(mich)) meldung(text);
+    if (text && e.t === 'trade' && ['accepted', 'rejected', 'expired'].includes(e.status) && [e.from, e.to].some((pid) => (mich ? pid === mich : reihum() && !S.players[pid].bot))) meldung(text);
+    if (e.t === 'trade' && e.status === 'offered' && e.counter) gegen = e.id;
     klang(e);
     let zug = null;
     try {
@@ -287,7 +305,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (zug) await Promise.race([zug, schlaf(9000)]);
     if (tot || !S) return;
     if (spaet) { anwenden(e); if (text) sagen(text); zeichne(); }
-    const halt = e.t === 'money' ? (['los', 'pot', 'card', 'jail', 'interest'].includes(e.reason) ? 550 : 130) : HALT[e.t] || 0;
+    const halt = e.t === 'money' ? (['los', 'pot', 'card', 'jail', 'interest', 'mission'].includes(e.reason) ? 380 : 50) : HALT[e.t] || 0;
     if (halt) await schlaf(halt);
     wecker = [];
   }
@@ -340,19 +358,24 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const h = hand(S);
     const dran = h && wer.includes(h);
     if (dran && vorspulen) vorspulen = false;
+    if (S.phase !== 'auction') { autoBis = null; gebotFeld = null; }
     sagen(lageText(), true);
     if (dran && !angefragt) ton.dran();
     angefragt = Boolean(dran);
-    if (dran && S.trade?.to === h && bogen?.art !== 'angebot') oeffnen({ art: 'angebot' });
     markieren();
     melden();
     zeichne();
-    if (wartend) angebotNachreichen();
+    if (bogen) bogenZeichnen();
+    const antwort = gegen !== null && post().find((t) => t.id === gegen);
+    gegen = null;
+    if (antwort && !bogen) oeffnen({ art: 'angebot', id: antwort.id });
     if (laeuft) return;
-    if (dran && opt.autoende && S.phase === 'end' && !S.trade && !bogen) {
+    const stand = S;
+    if (dran && autoBis !== null && S.phase === 'auction') {
+      spaeter(260 / Math.max(1, faktor()), () => { if (L === stand && autoBis !== null) { if (S.auction.min <= autoBis && kann(S, h).bid) bieten(S.auction.min); else ziehen({ type: 'pass' }); } });
+    } else if (dran && opt.autoende && S.phase === 'end' && !bogen && !post().length) {
       const can = kann(S, h);
-      const stand = S;
-      if (can.endTurn && !can.build && !can.unmortgage) spaeter(900 / Math.max(1, faktor()), () => { if (L === stand && !bogen && opt.autoende) ziehen({ type: 'endTurn' }); });
+      if (can.endTurn && !can.build && !can.unmortgage) spaeter(700 / Math.max(1, faktor()), () => { if (L === stand && !bogen && opt.autoende) ziehen({ type: 'endTurn' }); });
     }
     if (!gast) steuern();
   }
@@ -374,10 +397,10 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     let felder = [];
     if (S.phase === 'buy') felder = [S.players[S.current].pos];
     else if (S.phase === 'auction') felder = [S.auction.space];
-    else if (S.trade && (S.trade.to === h || S.trade.from === h)) felder = [...S.trade.give.props, ...S.trade.take.props];
     if (bogen?.art === 'feld') felder = [bogen.i];
+    else if (bogen?.art === 'angebot') { const t = L.trades.find((x) => x.id === bogen.id); if (t) felder = [...t.give.props, ...t.take.props]; }
     board?.highlight?.(felder);
-    board?.setDiceReady?.(Boolean(h && S.phase === 'roll' && S.current === h && !S.trade));
+    board?.setDiceReady?.(Boolean(h && S.phase === 'roll' && S.current === h));
   }
 
   // Punkte: Vermögen der einzigen menschlichen Person gegen Bots
@@ -394,8 +417,8 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const vorher = T;
     T = state;
     v += 1;
-    frist = null;
-    if (events.some((e) => e.t === 'turn' || e.t === 'over')) verlaufMerken();
+    if (frist && frist.tick !== T.tick) frist = null; // ein Handel am Rand verlängert die Bedenkzeit nicht
+    if (events.some((e) => e.t === 'turn' || e.t === 'over')) verlaufMerken(T);
     const ende = events.find((e) => e.t === 'over');
     if (ende) grund = ende.reason;
     if (host) {
@@ -408,11 +431,11 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   }
   const tun = (pid, aktion) => uebernehmen(act(T, pid, aktion));
 
-  function verlaufMerken() {
+  function verlaufMerken(st) {
     const w = {};
-    for (const pid of T.order) w[pid] = T.final?.[pid] ?? (T.players[pid].out ? 0 : netWorth(T, pid));
-    if (verlauf.length && verlauf[verlauf.length - 1].z >= T.turn) verlauf.pop();
-    verlauf.push({ z: T.turn, w });
+    for (const pid of st.order) w[pid] = st.final?.[pid] ?? (st.players[pid].out ? 0 : netWorth(st, pid));
+    if (verlauf.length && verlauf[verlauf.length - 1].z >= st.turn) verlauf.pop();
+    verlauf.push({ z: st.turn, w });
     if (verlauf.length > 160) verlauf = verlauf.filter((_, i) => i % 2 === 0 || i === verlauf.length - 1);
   }
 
@@ -421,24 +444,27 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   function steuern() {
     if (tot || gast || laeuft || !T || T.phase === 'over') return;
     if (zeitUm()) { zeitEnde(); if (laeuft) return; }
-    const wer = waitingFor(T);
-    const auto = wer.find(istAuto);
     const stand = T;
-    if (auto && !(wer.length > 1 && T.trade)) {
-      const typ = T.trade ? 'rejectTrade' : { roll: 'roll', buy: 'buy', auction: 'bid', end: 'endTurn', debt: 'payDebt' }[T.phase];
-      let ms = T.phase === 'card' && !T.trade ? 900 + T.card.text.length * 20 : DENKEN[typ] || 400;
-      ms /= opt.tempo === 'sofort' ? 40 : faktor();
-      spaeter(document.hidden ? 60 : ms, () => { if (T === stand && !tot && !laeuft) botZug(auto, !T.players[auto].bot); });
+    const bald = (ms, fn) => spaeter(document.hidden ? 60 : ms / (opt.tempo === 'sofort' ? 40 : faktor()), () => { if (T === stand && !tot && !laeuft) fn(); });
+    const [wer] = waitingFor(T);
+    if (!istAuto(wer)) {
+      // Menschen: online mit Bedenkzeit, auch wenn nebenher gehandelt wird
+      if (host && vor.zugzeit) {
+        const voll = T.phase === 'auction' ? Math.min(GEBOT_FRIST, vor.zugzeit * 1000) : vor.zugzeit * 1000;
+        frist = { pid: wer, rest: frist?.pid === wer && frist.tick === T.tick ? Math.max(1, frist.rest) : voll, tick: T.tick };
+        net.send('mk.uhr', { v, pid: wer, ms: Math.round(frist.rest) });
+        uhrZeigen();
+      }
+    }
+    // Angebote an Bots und an Fehlende zuerst beantworten
+    const angebot = T.trades.find((t) => istAuto(t.to));
+    if (angebot) {
+      bald(DENKEN.handel, () => (T.players[angebot.to].bot ? botZug(angebot.to, false) : tun(angebot.to, { type: 'rejectTrade', id: angebot.id })));
       return;
     }
-    // Menschen: online mit Bedenkzeit
-    const mensch = T.trade ? T.trade.to : wer[0];
-    if (host && vor.zugzeit) {
-      const rest = T.phase === 'auction' ? Math.min(GEBOT_FRIST, vor.zugzeit * 1000) : vor.zugzeit * 1000;
-      frist = { pid: mensch, rest };
-      net.send('mk.uhr', { v, pid: mensch, ms: rest });
-      uhrZeigen();
-    }
+    if (!istAuto(wer)) return;
+    const typ = { roll: 'roll', buy: 'buy', auction: 'bid', end: 'endTurn', debt: 'payDebt' }[T.phase];
+    bald(T.phase === 'card' ? 800 + T.card.text.length * 14 : DENKEN[typ] || 300, () => botZug(wer, !T.players[wer].bot));
   }
 
   /** sanft: für Menschen, die fehlen oder zu lange brauchen. Dann keine Handelsgeschäfte und kein Umbau auf eigene Faust. */
@@ -446,12 +472,11 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (botZaehler.zug !== T.turn) botZaehler = { zug: T.turn, n: 0 };
     botZaehler.n += 1;
     const can = kann(T, pid);
-    const brav = () => (can.rejectTrade || can.ackCard || can.pass || can.payDebt || can.roll || can.endTurn || can.decline || can.bankrupt || can.cancelTrade || [])[0];
+    const brav = () => (can.ackCard || can.pass || can.payDebt || can.roll || can.endTurn || can.decline || can.bankrupt || can.rejectTrade || [])[0];
     let a = null;
-    if (sanft && can.rejectTrade) a = can.rejectTrade[0];
-    else if (botZaehler.n < 400) {
+    if (botZaehler.n < 400) {
       try { a = chooseAction(T, pid); } catch (error) { console.error(error); }
-      if (sanft && a && (a.type === 'offerTrade' || ((can.roll || can.endTurn) && ['build', 'mortgage', 'unmortgage', 'sell'].includes(a.type)))) a = brav();
+      if (sanft && a && (a.type === 'offerTrade' || ((can.roll || can.endTurn) && ['build', 'mortgage', 'unmortgage', 'sell', 'manage'].includes(a.type)))) a = brav();
     }
     try {
       tun(pid, a || brav());
@@ -462,7 +487,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     }
   }
 
-  const zeitUm = () => T && T.rules.timeLimitMin > 0 && gespielt >= T.rules.timeLimitMin * 60000 && T.phase === 'roll' && T.dice === null && !T.trade;
+  const zeitUm = () => T && T.rules.timeLimitMin > 0 && gespielt >= T.rules.timeLimitMin * 60000 && T.phase === 'roll' && T.dice === null;
   function zeitEnde() { uebernehmen(endByTime(T)); }
 
   function sichern() {
@@ -473,14 +498,14 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
 
   /* ---------- Eingaben ---------- */
 
-  /** Zug der Person an diesem Gerät. */
-  function ziehen(aktion) {
-    const pid = hand();
+  /** Zug der Person an diesem Gerät. pid nur, wenn am geteilten Gerät jemand anderes antwortet. */
+  function ziehen(aktion, pid = hand()) {
     if (!pid || !L || L.phase === 'over') return false;
     if (gast) {
-      if (gesperrt > 0) return false;
-      gesperrt = 2500;
-      net.send('mk.zug', { a: aktion, v }, hostId());
+      const ablauf = ABLAUF.has(aktion.type);
+      if (ablauf && gesperrt > 0) return false;
+      if (ablauf) gesperrt = 2500;
+      net.send('mk.zug', { a: aktion, tick: L.tick }, hostId());
       zeichne();
       return true;
     }
@@ -494,28 +519,30 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     }
   }
 
-  function angebotSenden(h) {
-    const pid = hand();
-    const can = kann(L, pid);
-    const aktion = { type: 'offerTrade', to: h.to, give: h.give, take: h.take };
-    if (!laeuft && can.offerTrade?.[0].partners.includes(h.to)) {
-      wartend = null;
-      return ziehen(aktion);
+  /** Rechnet eine Aktion zur Probe durch: { ok, message, state }. */
+  function probieren(pid, aktion) {
+    try {
+      return { ok: true, state: act(L, pid, aktion).state };
+    } catch (error) {
+      if (!error.code) console.error(error);
+      return { ok: false, code: error.code, message: error.message };
     }
-    wartend = { pid, aktion, versuche: (h.versuche || 0) };
-    return true;
   }
-  function angebotNachreichen() {
-    const w = wartend;
-    const partner = kann(L, w.pid).offerTrade?.[0].partners || [];
-    w.versuche += 1;
-    const check = checkTrade(L, w.pid, w.aktion);
-    if (!check.ok && check.code !== 'phase') { wartend = null; meldung(`Dein Angebot ist hinfällig. ${check.message}`); return; }
-    if (partner.includes(w.aktion.to)) {
-      wartend = null;
-      if (gast) net.send('mk.zug', { a: w.aktion, v }, hostId());
-      else try { tun(w.pid, w.aktion); } catch (error) { meldung(error.message); }
-    } else if (w.versuche > 25) { wartend = null; meldung('Dein Angebot passte gerade nicht. Versuch es später noch einmal.'); }
+
+  /** Vorschlag gegen die Schulden als fertiger Plan: Schritt für Schritt das Schmerzloseste, bis es reicht. */
+  function schuldenPlan(pid) {
+    let st = L;
+    for (let n = 0; n < 200 && st.players[pid].money < L.debt.amount; n += 1) {
+      const [x] = ui.vorschlaege(st, pid, kann(st, pid));
+      if (!x) break;
+      st = act(st, pid, { type: x.type, space: x.space }).state;
+    }
+    const neu = { levels: {}, loans: {} };
+    for (const i of propsOf(L, pid)) {
+      if (st.props[i].houses !== L.props[i].houses) neu.levels[i] = st.props[i].houses;
+      if (st.props[i].mortgaged !== L.props[i].mortgaged) neu.loans[i] = st.props[i].mortgaged;
+    }
+    return neu;
   }
 
   let meldungUhr = null;
@@ -539,67 +566,124 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     oeffnen({ art: 'handel' });
   }
 
+  /** Der Plan als Aktion. Eine einzelne Stufe geht als Einzelbau, nur so kommt es beim letzten Vorrat zur Versteigerung. */
+  function planAktion() {
+    const [[i, stufe] = []] = Object.entries(plan.levels);
+    if (Object.keys(plan.levels).length === 1 && !Object.keys(plan.loans).length) {
+      const einzeln = kann(L, hand()).build?.find((b) => b.space === Number(i) && b.houses === stufe);
+      if (einzeln) return { type: 'build', space: Number(i) };
+    }
+    return { type: 'manage', ...kopie(plan) };
+  }
+  const angebotVon = (id) => L?.trades.find((t) => t.id === Number(id));
+  const leererPlan = () => { plan = { levels: {}, loans: {} }; };
+
   const TUN = {
     zug(d) {
       const a = { type: d.typ };
-      if (d.i !== undefined) a.space = Number(d.i);
-      if (['acceptTrade', 'rejectTrade', 'cancelTrade'].includes(a.type)) a.id = L.trade?.id;
-      const verwalten = ['build', 'sell', 'mortgage', 'unmortgage'].includes(a.type);
-      if (laeuft && !verwalten && !a.id) return;
-      if (['build', 'unmortgage', 'acceptTrade'].includes(a.type)) {
-        const nein = warum(a.type, a.space, a.id);
-        if (nein) { meldung(nein); return; }
+      let pid = hand();
+      if (d.id !== undefined) {
+        const t = angebotVon(d.id);
+        if (!t) { schliessen(); return; }
+        a.id = t.id;
+        pid = ANTWORTEN.includes(a.type) ? t.to : t.from;
+      } else if (laeuft) return;
+      if (a.type === 'acceptTrade') {
+        const p = probieren(pid, a);
+        if (!p.ok && p.message) { meldung(p.message); return; }
       }
-      if (ziehen(a) && (a.id || a.type === 'bankrupt')) schliessen();
+      if (ziehen(a, pid) && (a.id || a.type === 'bankrupt')) schliessen();
     },
     bieten(d) { bieten(Number(d.n)); },
-    schuldenauto() {
-      const pid = hand();
-      const einmal = () => {
-        if (!T && !gast) return;
-        const can = kann(L, pid);
-        if (L.phase !== 'debt' || L.debt.pid !== pid || can.payDebt || can.bankrupt) return;
-        const [s] = ui.vorschlaege(L, pid, can);
-        if (s && ziehen({ type: s.type, space: s.space }) && !gast) einmal();
-      };
-      einmal();
-      if (gast) autoSchulden = true;
+    autobieten() {
+      const n = Number(gebot);
+      if (!n) { meldung('Trag zuerst ein, bis zu welchem Betrag geboten werden soll.'); return; }
+      if (n < L.auction.min) { meldung(`Biete mindestens ${ui.geld(L.auction.min)}.`); return; }
+      autoBis = Math.min(n, L.players[hand()].money);
+      gebot = '';
+      ruhe();
     },
-    handelzeigen() { oeffnen({ art: 'angebot' }); },
+    // Bauen und Beleihen
+    bauen() { leererPlan(); umschalten({ art: 'bauen' }); },
+    schuldenauto() { plan = schuldenPlan(hand()); oeffnen({ art: 'bauen' }); },
+    stufe(d) {
+      const i = Number(d.i);
+      const top = L.rules.speed === 'kurz' ? 3 : 4;
+      const jetzt = L.props[i].houses;
+      const alt = plan.levels[i] ?? jetzt;
+      const max = SPACES[i].type === 'street' ? top + 1 : 1;
+      const stufe = Math.max(0, Math.min(max, (alt === 5 ? top + 1 : alt) + Number(d.n)));
+      const neu = stufe > top ? 5 : stufe;
+      if (neu === jetzt) delete plan.levels[i]; else plan.levels[i] = neu;
+      bogenZeichnen();
+    },
+    viertelhoch(d) { for (const i of GROUPS[d.g].spaces) TUN.stufe({ i, n: 1 }); },
+    beleihen(d) {
+      const i = Number(d.i);
+      const neu = !(plan.loans[i] ?? L.props[i].mortgaged);
+      if (neu === L.props[i].mortgaged) delete plan.loans[i]; else plan.loans[i] = neu;
+      bogenZeichnen();
+    },
+    planweg() { leererPlan(); bogenZeichnen(); },
+    planjetzt() {
+      const pid = hand();
+      const aktion = planAktion();
+      const p = probieren(pid, aktion);
+      if (!p.ok) { meldung(p.message); return; }
+      const reicht = L.phase === 'debt' && L.debt.pid === pid && p.state.players[pid].money >= L.debt.amount;
+      if (!ziehen(aktion, pid)) return;
+      leererPlan();
+      if (reicht || L.phase === 'buy' || hoch) schliessen(); else bogenZeichnen();
+    },
+    // Handeln
+    handeln() { umschalten({ art: 'handeln' }); },
+    angebot(d) { oeffnen({ art: 'angebot', id: Number(d.id) }); },
     handelneu(d) { handelBeginnen(d.pid, d.i !== undefined ? Number(d.i) : undefined); },
-    hpartner(d) { entwurf.to = d.pid; entwurf.take = { money: 0, props: [], jailCards: 0 }; bogenZeichnen(); },
     hfeld(d) { const s = entwurf[d.seite]; const i = Number(d.i); s.props = s.props.includes(i) ? s.props.filter((x) => x !== i) : [...s.props, i]; bogenZeichnen(); },
     hfrei(d) { const s = entwurf[d.seite]; const max = L.players[d.seite === 'give' ? entwurf.from : entwurf.to].jailCards.length; s.jailCards = (s.jailCards + 1) % (max + 1); bogenZeichnen(); },
     hgeld(d) { const s = entwurf[d.seite]; const max = L.players[d.seite === 'give' ? entwurf.from : entwurf.to].money; s.money = Math.max(0, Math.min(max, s.money + Number(d.n))); bogenZeichnen(); },
     hsenden() {
       const check = checkTrade(L, entwurf.from, entwurf);
       if (!check.ok) { meldung(check.code === 'trade-empty' ? 'Tippe erst an, was getauscht werden soll.' : check.message); return; }
-      const h = entwurf;
-      if (!angebotSenden(h)) return;
-      entwurf = null;
+      const { from, to, give, take } = entwurf;
+      if (!ziehen({ type: 'offerTrade', to, give, take }, from)) return;
+      const name = L.players[to].name;
       schliessen();
-      if (wartend) meldung('Dein Angebot geht raus, sobald der laufende Schritt vorbei ist.');
+      meldung(`Dein Angebot liegt bei ${name}.`);
     },
-    hgegen() {
-      const t = L.trade;
+    hgegen(d) {
+      const t = angebotVon(d.id);
       if (!t) return;
       entwurf = { from: t.to, to: t.from, give: kopie(t.take), take: kopie(t.give), gegen: true };
       oeffnen({ art: 'handel' });
     },
-    verwalten() { oeffnen({ art: 'spieler', pid: hand() }); },
+    // Ansehen
+    felder() { filter = 'alle'; umschalten({ art: 'felder' }); },
+    filter(d) { filter = d.w; bogenZeichnen(); },
     spieler(d) { umschalten({ art: 'spieler', pid: d.pid }); },
-    feld(d) { oeffnen({ art: 'feld', i: Number(d.i) }); },
+    feld(d) { oeffnen({ art: 'feld', i: Number(d.i), vorher: bogen?.art === 'feld' ? bogen.vorher : bogen && { ...bogen, y: el.bogenLeib.scrollTop } }); },
+    markt() { umschalten({ art: 'markt' }); },
+    statistik() { umschalten({ art: 'statistik' }); },
+    protokoll() { umschalten({ art: 'protokoll' }); },
+    ende() { oeffnen({ art: 'ende' }); },
     bankrott() { oeffnen({ art: 'bankrott' }); },
-    ort() { umschalten({ art: 'feld', i: S.players[S.current].pos }); },
-    zu() { schliessen(); },
+    // Kamera: bewegt sich nur auf Knopfdruck
+    kganz() { board?.setCamera('ganz'); },
+    kfigur() { const pid = hand() || S.current; board?.setCamera('figur', L.players[pid].out ? S.current : pid); },
+    kflach() { opt.flach = !opt.flach; board?.setFlat(opt.flach); schreiben(lokal, OPTIONEN, opt); zeichne(); },
+    kdreh() { board?.rotate(1); },
+    zeigen(d) { schliessen(); board?.setCamera('feld', Number(d.i)); board?.highlight([Number(d.i)]); },
+    zeigfigur(d) { schliessen(); board?.setCamera('figur', d.pid); },
+    zu(d) {
+      const alt = d.k === 'zu' && bogen?.vorher;
+      if (!alt) { schliessen(); return; }
+      oeffnen(alt);
+      el.bogenLeib.scrollTop = alt.y || 0;
+    },
     skip() { ueberspringen(); },
     vorspulen() { vorspulen = !vorspulen; if (vorspulen) ueberspringen(); zeichne(); },
     menue() { bestaetigen = null; umschalten({ art: 'menue' }); },
-    protokoll() { umschalten({ art: 'protokoll' }); },
-    ende() { oeffnen({ art: 'ende' }); },
-    protauf() { const zu = el.prot.classList.toggle('is-zu'); el.protListe.hidden = zu; const k = $('.mk-prot-kopf'); k.setAttribute('aria-expanded', String(!zu)); k.lastElementChild.textContent = zu ? 'ausklappen' : 'einklappen'; },
     tempo(d) { opt.tempo = d.w; optSichern(); },
-    kamera(d) { opt.kamera = d.w; kameraStellen(); optSichern(); },
     autoende() { opt.autoende = !opt.autoende; optSichern(); },
     aufgeben() { bestaetigen = 'aufgeben'; bogenZeichnen(); el.bogenLeib.scrollTop = 1e5; },
     neu() { bestaetigen = 'neu'; bogenZeichnen(); el.bogenLeib.scrollTop = 1e5; },
@@ -614,7 +698,11 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     plusbot() { platzNeu('bot'); },
     plusmensch() { platzNeu('mensch'); },
     platzweg(d) { vor.plaetze = vor.plaetze.filter((p) => p.id !== d.id); vorGeaendert(); },
-    'r-speed': (d) => regel({ speed: d.w }),
+    'r-modus': (d) => { const an = d.w === 'tycoon'; regel({ market: an, missions: an, projects: an }); },
+    'r-dauer': (d) => regel({ speed: d.w === 'kurz' ? 'kurz' : 'normal', timeLimitMin: d.w === 'zeit' ? vor.regeln.timeLimitMin || 45 : 0 }),
+    'r-market': () => regel({ market: !vor.regeln.market }),
+    'r-missions': () => regel({ missions: !vor.regeln.missions }),
+    'r-projects': () => regel({ projects: !vor.regeln.projects }),
     'r-zeit': (d) => regel({ timeLimitMin: Number(d.w) }),
     'r-startMoney': (d) => regel({ startMoney: Number(d.w) }),
     'r-auction': () => regel({ auction: !vor.regeln.auction }),
@@ -626,8 +714,6 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     start() { starten(); },
     weiter() { weiterspielen(); },
   };
-  let autoSchulden = false;
-
   function bieten(n) {
     if (laeuft || L?.phase !== 'auction') return;
     const min = L.auction.min;
@@ -637,6 +723,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const a = { type: 'bid', amount: n };
     if (L.auction.kind !== 'space' && gebotFeld !== null) a.space = gebotFeld;
     gebot = '';
+    if (autoBis !== null && n > autoBis) autoBis = null;
     ziehen(a);
   }
 
@@ -649,26 +736,12 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     board?.skip?.();
   }
 
-  let probe = { stand: null, map: new Map() };
-  /** Begründung, warum eine Aktion gerade nicht geht, sonst null. Fragt die Engine selbst. */
-  function warumCode(typ, i, id) {
-    if (probe.stand !== L) probe = { stand: L, map: new Map() };
-    const key = `${typ}${i}`;
-    if (!probe.map.has(key)) {
-      let r = null;
-      try { act(L, hand(), { type: typ, space: i, id }); } catch (error) { r = error.code === 'hidden' ? null : error; }
-      probe.map.set(key, r);
-    }
-    return probe.map.get(key);
-  }
-  const warum = (typ, i, id) => warumCode(typ, i, id)?.message || null;
-
   function onClick(e) {
     const knopf = e.target.closest('[data-tu]');
     if (!knopf || !root.contains(knopf) || paused) return;
     const fn = TUN[knopf.dataset.tu];
     if (!fn) return;
-    if (['zug', 'bieten', 'start', 'zu'].includes(knopf.dataset.tu) === false) sound?.click();
+    if (!['zug', 'bieten', 'start', 'zu'].includes(knopf.dataset.tu)) sound?.click();
     fn(knopf.dataset);
     // Nach einem Mausklick gehört die Leertaste wieder dem Spiel
     if (e.detail > 0 && !tot && root.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON') root.focus({ preventScroll: true });
@@ -706,7 +779,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     e.preventDefault();
     if (e.target.dataset.form === 'gebot') bieten(Number(gebot || 0));
   }
-  function onToggle(e) { if (e.target.classList?.contains('mk-regeln')) { regelnAuf = e.target.open; el.vorLeib.mkHtml = null; } }
+  function onToggle(e) { const k = e.target.dataset?.klappe; if (k) { if (k === 'regeln') regelnAuf = e.target.open; else leuteAuf = e.target.open; el.vorLeib.mkHtml = null; } }
   function onKey(e) {
     if (tot || paused || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.code !== 'Space') return;
     const ziel = e.target;
@@ -723,7 +796,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const k = e.target.closest?.('[data-kurve]');
     if (!k) { if (fadenAn) { fadenAn.querySelector('.mk-tipp').hidden = true; fadenAn.querySelector('[data-faden]').setAttribute('d', ''); fadenAn = null; } return; }
     fadenAn = k;
-    const bild = k.querySelector('svg:not(.mk-legende svg)[role="img"]');
+    const bild = k.querySelector(':scope > svg');
     const r = bild.getBoundingClientRect();
     const B = Number(k.dataset.b); const li = Number(k.dataset.l); const re = Number(k.dataset.r);
     const x = ((e.clientX - r.left) / r.width) * B;
@@ -731,7 +804,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     const z = z0 + ((x - li) / (B - li - re)) * (z1 - z0);
     const p = verlauf.reduce((a, b) => (Math.abs(b.z - z) < Math.abs(a.z - z) ? b : a));
     const px = li + ((p.z - z0) / Math.max(1, z1 - z0)) * (B - li - re);
-    k.querySelector('[data-faden]').setAttribute('d', `M${px} 10V186`);
+    k.querySelector('[data-faden]').setAttribute('d', `M${px} 10V176`);
     const tipp = k.querySelector('.mk-tipp');
     tipp.innerHTML = ui.kurveTipp(S, p);
     tipp.hidden = false;
@@ -749,7 +822,6 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     el.bogenLeib.scrollTop = 0;
     el.bogenTitel.focus({ preventScroll: true });
     zeichne();
-    messen();
     markieren2();
   }
   const gleich = (a, b) => a && a.art === b.art && a.pid === b.pid && a.i === b.i;
@@ -760,53 +832,71 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     bogen = null;
     bestaetigen = null;
     el.bogen.hidden = true;
-    el.aktion.inert = false;
-    messen();
     markieren2();
     zeichne();
     const ziel = zurueck && root.querySelector(`[data-k="${CSS_ESC(zurueck)}"]`);
     (ziel || root).focus({ preventScroll: true });
-  }
-  // Automatisch: am Handy der Figur folgen, auf großen Flächen das ganze Brett
-  let kameraJetzt = '';
-  function kameraStellen() {
-    const k = modus !== 'spiel' ? 'uebersicht' : opt.kamera === 'auto' ? (hoch || flach ? 'folgen' : 'uebersicht') : opt.kamera;
-    if (k !== kameraJetzt && board) { kameraJetzt = k; board.setCamera?.(k); }
   }
   const markieren2 = () => { if (S && modus === 'spiel' && !laeuft) markieren(); else if (bogen?.art === 'feld') board?.highlight?.([bogen.i]); };
 
   function bogenZeichnen() {
     if (!bogen || !L) return;
     const h = hand();
-    const can = kann(L, h);
+    const p = h && L.players[h];
+    const aktiv = Boolean(p) && !p.out && L.phase !== 'over';
     let b = null;
-    const handelbar = Boolean(h) && !L.players[h].out && L.phase !== 'over';
-    if (bogen.art === 'feld') b = ui.feldBogen(bogen.i, L, { ich: h, darfHandeln: handelbar });
-    else if (bogen.art === 'spieler') {
-      const erstes = propsOf(L, h || '')[0];
-      const code = erstes === undefined ? null : warumCode('mortgage', erstes)?.code;
-      b = ui.besitzBogen(L, bogen.pid, { ich: h, can, warum, darfHandeln: handelbar, meinZug: !['turn', 'phase', 'trade-open', 'over', 'out'].includes(code) });
+    if (bogen.art === 'feld') b = ui.feldBogen(bogen.i, L, { ich: h, darfHandeln: aktiv });
+    else if (bogen.art === 'felder') b = ui.felderBogen(L, { ich: h, filter });
+    else if (bogen.art === 'spieler') b = ui.spielerBogen(L, bogen.pid, { ich: h, darfHandeln: aktiv });
+    else if (bogen.art === 'bauen') {
+      if (!aktiv) { schliessen(); return; }
+      for (const teil of [plan.levels, plan.loans]) for (const i of Object.keys(teil)) if (L.props[i]?.owner !== h) delete teil[i];
+      const leer = !Object.keys(plan.levels).length && !Object.keys(plan.loans).length;
+      b = ui.bauBogen(L, h, { plan, vorschau: leer ? { ok: false } : probieren(h, planAktion()), schuldner: L.phase === 'debt' && L.debt.pid === h });
+      if (reihum()) b.titel = `${p.name}: ${b.titel}`;
+    } else if (bogen.art === 'handeln') {
+      if (!aktiv) { schliessen(); return; }
+      b = ui.handelBogen(L, { ich: h, partner: L.order.filter((pid) => pid !== h && !L.players[pid].out) });
+      if (reihum()) b.titel = `${p.name}: ${b.titel}`;
     } else if (bogen.art === 'handel') {
-      if (!entwurf || L.players[entwurf.to].out || L.players[entwurf.from].out || (entwurf.gegen && L.trade?.from !== entwurf.to)) { schliessen(); return; }
-      for (const [seite, pid] of [['give', entwurf.from], ['take', entwurf.to]]) entwurf[seite].props = entwurf[seite].props.filter((i) => L.props[i]?.owner === pid);
-      b = ui.handelBogen(L, entwurf, { ich: entwurf.from, partner: L.order.filter((p) => p !== entwurf.from && !L.players[p].out), check: checkTrade(L, entwurf.from, entwurf) });
+      if (!entwurf || L.phase === 'over' || L.players[entwurf.to].out || L.players[entwurf.from].out) { schliessen(); return; }
+      for (const [seite, pid] of [['give', entwurf.from], ['take', entwurf.to]]) {
+        entwurf[seite].props = entwurf[seite].props.filter((i) => L.props[i]?.owner === pid);
+        entwurf[seite].money = Math.min(entwurf[seite].money, L.players[pid].money);
+      }
+      b = ui.entwurfBogen(L, entwurf, { ich: entwurf.from, check: checkTrade(L, entwurf.from, entwurf) });
     } else if (bogen.art === 'angebot') {
-      if (!L.trade) { schliessen(); return; }
-      b = ui.angebotBogen(L, { ich: h, can, check: checkTrade(L, L.trade.from, L.trade) });
-    } else if (bogen.art === 'menue') b = ui.menueBogen(L, { opt, ich: h, online, host, restMin: L.rules.timeLimitMin ? Math.max(0, Math.ceil(L.rules.timeLimitMin - gespielt / 60000)) : null, bestaetigen });
-    else if (bogen.art === 'protokoll') b = { titel: 'Protokoll', leib: `<ul class="mk-prot-liste" style="padding:0">${ui.protokoll(L)}</ul>` };
+      const t = angebotVon(bogen.id);
+      if (!t) { schliessen(); return; }
+      const wer = !online && !L.players[t.to].bot ? t.to : h;
+      const probe = t.to === wer ? probieren(wer, { type: 'acceptTrade', id: t.id }) : { ok: false };
+      b = ui.angebotBogen(L, t, { ich: wer, annehmbar: probe.ok, grund: probe.message, check: checkTrade(L, t.from, t) });
+      if (reihum() && t.to === wer) b.titel = `${L.players[t.to].name}: Angebot von ${L.players[t.from].name}`;
+    } else if (bogen.art === 'markt') b = ui.marktBogen(L, h);
+    else if (bogen.art === 'statistik') b = ui.statistikBogen(L, { ich: ich(), verlauf, breite: hoch ? 360 : 500 });
+    else if (bogen.art === 'menue') b = ui.menueBogen(L, { opt, ich: h, online, host, restMin: L.rules.timeLimitMin ? Math.max(0, Math.ceil(L.rules.timeLimitMin - gespielt / 60000)) : null, bestaetigen });
+    else if (bogen.art === 'protokoll') b = { titel: 'Zugprotokoll', leib: `<ul class="mk-prot-liste" style="padding:0;height:auto;overflow:visible">${ui.protokoll(L, true)}</ul>` };
     else if (bogen.art === 'bankrott') {
-      if (!can.bankrupt) { schliessen(); return; }
-      b = ui.bankrottBogen(L, h);
-    } else if (bogen.art === 'ende') b = ui.endeBogen(S, { ich: ich(), verlauf, grund, darfNeu: !gast, breite: hoch ? 360 : 540 });
-    el.bogen.style.setProperty('--bogen', `${{ handel: 620, angebot: 580, ende: 600 }[bogen.art] || 460}px`);
-    el.bogenTitel.textContent = b.titel;
+      if (!kann(L, h).bankrupt) { schliessen(); return; }
+      b = ui.bankrottBogen(L);
+    } else if (bogen.art === 'ende') b = ui.endeBogen(S, { ich: ich(), verlauf, grund, darfNeu: !gast, breite: hoch ? 360 : 500 });
+    if (!b) return;
+    el.bogen.style.setProperty('--bogen', `${{ handel: 560, angebot: 520, ende: 540, statistik: 540, bauen: 500 }[bogen.art] || 430}px`);
+    const zu = el.bogen.querySelector('.mk-zu');
+    if (setze(zu, bogen.vorher ? ui.ZEICHEN.zurueck : ui.ZEICHEN.zu)) zu.setAttribute('aria-label', bogen.vorher ? 'Zurück' : 'Schließen');
+    if (el.bogenTitel.textContent !== b.titel) el.bogenTitel.textContent = b.titel;
     setze(el.bogenLeib, b.leib);
     setze(el.bogenFuss, b.fuss || '');
     el.bogenFuss.hidden = !b.fuss;
-    el.bogenFuss.style.display = b.fuss ? '' : 'none';
     el.bogen.hidden = false;
-    el.aktion.inert = true;
+    dranZeigen();
+  }
+  /** Wer in einem Bogen liest, sieht trotzdem, dass er dran ist. */
+  function dranZeigen() {
+    if (!bogen) return;
+    const an = gefragt() && bogen.art !== 'ende' && !(L.phase === 'debt' && ['bauen', 'bankrott'].includes(bogen.art));
+    el.bogenDran.hidden = !an;
+    if (an) setze(el.bogenDran, `<span>${ui.esc(satz)}</span><span>Zum Zug</span>`);
   }
 
   /* ---------- Zeichnen ---------- */
@@ -835,7 +925,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
         mehr ||= ist !== soll;
       } else ist = soll;
       gezeigt.set(pid, ist);
-      const text = p.out ? 'bankrott' : ui.geld(ist);
+      const text = p.out ? 'insolvent' : ui.geld(ist);
       if (node.textContent !== text) node.textContent = text;
       node.classList.toggle('is-plus', soll > ist);
       node.classList.toggle('is-minus', soll < ist);
@@ -844,16 +934,17 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   }
 
   function flug(e) {
-    if (document.hidden) return;
+    if (document.hidden || hurtig()) return;
     const chip = el.spieler.querySelector(`[data-pid="${CSS_ESC(e.pid)}"]`);
     if (!chip) return;
     const r = chip.getBoundingClientRect();
     const o = root.getBoundingClientRect();
     const n = document.createElement('span');
     n.className = `mk-flug mk-zahl ${e.delta < 0 ? 'is-minus' : ''}`;
+    n.dataset.flug = e.pid;
     n.textContent = `${e.delta < 0 ? '−' : '+'}${ui.geld(Math.abs(e.delta))}`;
-    n.style.left = `${Math.min(r.left - o.left + 8, o.width - 90)}px`;
-    n.style.top = `${r.bottom - o.top - 16}px`;
+    n.style.left = `${Math.min(r.right - o.left - (hoch || flach ? 84 : 104), o.width - 96)}px`;
+    n.style.top = `${r.bottom - o.top - 16 + root.querySelectorAll(`[data-flug="${CSS_ESC(e.pid)}"]`).length * 19}px`; // mehrere gleichzeitig untereinander
     root.appendChild(n);
     setTimeout(() => n.remove(), 1700);
   }
@@ -870,23 +961,26 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (tot || modus !== 'spiel' || !S) return;
     const me = ich();
     const h = hand();
-    const wer = S.phase === 'over' ? S.winner : S.phase === 'auction' && S.auction?.turn ? S.auction.turn : S.phase === 'debt' && S.debt ? S.debt.pid : S.trade && !laeuft ? S.trade.to : S.current;
+    const wer = S.phase === 'over' ? S.winner : S.phase === 'auction' && S.auction?.turn ? S.auction.turn : S.phase === 'debt' && S.debt ? S.debt.pid : S.current;
     const n = S.order.length;
-    el.spieler.style.setProperty('--sp', hoch ? (n <= 4 ? n : 3) : flach ? n : 2);
+    el.spieler.style.setProperty('--sp', hoch ? (n <= 4 ? n : 3) : flach ? (n <= 4 ? n : 3) : 1);
     if (setze(el.spieler, ui.spielerleiste(S, { ich: me, wer: S.phase === 'over' ? null : wer, weg }))) gezeigtNeu();
     if (!geldRaf) geldLauf();
+    setze(el.markt, ui.marktleiste(S));
+    el.markt.hidden = !S.market && !S.missions;
 
     const dran = gefragt() && gesperrt <= 0;
     const farbig = S.players[wer];
-    el.lage.classList.toggle('is-ich', Boolean(dran));
-    setze(el.lage, `${ui.figur(farbig)}<p>${ui.esc(satz)}</p>${S.dice && S.phase !== 'auction' ? ui.wuerfel(S.dice) : ''}<span class="mk-uhr mk-zahl" hidden aria-label="Bedenkzeit in Sekunden"></span>`);
+    el.aktion.classList.toggle('is-ich', Boolean(dran));
+    const fremd = S.phase !== 'over' && (laeuft || !dran);
+    const eile = !fremd ? '' : online ? (laeuft ? `<button type="button" class="mk-mini" data-tu="skip" data-k="skip">Überspringen</button>` : '') : `<button type="button" class="mk-mini" data-tu="vorspulen" data-k="vorspulen" aria-pressed="${vorspulen}">${vorspulen ? 'Normal' : 'Vorspulen'}</button>`;
+    setze(el.lage, `${ui.figur(farbig)}<p>${ui.esc(satz)}</p>${S.dice && S.phase !== 'auction' ? ui.wuerfel(S.dice) : ''}${eile}<span class="mk-uhr mk-zahl" hidden aria-label="Bedenkzeit in Sekunden"></span>`);
     uhrZeigen();
     let tunHtml = '';
-    if (dran && S === L) tunHtml = ui.aktionen(S, h, kann(S, h), { gross: !hoch && !flach && root.clientHeight - el.spieler.offsetHeight > 555, gebot, angebotWartet: S.trade?.from === h });
+    if (dran && S === L) tunHtml = ui.aktionen(S, h, kann(S, h), { gebot, auto: autoBis });
     else if (S.phase === 'auction' && S.auction) tunHtml = ui.versteigerung(S, me);
     else if (S.phase === 'over' && !laeuft) tunHtml = '<button type="button" class="mk-btn is-haupt" data-tu="ende" data-k="ende" data-haupt>Ergebnis ansehen</button>';
-    else if (me && S.players[me]?.out && !online) tunHtml = `<p class="mk-hinweis">Du bist ausgeschieden. Schau den anderen zu oder fang neu an.</p><div class="mk-reihe"><button type="button" class="mk-btn is-gruen" data-tu="vorspulen" data-k="vor2" aria-pressed="${vorspulen}">${vorspulen ? 'Normal weiter' : 'Bis zum Ende vorspulen'}</button><button type="button" class="mk-btn" data-tu="neuja" data-k="neu2">Neue Partie</button></div>`;
-    else if (!laeuft && S.trade && h && S.trade.from === h) tunHtml = '<button type="button" class="mk-btn" data-tu="handelzeigen" data-k="handelzeigen">Mein Angebot ansehen</button>';
+    else if (me && S.players[me]?.out && !online) tunHtml = `<p class="mk-hinweis">Du bist ausgeschieden. Schau den anderen zu oder fang neu an.</p><div class="mk-reihe"><button type="button" class="mk-btn is-haupt" data-tu="vorspulen" data-k="vor2" aria-pressed="${vorspulen}">${vorspulen ? 'Normal weiter' : 'Bis zum Ende vorspulen'}</button><button type="button" class="mk-btn" data-tu="neuja" data-k="neu2">Neue Partie</button></div>`;
     setze(el.tun, tunHtml);
 
     const karte = S.card && S.phase === 'card' ? ui.ereigniskarte(S.card, S, { ich: me, klickbar: dran && !laeuft }) : '';
@@ -898,16 +992,25 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       el.buehne.mkKarte = S.card?.id;
     }
 
-    // Die Karte und der Kaufzettel nennen das Feld schon selbst
-    el.ort.hidden = S.phase === 'over' || S.phase === 'auction' || Boolean(karte) || Boolean(bogen) || (dran && S.phase === 'buy') || S.players[S.current].out;
-    if (!el.ort.hidden) setze(el.ort, ui.ort(S, S.current, me));
-
-    const fremd = S.phase !== 'over' && (laeuft || !dran);
-    setze(el.tools, `<button type="button" class="mk-tool" data-tu="menue" data-k="menue" aria-label="Menü">${ui.ZEICHEN.menue}</button>${hoch || flach ? `<button type="button" class="mk-tool" data-tu="protokoll" data-k="protokoll" aria-label="Protokoll">${ui.ZEICHEN.protokoll}</button>` : ''}<span class="mk-luecke"></span>${fremd && !online ? `<button type="button" class="mk-tool is-breit ${vorspulen ? 'is-an' : ''}" data-tu="vorspulen" data-k="vorspulen" aria-pressed="${vorspulen}">${ui.ZEICHEN.vor}Vorspulen</button>` : fremd && laeuft ? `<button type="button" class="mk-tool is-breit" data-tu="skip" data-k="skip">${ui.ZEICHEN.vor}Überspringen</button>` : ''}`);
+    const liste = post();
+    setze(el.eingang, bogen ? '' : ui.eingang(L, liste.slice(0, 3), reihum()));
+    const aktiv = Boolean(h) && !L.players[h].out && L.phase !== 'over';
+    const can = aktiv ? kann(L, h) : {};
+    const eintrag = (tu, text, zeichen, marke, aus) => `<button type="button" data-tu="${tu}" data-k="l${tu}" aria-expanded="${bogen?.art === tu}" ${aus ? 'disabled' : ''}>${ui.ZEICHEN[zeichen]}${text}${marke === undefined ? '' : `<em>${marke}</em>`}</button>`;
+    setze(el.leiste, eintrag('felder', 'Felder', 'felder') + eintrag('bauen', 'Bauen', 'bauen', can.build ? '' : undefined, !aktiv) + eintrag('handeln', 'Handeln', 'handel', liste.length || undefined, !aktiv)
+      + (hoch || flach ? eintrag('protokoll', 'Verlauf', 'protokoll') : '') + eintrag('statistik', 'Statistik', 'statistik') + eintrag('menue', 'Menü', 'menue'));
+    kameraZeichnen();
     if (!hoch && !flach) setze(el.protListe, ui.protokoll(S));
+    dranZeigen();
     messenBald();
   }
-  function gezeigtNeu() { for (const node of el.spieler.querySelectorAll('[data-geld]')) { const p = S.players[node.dataset.geld]; node.textContent = p.out ? 'bankrott' : ui.geld(gezeigt.get(p.id) ?? p.money); } }
+  let kamera = 'ganz';
+  function kameraZeichnen() {
+    const eintrag = (tu, text, bild, an) => `<button type="button" data-tu="${tu}" data-k="${tu}" ${an === undefined ? '' : `aria-pressed="${an}"`} aria-label="${text}">${bild}<span>${text}</span></button>`;
+    setze(el.kamera, eintrag('kganz', 'Ganzes Feld', ui.ZEICHEN.ganz, kamera === 'ganz') + eintrag('kfigur', 'Meine Figur', ui.ZEICHEN.figur, kamera === 'figur')
+      + eintrag('kflach', opt.flach ? 'Schräg' : 'Von oben', `<b>${opt.flach ? '3D' : '2D'}</b>`) + eintrag('kdreh', 'Drehen', ui.ZEICHEN.drehen));
+  }
+  function gezeigtNeu() { for (const node of el.spieler.querySelectorAll('[data-geld]')) { const p = S.players[node.dataset.geld]; node.textContent = p.out ? 'insolvent' : ui.geld(gezeigt.get(p.id) ?? p.money); } }
 
   /* ---------- Maße: freie Fläche fürs Brett ---------- */
 
@@ -923,37 +1026,31 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     flach = !hoch && hh < 520;
     root.dataset.layout = hoch ? 'hoch' : 'breit';
     root.toggleAttribute('data-flach', flach);
-    const spalte = Math.round(flach ? Math.min(320, Math.max(268, w * 0.36)) : Math.min(390, Math.max(300, w * 0.31)));
+    const spalte = Math.round(flach ? Math.min(340, Math.max(290, w * 0.39)) : Math.min(380, Math.max(310, w * 0.3)));
     root.style.setProperty('--spalte', `${spalte}px`);
     if (alt !== `${hoch}${flach}` && modus === 'spiel') zeichne();
-    kameraStellen();
     const ins = { top: 0, right: 0, bottom: 0, left: 0 };
     if (modus === 'vor') {
-      if (hoch) { ins.bottom = Math.round(hh * 0.7) - 14; ins.top = 0; } else ins.right = el.vor.offsetWidth + 14;
+      if (hoch) ins.bottom = Math.round(hh * 0.66) - 14; else ins.right = el.vor.offsetWidth + 14;
     } else if (hoch) {
-      ins.top = el.spieler.offsetHeight + 12;
-      el.tools.style.top = `${ins.top + 4}px`;
-      const unten = el.aktion.offsetHeight + 12;
-      ins.bottom = unten > 290 ? Math.min(unten, hh - ins.top - 200) : 190; // ruhig halten, solange nur die Knöpfe wechseln
-      if (bogen) ins.bottom = Math.max(ins.bottom, Math.min(el.bogen.offsetHeight, hh - ins.top - 190));
+      // Grundhöhe unten bleibt gleich, solange nur Knöpfe wechseln. Erst ein deutlich größerer Bereich schiebt das Brett.
+      ins.top = el.kopf.offsetHeight + 4;
+      const fuss = el.fuss.offsetHeight;
+      const ruhig = el.leiste.offsetHeight + 190;
+      const unten = Math.min(fuss > ruhig + 24 ? fuss : ruhig, hh * 0.62);
+      ins.bottom = Math.round(unten + 52);
+      el.kamera.style.bottom = `${fuss + 5}px`;
     } else {
-      el.tools.style.top = '';
-      if (flach) {
-        root.style.setProperty('--leiste', `${w - spalte - 28}px`);
-        ins.top = el.spieler.offsetHeight + 8;
-      }
-      const platz = el.spalte.clientHeight - el.spieler.offsetHeight - el.aktion.offsetHeight - 20;
-      el.prot.style.display = platz < 90 ? 'none' : '';
-      ins.right = bogen ? Math.min(el.bogen.offsetWidth, w - 240) : spalte + 14;
+      el.kamera.style.bottom = '';
+      ins.right = spalte + 14;
+      ins.left = el.kamera.offsetWidth + 12;
     }
-    el.ort.style.top = `${hoch ? el.aktion.offsetTop + el.spalte.offsetTop - 8 : hh - (flach ? 10 : 12)}px`;
-    const s = JSON.stringify(ins);
+    const s = JSON.stringify([ins, w, hh]);
     if (s !== letzteInsets) {
       letzteInsets = s;
       board?.setInsets?.(ins);
-      Object.assign(el.meldung.style, { left: `${Math.round((ins.left + w - (hoch ? 0 : ins.right)) / 2)}px`, top: `${hoch ? ins.top + 58 : 14}px` });
-      Object.assign(el.ort.style, { left: `${flach ? w - ins.right - 6 : Math.round((ins.left + w - ins.right) / 2)}px` });
-      Object.assign(el.buehne.style, { top: `${ins.top}px`, right: `${ins.right}px`, bottom: `${ins.bottom}px`, left: '0px' });
+      Object.assign(el.meldung.style, { left: `${Math.round((ins.left + w - ins.right) / 2)}px`, top: `${hoch ? ins.top + 8 : 14}px` });
+      Object.assign(el.buehne.style, { top: `${ins.top}px`, right: `${ins.right}px`, bottom: `${ins.bottom}px`, left: `${ins.left}px` });
     }
   }
 
@@ -1014,7 +1111,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (online) return;
     let name = '';
     try { name = (localStorage.getItem('spielzone_name') || '').trim().slice(0, 14); } catch { /* egal */ }
-    vor.plaetze.push(neuerPlatz('mensch', { id: 'p0', name: name || 'Spieler 1', token: 'ente', color: COLORS[0] }));
+    vor.plaetze.push(neuerPlatz('mensch', { id: 'p0', name: name || 'Spieler 1', token: 'turm', color: COLORS[1] }));
     for (let n = 0; n < 3; n += 1) vor.plaetze.push(neuerPlatz('bot', { id: `b${n}` }));
   }
 
@@ -1044,14 +1141,14 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (tot || modus !== 'vor' || !vor) return;
     const alt = !online && lesen(lokal, SPEICHER);
     let gespeichert = null;
-    if (alt?.T?.players) {
+    if (alt?.T?.v === 2) {
       const st = alt.T;
       const m = menschen(st);
       gespeichert = `Zug ${st.turn}, mit ${st.order.filter((p) => p !== m[0]).map((p) => st.players[p].name).join(', ')}${m.length === 1 ? `. Du hast ${ui.geld(st.players[m[0]].money)}.` : ''}`;
     }
     const da = online ? vor.plaetze.filter((p) => !p.weg) : vor.plaetze;
     const b = ui.vorbereitung(vor, {
-      online, host, ich: online ? net.selfId : null, offen: platzOffen, bilder, regelnAuf, gespeichert,
+      online, host, ich: online ? net.selfId : null, offen: platzOffen, bilder, regelnAuf, leuteAuf, gespeichert,
       code: online ? net.inviteCode : null,
       fehlt: da.length < 2 ? (online ? 'Lade noch jemanden ein oder füge einen Bot hinzu.' : 'Es braucht mindestens zwei.') : null,
     });
@@ -1069,7 +1166,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     deckeKey = key;
     try {
       const players = vor.plaetze.map((p) => ({ id: p.id, name: p.name, token: p.token, color: p.color }));
-      while (players.length < 2) players.push({ id: `leer${players.length}`, token: 'koffer', color: COLORS[5] });
+      while (players.length < 2) players.push({ id: `leer${players.length}`, token: 'koffer', color: COLORS[COLORS.length - 1] });
       const st = createGame({ players, seed: 1 });
       st.order = st.order.filter((pid) => !pid.startsWith('leer'));
       for (const pid of Object.keys(st.players)) if (pid.startsWith('leer')) delete st.players[pid];
@@ -1083,12 +1180,10 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     el.vor.hidden = spiel;
     el.spalte.hidden = !spiel;
     el.spalte.style.display = spiel ? '' : 'none';
-    el.tools.hidden = !spiel;
-    el.tools.style.display = spiel ? '' : 'none';
-    if (!spiel) { el.ort.hidden = true; setze(el.buehne, ''); el.bogen.hidden = true; bogen = null; }
+    el.kamera.hidden = !spiel;
+    if (!spiel) { setze(el.buehne, ''); el.bogen.hidden = true; bogen = null; }
     letzteInsets = '';
     messen();
-    kameraStellen();
     board?.setAttract?.(!spiel);
   }
 
@@ -1098,11 +1193,11 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     timers = [];
     wecken();
     board?.skip?.();
-    laeuft = false; eilig = false; vorspulen = false; frist = null; gesperrt = 0; wartend = null; entwurf = null; gebot = ''; gebotFeld = null; endeGezeigt = false; angefragt = false; autoSchulden = false;
+    laeuft = false; eilig = false; vorspulen = false; frist = null; gesperrt = 0; gegen = null; autoBis = null; letzteHand = null; entwurf = null; leererPlan(); gebot = ''; gebotFeld = null; endeGezeigt = false; angefragt = false;
     el.meldung.hidden = true;
     gezeigt.clear();
     deckeKey = '';
-    if (bogen) { bogen = null; el.bogen.hidden = true; el.aktion.inert = false; }
+    if (bogen) { bogen = null; el.bogen.hidden = true; }
   }
 
   function zurVorbereitung() {
@@ -1132,7 +1227,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     T = stand; L = stand; S = stand;
     v += 1;
     verlauf = []; grund = null; gespielt = 0; weg = {}; verloren.clear();
-    verlaufMerken();
+    verlaufMerken(T);
     beginnen();
     sichern();
     if (host) senden();
@@ -1148,7 +1243,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
 
   function weiterspielen() {
     const alt = lesen(lokal, SPEICHER);
-    if (!alt?.T) return;
+    if (alt?.T?.v !== 2) return;
     zuruecksetzen();
     T = alt.T; L = T; S = T;
     vor = alt.vor || vor;
@@ -1209,7 +1304,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       net.on('mk.zug', (d, von) => {
         const a = d?.a;
         if (modus !== 'spiel' || !T || !a || typeof a !== 'object' || !AKTIONEN.has(a.type) || !Object.hasOwn(T.players, von) || T.players[von].bot) return;
-        if (d.v !== v && !OHNE_VERSION.has(a.type)) { senden(von); return; }
+        if (ABLAUF.has(a.type) && d.tick !== T.tick) { net.send('mk.nein', { v }, von); return; } // verspäteter Klick
         try {
           tun(von, a);
         } catch (error) {
@@ -1228,7 +1323,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       net.on('mk.raum', vomHost((d) => { vor = d.vor; if (modus === 'vor') { vorZeichnen(); } })),
       net.on('mk.weg', vomHost((d) => { weg = d.weg || {}; zeichne(); })),
       net.on('mk.uhr', vomHost((d) => { if (d.v === v) { frist = { pid: d.pid, rest: d.ms }; uhrZeigen(); } })),
-      net.on('mk.nein', vomHost((d) => { gesperrt = 0; autoSchulden = false; meldung(d.text); zeichne(); })),
+      net.on('mk.nein', vomHost((d) => { gesperrt = 0; meldung(d.text); zeichne(); })),
       net.on('mk.voll', vomHost((d) => {
         const neu = d.modus !== modus || !S || d.modus === 'vor';
         vor = d.vor; weg = d.weg || {}; verlauf = d.verlauf || []; grund = d.grund; gespielt = d.gespielt || 0;
@@ -1251,9 +1346,9 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
         gesperrt = 0;
         frist = null;
         if (d.verlauf) { verlauf = d.verlauf; grund = d.grund; }
-        const stand = { ...d.st, log: [...L.log, ...d.log].slice(-80) };
+        const stand = { ...d.st, log: [...L.log, ...d.log].slice(-PROTOKOLL) };
+        if (d.ev.some((e) => e.t === 'turn')) verlaufMerken(stand);
         einreihen(d.ev, stand);
-        if (autoSchulden) { autoSchulden = false; TUN.schuldenauto(); }
       })),
       net.onPlayers(leuteGeaendert),
     );
@@ -1277,10 +1372,10 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
 
   const brettFertig = (create, optionen) => {
     board = create(el.board, optionen);
-    kameraJetzt = '';
     letzteInsets = '';
     messen();
     board.setSpeed?.(faktor());
+    board.setFlat?.(opt.flach);
     if (paused) board.setPaused?.(true);
     ansicht();
     if (modus === 'spiel' && S) board.sync(S);
@@ -1289,14 +1384,16 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   const brettOptionen = {
     onSpace: (i) => { if (!paused && modus === 'spiel' && S) { sound?.click(); umschalten({ art: 'feld', i }); } },
     onDiceClick: () => { const b = el.tun.querySelector('[data-typ="roll"]'); if (b && !paused && !bogen) b.click(); else if (laeuft) ueberspringen(); },
+    onCamera: (m) => { kamera = m; if (modus === 'spiel') kameraZeichnen(); },
     onStep: () => { if (!hurtig()) ton.schritt(); },
     onFx: (name) => { if (!hurtig() && ['haus', 'marke'].includes(name)) sound?.place(); },
     onBounce: (k = 1) => { if (!eilig) { sound?.noise(0.03, 0.05 * k + 0.02, 1100); sound?.tone(240 + k * 80, 0.04, 'triangle', 0.05 + 0.04 * k, 160); } },
   };
   import('./board3d.js').then((m) => { if (!tot) { brettFertig(m.createBoard, brettOptionen); board.mitTon = true; } }).catch((error) => {
-    console.warn('Mietkönig: 3D-Brett nicht verfügbar, es kommt das flache.', error);
+    console.warn('Skyline Tycoon: 3D-Brett nicht verfügbar, es kommt das flache.', error);
     if (tot) return;
     el.board.replaceChildren();
+    el.kamera.style.display = 'none'; // das flache Brett zeigt immer alles
     brettFertig(ui.createFlatBoard, brettOptionen);
     meldung('Dein Browser zeigt gerade kein 3D. Du spielst auf dem flachen Brett, sonst ist alles gleich.');
   });
@@ -1306,7 +1403,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   if (gast) {
     netzGast();
     vor = null;
-    setze(el.vorLeib, '<p class="mk-hinweis">Der Tisch wird gedeckt.</p>');
+    setze(el.vorLeib, '<p class="mk-hinweis">Verbindung zum Host.</p>');
     ansicht();
     fragen(true);
   } else if (host) {
@@ -1315,7 +1412,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     if (alt?.vor) {
       ({ vor, v, verlauf, grund, gespielt } = alt);
       v += 1;
-      if (alt.modus === 'spiel' && alt.T?.players?.[net.selfId]) {
+      if (alt.modus === 'spiel' && alt.T?.v === 2 && alt.T.players?.[net.selfId]) {
         T = alt.T; L = T; S = T;
         beginnen();
         leuteGeaendert(net.players());

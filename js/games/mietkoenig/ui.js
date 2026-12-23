@@ -1,19 +1,24 @@
-// Mietkönig: reine Ansichten. Jede Funktion liefert HTML-Text, Zustand und Abläufe liegen in index.js.
+// Skyline Tycoon: reine Ansichten. Jede Funktion liefert HTML-Text, Zustand und Abläufe liegen in index.js.
 // Klicks laufen über data-tu="aktion" (mit data-…-Werten), data-k hält den Tastaturfokus beim Neuzeichnen.
-import { SPACES, GROUPS, DECKS, TOKENS, COLORS } from './data.js';
-import { rentFor, groupOwned, netWorth, propsOf, unmortgageCost, maxRaise, DEFAULT_RULES } from './engine.js';
+import { SPACES, GROUPS, DECKS, TOKENS, COLORS, MARKETS, MISSIONS, CURRENCY, SIDE } from './data.js';
+import { rentFor, groupOwned, netWorth, propsOf, unmortgageCost, maxRaise, buildCost, tradesTo, tradesFrom, DEFAULT_RULES, JAIL_FINE, SHORT_ROUNDS, BID_STEP } from './engine.js';
+import { iconPath } from './boardart.js';
 
 export const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const NB = '\u00a0';
 export const zahl = (n) => Math.round(n).toLocaleString('de-DE');
-export const geld = (n) => `${n < 0 ? '−' : ''}${zahl(Math.abs(n))}${NB}M`;
+export const geld = (n) => `${n < 0 ? '−' : ''}${zahl(Math.abs(n))}${NB}${CURRENCY}`;
+const plusGeld = (n) => `${n < 0 ? '−' : '+'}${geld(Math.abs(n))}`;
 const mehrzahl = (n, eins, viele) => `${n}${NB}${n === 1 ? eins : viele}`;
+const mitNB = (text) => esc(text).replace(/(\d) Cr\b/g, `$1${NB}Cr`);
+const strasse = (i) => SPACES[i].type === 'street';
+const wo = (i) => SPACES[i].name;
 
 /** Lesbare Schrift auf einer Grundfarbe. */
 export function schriftAuf(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.066 ? '#fffaf0' : '#21180f';
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.056 ? '#ffffff' : '#11151d';
 }
 const gruppeStil = (group) => `--g:${GROUPS[group].color};--gt:${schriftAuf(GROUPS[group].color)}`;
 
@@ -22,87 +27,94 @@ const gruppeStil = (group) => `--g:${GROUPS[group].color};--gt:${schriftAuf(GROU
 const svg = (body, box = 32) => `<svg viewBox="0 0 ${box} ${box}" fill="currentColor" aria-hidden="true">${body}</svg>`;
 const strich = (d, w = 2.4) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
 const FIGUREN = {
-  traktor: '<path d="M9 6h10l2 8h6a2 2 0 0 1 2 2v5h-3a5 5 0 0 0-9 0h-2A8 8 0 0 0 4 15.500V14h5zM12 9v5h6l-1.300-5z" fill-rule="evenodd"/><path d="M24 8h2.200v5H24z"/><path d="M8.500 16.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM22 20.500a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2.700a1.300 1.300 0 1 1 0 2.600 1.300 1.300 0 0 1 0-2.600z" fill-rule="evenodd"/>',
-  ente: '<path d="M19 4a6.500 6.500 0 0 1 6.400 5.500L30 11l-4.700 3a6.500 6.500 0 0 1-2 3c2.700 1.800 3.700 4 3.700 6 0 3.500-4 5-11 5C7 28 2 24.500 2 16.500c3 2.500 7 2.600 11.500 1.500A6.500 6.500 0 0 1 19 4zm2 4a1.400 1.400 0 1 0 0 2.800A1.400 1.400 0 0 0 21 8z" fill-rule="evenodd"/>',
-  koffer: '<path d="M11 9V6.500A2.500 2.500 0 0 1 13.500 4h5A2.500 2.500 0 0 1 21 6.500V9h5a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V12a3 3 0 0 1 3-3zm2.500 0h5V6.500h-5zM8 9v19h2V9zm14 0v19h2V9z" fill-rule="evenodd"/>',
-  rakete: '<path d="M16 2c5 4 7 9 7 14l4 5v6l-6-3H11l-6 3v-6l4-5c0-5 2-10 7-14zm0 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill-rule="evenodd"/><path d="M13 25.500h6L16 31z"/>',
-  kaktus: '<path d="M12.500 6.500a3.500 3.500 0 0 1 7 0V15h2a1.500 1.500 0 0 0 1.500-1.500v-2a2 2 0 0 1 4 0V14a5 5 0 0 1-5 5h-2.500v2h-7v-4H10a5 5 0 0 1-5-5V9.500a2 2 0 0 1 4 0v2A1.500 1.500 0 0 0 10.500 13h2z"/><path d="M8 22.500h16L22.500 30h-13z"/>',
-  kessel: '<path d="M14 6a2 2 0 1 1 4 0c5 1 8 5 8.500 10L30 13.500v5L26 23a9 9 0 0 1-3 5H9c-3-2-4.500-5-4.500-9C4.500 12 8 7 14 6z"/>' + strich('M6 15C1 9 5 2 11 3.500', 2.2),
-  sofa: '<path d="M7 7h18a3 3 0 0 1 3 3v3a4 4 0 0 0-4 4v2H8v-2a4 4 0 0 0-4-4v-3a3 3 0 0 1 3-3z"/><path d="M4 15a2.500 2.500 0 0 1 2.500 2.500V21h19v-3.500a2.500 2.500 0 0 1 5 0V24a2 2 0 0 1-2 2H27v2.500h-3V26H8v2.500H5V26H3.500a2 2 0 0 1-2-2v-6.500A2.500 2.500 0 0 1 4 15z"/>',
-  gitarre: '<path d="M25 2l5 5-3 1.500-7.500 7.500c1.500 2.500.500 4.500-1.500 5.500s-2 2-2.500 4C14.500 29 11 30.500 7.500 28.500S1.500 21 3.500 18c1-1.500 3-2 5-2.500s2.500-1 3.500-2.500 3.500-2.500 5.500-1L24 5zM12 17.500a2.700 2.700 0 1 0 0 5.400 2.700 2.700 0 0 0 0-5.400z" fill-rule="evenodd"/>',
+  kran: '<path d="M10 29h10v-2h-3V10h11V7H17V3h-4v4H3v3h2v6h3v-6h5v17h-3z"/>',
+  heli: '<path d="M3 6h22v2.5h-9.5V11H18c4 0 7 2 8 5h3v-3h2v8h-2v-2h-5c-1 3-4 4.5-8 4.5h-3v2.5h7V28.5H5V26h5v-2.7c-4-.8-6-3.3-6-6.3 0-4 4-6 9-6V8.5H3zM7 16.5h6V13c-3.5 0-5.5 1.2-6 3.5z" fill-rule="evenodd"/>',
+  jet: '<path d="M16 2c1.5 0 2.5 2.5 2.5 5.5V12L30 19.5V23l-11.5-3.5V25l3.5 2.5V30l-6-1.5L10 30v-2.5l3.5-2.5v-5.5L2 23v-3.5L13.5 12V7.5C13.5 4.5 14.5 2 16 2z"/>',
+  diamant: '<path d="M9 5h14l7 8-14 16L2 13zM6.5 13H11l3-5.5h-3.8zm8 0h3L16 9.5zm6.5 0h4.5l-3.7-5.5H18zm-10 2.5H7l6.5 7.5zm3 0l2 8 2-8zm7 0l-2.5 7.5 6.5-7.5z" fill-rule="evenodd"/>',
+  schluessel: '<path d="M16 2a6.5 6.5 0 0 1 2 12.7V18h5v3.5h-2V24h2v3.5h-5V30h-4V14.7A6.5 6.5 0 0 1 16 2zm0 3.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill-rule="evenodd"/>',
+  koffer: '<path d="M11 9V6.5A2.5 2.5 0 0 1 13.5 4h5A2.5 2.5 0 0 1 21 6.5V9h7a2 2 0 0 1 2 2v6H18v-1.5h-4V17H2v-6a2 2 0 0 1 2-2zm2.5 0h5V6.5h-5zM2 19.5h12V21h4v-1.5h12V26a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill-rule="evenodd"/>',
+  globus: '<path d="M15 4a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2.5c-1.5 1.5-2.3 4-2.3 7s.8 5.5 2.3 7c1.5-1.5 2.3-4 2.3-7s-.8-5.5-2.3-7z" fill-rule="evenodd"/>' + strich('M24.5 5a13 13 0 0 1-9.5 22v2.5M9 30h12', 2.5),
+  turm: '<path d="M15 1h2v5l3 3v4h2v6h2.5v8H27v3H5v-3h2.5v-8H10v-6h2V9l3-3zM12.5 21v6h2v-6zm5 0v6h2v-6zm-3-7v4h3v-4z" fill-rule="evenodd"/>',
 };
+const feldIcon = (i) => `<svg viewBox="-21 -21 42 42" aria-hidden="true"><path d="${iconPath(SPACES[i])}" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 export const ZEICHEN = {
-  menue: svg(strich('M5 9h22M5 16h22M5 23h22', 3)),
-  zu: svg(strich('M8 8l16 16M24 8L8 24', 3)),
-  protokoll: svg(strich('M8 4h16v24H8zM12 11h8M12 16h8M12 21h5')),
-  kamera: svg(strich('M3 11l13-7 13 7-13 7zM3 11v10l13 7 13-7V11')),
+  menue: svg(strich('M5 9h22M5 16h22M5 23h22', 2.8)),
+  zu: svg(strich('M8 8l16 16M24 8L8 24', 2.8)),
+  protokoll: svg(strich('M7 5h18v22H7zM11.5 11h9M11.5 16h9M11.5 21h5')),
+  zurueck: svg(strich('M19 7l-9 9 9 9', 2.8)),
   vor: svg('<path d="M4 6l11 10L4 26zM16 6l11 10-11 10z"/>'),
-  bahn: svg('<path d="M9 3h14a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4l3 5h-3.500l-1.800-3h-9.400l-1.800 3H6l3-5a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zm0 5v6h14V8zm1.500 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm11 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" fill-rule="evenodd"/>'),
-  strom: svg('<path d="M19 2L6 18h8l-2 12 14-17h-8z"/>'),
-  wasser: svg('<path d="M16 2c6 8 9 12 9 17a9 9 0 0 1-18 0c0-5 3-9 9-17z"/>'),
-  chance: svg('<path d="M16 2l4 9 10 1-7.500 6.500L25 28l-9-5-9 5 2.500-9.500L2 12l10-1z"/>'),
-  chest: svg('<path d="M6 11a7 7 0 0 1 7-7h6a7 7 0 0 1 7 7v3H6zM4 16h9v3h6v-3h9v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM15 15h2v3h-2z"/>'),
+  ganz: svg(strich('M4 11V4h7M21 4h7v7M28 21v7h-7M11 28H4v-7M11 11h10v10H11z')),
+  figur: svg(strich('M16 28s9-8.5 9-15.5a9 9 0 0 0-18 0C7 19.5 16 28 16 28zM16 9.5a3 3 0 1 0 .01 0')),
+  drehen: svg(strich('M26 16a10 10 0 1 1-3.5-7.6M23 3v6h-6')),
+  felder: svg(strich('M4 4h10v10H4zM18 4h10v10H18zM4 18h10v10H4zM18 18h10v10H18z')),
+  bauen: svg(strich('M4 28h24M7 28V12h8v16M15 28V5h10v23M19 10h2M19 15h2M19 20h2')),
+  handel: svg(strich('M5 11h20l-5-5M27 21H7l5 5')),
+  statistik: svg(strich('M4 27h24M8 22v-6M14 22V9M20 22v-9M26 22V5')),
 };
-const SYMBOLE = ['<circle cx="8" cy="8" r="6"/>', '<path d="M2.500 2.500h11v11h-11z"/>', '<path d="M8 1.200l7 12.300H1z"/>', '<path d="M8 .5L14 8l-6 7.500L2 8z"/>',
-  '<path d="M8 .4l2.100 5 5.400.4-4.100 3.500 1.300 5.300L8 11.700l-4.700 2.900 1.300-5.300L.5 5.800l5.400-.4z"/>', '<path d="M5.700 1h4.600v4.700H15v4.600h-4.700V15H5.700v-4.700H1V5.700h4.700z"/>'];
-export const symbol = (color) => `<svg viewBox="0 0 16 16" width="11" height="11" style="flex:none" fill="${esc(color)}" stroke="#2b2119" stroke-opacity=".45" aria-hidden="true">${SYMBOLE[Math.max(0, COLORS.indexOf(color)) % 6]}</svg>`;
-export const figurSvg = (token) => svg(FIGUREN[token] || FIGUREN.koffer);
+const SYMBOLE = ['<circle cx="8" cy="8" r="6"/>', '<path d="M2.5 2.5h11v11h-11z"/>', '<path d="M8 1.2l7 12.3H1z"/>', '<path d="M8 .5L14 8l-6 7.5L2 8z"/>',
+  '<path d="M8 .4l2.1 5 5.4.4-4.1 3.5 1.3 5.3L8 11.7l-4.7 2.9 1.3-5.3L.5 5.8l5.4-.4z"/>', '<path d="M5.7 1h4.6v4.7H15v4.6h-4.7V15H5.7v-4.7H1V5.7h4.7z"/>'];
+export const symbol = (color) => `<svg viewBox="0 0 16 16" width="11" height="11" style="flex:none" fill="${esc(color)}" aria-hidden="true">${SYMBOLE[Math.max(0, COLORS.indexOf(color)) % 6]}</svg>`;
+export const figurSvg = (token) => svg(FIGUREN[token] || FIGUREN.turm);
 export const figur = (p, mini = '') => `<span class="mk-figur ${mini}" style="--f:${esc(p.color)};color:${schriftAuf(p.color)}">${figurSvg(p.token)}</span>`;
 const tokenName = (id) => TOKENS.find((t) => t.id === id)?.name || '';
 
 const knopf = (tu, text, { klasse = '', daten = '', k = '', aus = false, small = '' } = {}) =>
   `<button type="button" class="mk-btn ${klasse}" data-tu="${tu}" ${daten} data-k="${k || tu + daten.replace(/\W/g, '')}" ${aus ? 'aria-disabled="true"' : ''}>${small ? `<span>${text}<small>${small}</small></span>` : text}</button>`;
+/** Umschaltgruppe: genau ein Wert ist gewählt. */
+const wahl = (tu, werte, jetzt, { aus = false, label = '', breit = false } = {}) => `<div class="mk-wahl ${breit ? 'is-breit' : ''}" role="group" aria-label="${label}">${werte.map(([w, t]) => `<button type="button" data-tu="${tu}" data-w="${w}" data-k="${tu}${w}" aria-pressed="${String(w) === String(jetzt)}" ${aus ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
+const schalter = (tu, an, label, aus = false) => `<button type="button" class="mk-schalter" role="switch" data-tu="${tu}" data-k="${tu}" aria-checked="${an}" aria-label="${label}" ${aus ? 'disabled' : ''}></button>`;
 
 /* ---------- Sätze zum Geschehen ---------- */
 
-const wo = (i) => SPACES[i].name;
-export function haeuserText(n) {
-  return n === 5 ? 'Hotel' : n ? mehrzahl(n, 'Haus', 'Häuser') : 'unbebaut';
-}
+export const stufeText = (n) => (n === 5 ? 'Skyscraper' : n ? `Stufe ${n}` : 'unbebaut');
+const marktText = (id, group) => `${MARKETS[id].name}${group ? ` in ${GROUPS[group].name}` : ''}`;
 
 /** Ein Satz je Ereignis. ich = Person vor dem Bildschirm (Du-Form) oder null. */
 export function erzaehle(e, S, ich) {
-  const name = (pid) => (pid === 'bank' ? 'die Bank' : pid === 'pot' ? 'Frei Parken' : S.players[pid]?.name || '');
+  const name = (pid) => (pid === 'bank' ? 'die Bank' : pid === 'pot' ? 'der Jackpot' : S.players[pid]?.name || '');
   const v = (pid, du, er) => (pid === ich ? `Du ${du}` : `${name(pid)} ${er}`);
   const wem = (pid) => (pid === ich ? 'dir' : pid === 'bank' ? 'der Bank' : name(pid));
   switch (e.t) {
     case 'dice': {
-      if (e.reason === 'werk') return `Neuwurf fürs Werk: ${e.dice[0]} und ${e.dice[1]}, mal zehn.`;
       const s = `${v(e.pid, 'würfelst', 'würfelt')} ${e.dice[0]} und ${e.dice[1]}`;
       return e.doubles ? `${s}: Pasch!` : `${s}, zusammen ${e.dice[0] + e.dice[1]}.`;
     }
     case 'move': {
       const besitzer = S.props[e.to]?.owner;
       const eigen = besitzer === e.pid ? (e.pid === ich ? ', das gehört dir' : ', eigener Besitz') : S.props[e.to]?.mortgaged ? ', beliehen, also keine Miete' : '';
-      return `${v(e.pid, 'landest', 'landet')} auf ${e.to === 10 ? 'Nur zu Besuch' : wo(e.to)}${eigen}.`;
+      return `${v(e.pid, 'landest', 'landet')} auf ${wo(e.to)}${SPACES[e.to].type === 'jail' ? ', nur zu Besuch' : eigen}.`;
     }
     case 'money':
-      if (e.reason === 'los') return `${v(e.pid, 'kommst', 'kommt')} über Los und ${e.pid === ich ? 'kassierst' : 'kassiert'} ${geld(e.delta)}.`;
-      if (e.reason === 'pot') return `${v(e.pid, 'räumst', 'räumt')} den Topf bei Frei Parken ab: ${geld(e.delta)}.`;
-      if (e.reason === 'jail') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} und ${e.pid === ich ? 'kommst' : 'kommt'} aus dem Gefängnis.`;
-      if (e.reason === 'interest') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} Zinsen für übernommene Hypotheken.`;
+      if (e.reason === 'los') return `${v(e.pid, 'bekommst', 'bekommt')} ${geld(e.delta)} Kapital am Gründerplatz.`;
+      if (e.reason === 'pot') return `${v(e.pid, 'gewinnst', 'gewinnt')} den Jackpot: ${geld(e.delta)}.`;
+      if (e.reason === 'jail') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} und ${e.pid === ich ? 'verlässt' : 'verlässt'} das Prüfamt.`;
+      if (e.reason === 'interest') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} Gebühr für übernommene Hypotheken.`;
       if (e.reason === 'card') return e.delta > 0 ? `${v(e.pid, 'bekommst', 'bekommt')} ${geld(e.delta)}.` : `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)}.`;
       return null;
     case 'rent': return e.amount ? `${v(e.from, 'zahlst', 'zahlt')} ${wem(e.to)} ${geld(e.amount)} Miete für ${wo(e.space)}.` : null;
-    case 'tax': return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(e.amount)} ${wo(e.amount === 100 ? 38 : 4)}.`;
+    case 'tax': return e.amount ? `${v(e.pid, 'zahlst', 'zahlt')} ${geld(e.amount)} ${wo(e.space)}.` : `${v(e.pid, 'zahlst', 'zahlt')} hier nichts.`;
     case 'card': return `${v(e.pid, 'ziehst', 'zieht')} eine Karte: ${DECKS[e.deck].name}.`;
     case 'buy': return `${v(e.pid, 'kaufst', 'kauft')} ${wo(e.space)} für ${geld(e.price)}.`;
-    case 'build': return `${v(e.pid, 'baust', 'baut')} auf ${wo(e.space)}: ${haeuserText(e.houses)}.`;
-    case 'sell': return `${v(e.pid, 'verkaufst', 'verkauft')} Gebäude auf ${wo(e.space)}, jetzt ${haeuserText(e.houses)}.`;
+    case 'build': return strasse(e.space) ? `${v(e.pid, 'baust', 'baut')} ${wo(e.space)} aus: ${stufeText(e.houses)}.` : `${v(e.pid, 'erweiterst', 'erweitert')} ${wo(e.space)}. Die Miete verdoppelt sich.`;
+    case 'sell': return `${v(e.pid, 'baust', 'baut')} ${wo(e.space)} zurück, jetzt ${stufeText(e.houses)}.`;
     case 'mortgage': return e.on ? `${v(e.pid, 'beleihst', 'beleiht')} ${wo(e.space)}.` : `${v(e.pid, 'löst', 'löst')} die Hypothek auf ${wo(e.space)} ab.`;
-    case 'jail': return e.in ? `${v(e.pid, 'sitzt', 'sitzt')} jetzt im Gefängnis.` : `${v(e.pid, 'bist', 'ist')} wieder frei.`;
-    case 'auctionStart': return e.kind === 'space' ? `${wo(e.space)} wird versteigert.` : `Das letzte ${e.kind === 'hotel' ? 'Hotel' : 'Haus'} der Bank wird versteigert.`;
+    case 'jail': return e.in ? `${v(e.pid, 'sitzt', 'sitzt')} jetzt im Prüfamt fest.` : `${v(e.pid, 'bist', 'ist')} wieder frei.`;
+    case 'auctionStart': return e.kind === 'space' ? `${wo(e.space)} wird versteigert.` : `Um ${e.kind === 'hotel' ? 'den letzten Skyscraper' : 'die letzte Ausbaustufe'} der Bank wird geboten.`;
     case 'bid': return `${v(e.pid, 'bietest', 'bietet')} ${geld(e.amount)}.`;
-    case 'pass': return e.auto ? `${v(e.pid, 'kannst', 'kann')} nicht mehr mitbieten.` : `${v(e.pid, 'passt', 'passt')}.`;
-    case 'auctionEnd': return e.winner ? `Zuschlag: ${v(e.winner, 'bekommst', 'bekommt')} ${e.kind === 'space' ? wo(e.space) : e.kind === 'hotel' ? 'das Hotel' : 'das Haus'} für ${geld(e.amount)}.` : `Niemand bietet auf ${wo(e.space)}, es bleibt bei der Bank.`;
+    case 'pass': return e.auto ? `${v(e.pid, 'kannst', 'kann')} nicht mehr mitbieten.` : `${v(e.pid, 'steigst', 'steigt')} aus.`;
+    case 'auctionEnd': return e.winner ? `Zuschlag: ${v(e.winner, 'bekommst', 'bekommt')} ${e.kind === 'space' ? wo(e.space) : e.kind === 'hotel' ? 'den Skyscraper' : 'die Ausbaustufe'} für ${geld(e.amount)}.` : `Niemand bietet auf ${wo(e.space)}, es bleibt bei der Bank.`;
     case 'trade': {
-      if (e.status === 'offered') return `${v(e.from, 'bietest', 'bietet')} ${wem(e.to)} einen Handel an.`;
+      if (e.status === 'offered') return e.counter ? null : `${v(e.from, 'bietest', 'bietet')} ${wem(e.to)} einen Handel an.`;
       if (e.status === 'accepted') return `Handel abgeschlossen: ${e.from === ich ? 'du' : name(e.from)} und ${e.to === ich ? 'du' : name(e.to)}.`;
       if (e.status === 'rejected') return `${v(e.to, 'lehnst', 'lehnt')} den Handel ab.`;
       if (e.status === 'counter') return `${v(e.to, 'machst', 'macht')} ein Gegenangebot.`;
-      return 'Das Handelsangebot ist vom Tisch.';
+      if (e.status === 'cancelled') return `${v(e.from, 'ziehst', 'zieht')} das Angebot zurück.`;
+      if (e.status === 'expired' && [e.from, e.to].includes(ich)) return 'Ein Handelsangebot ist abgelaufen.';
+      return null;
     }
-    case 'bankrupt': return e.resigned ? `${v(e.pid, 'gibst', 'gibt')} auf.` : `${v(e.pid, 'bist', 'ist')} bankrott. ${e.to === 'bank' ? 'Der Besitz geht an die Bank.' : `Alles geht an ${e.to === ich ? 'dich' : name(e.to)}.`}`;
+    case 'market': return `Neue Marktlage: ${marktText(e.id, e.group)}. ${MARKETS[e.id].text}.`;
+    case 'mission': return `${v(e.pid, 'erfüllst', 'erfüllt')} einen Auftrag: ${MISSIONS[e.id].name}. Prämie ${geld(e.reward)}.`;
+    case 'bankrupt': return e.resigned ? `${v(e.pid, 'gibst', 'gibt')} auf.` : `${v(e.pid, 'bist', 'ist')} insolvent. ${e.to === 'bank' ? 'Der Besitz geht an die Bank.' : `Alles geht an ${e.to === ich ? 'dich' : name(e.to)}.`}`;
     case 'turn': return e.pid === ich ? 'Du bist dran.' : `${name(e.pid)} ist dran.`;
     case 'over': return `${v(e.winner, 'gewinnst', 'gewinnt')} die Partie.`;
     default: return null;
@@ -115,113 +127,138 @@ export function lage(S, wer, ich) {
   if (!p) return S.phase === 'over' ? 'Die Partie ist zu Ende.' : '';
   const du = wer === ich;
   const feld = SPACES[p.pos];
-  if (S.trade && S.trade.to === wer) return du ? `${S.players[S.trade.from].name} bietet dir einen Handel an. Schau ihn dir an.` : `${p.name} prüft ${S.trade.from === ich ? 'dein Angebot' : `das Angebot von ${S.players[S.trade.from].name}`}.`;
   switch (S.phase) {
     case 'roll':
-      if (p.jail) return du ? `Du sitzt im Gefängnis, Versuch ${p.jail} von 3. Ein Pasch, 50${NB}M oder eine Freikarte bringen dich raus.` : `${p.name} sitzt im Gefängnis und überlegt, wie es weitergeht.`;
-      if (S.canRollAgain) return du ? 'Pasch! Du darfst noch einmal würfeln.' : `${p.name} hatte einen Pasch und würfelt noch einmal.`;
-      return du ? 'Du bist dran. Würfle, oder baue und handle vorher.' : `${p.name} ist dran und würfelt gleich.`;
+      if (p.jail) return du ? `Du sitzt im Prüfamt, Versuch ${p.jail} von 3.` : `${p.name} sitzt im Prüfamt.`;
+      if (S.canRollAgain) return du ? 'Pasch! Du würfelst noch einmal.' : `${p.name} hatte einen Pasch und würfelt noch einmal.`;
+      return du ? 'Du bist dran.' : `${p.name} ist dran.`;
     case 'buy':
       if (!du) return `${feld.name} ist frei. ${p.name} überlegt.`;
-      return p.money >= feld.price ? `${feld.name} ist noch frei. Kaufst du für ${geld(feld.price)}?` : `${feld.name} ist frei, aber dir fehlen ${geld(feld.price - p.money)}. Du kannst Geld auftreiben${S.rules.auction ? ' oder versteigern lassen' : ''}.`;
+      return p.money >= feld.price ? `${feld.name} ist frei. Kaufen?` : `${feld.name} ist frei, dir fehlen ${geld(feld.price - p.money)}.`;
     case 'auction': {
-      const was = S.auction.kind === 'space' ? wo(S.auction.space) : S.auction.kind === 'hotel' ? 'das letzte Hotel' : 'das letzte Haus';
-      return du ? `Du bist mit Bieten dran: ${was}.` : `${p.name} überlegt ein Gebot für ${was}.`;
+      const was = S.auction.kind === 'space' ? wo(S.auction.space) : S.auction.kind === 'hotel' ? 'der letzte Skyscraper' : 'die letzte Ausbaustufe';
+      return du ? `Dein Gebot: ${was}` : `${p.name} überlegt ein Gebot: ${was}`;
     }
-    case 'card': return du ? `${DECKS[S.card.deck].name}: Lies deine Karte.` : `${p.name} liest die Karte.`;
+    case 'card': return du ? `${DECKS[S.card.deck].name}: Lies deine Karte.` : `${p.name} liest eine Karte.`;
     case 'debt': {
-      const an = S.debt.to === 'bank' ? 'der Bank' : S.debt.to === 'pot' ? 'dem Topf' : S.debt.to === ich ? 'dir' : S.players[S.debt.to].name;
-      return du ? `Du schuldest ${an} ${geld(S.debt.amount)}.` : `${p.name} schuldet ${an} ${geld(S.debt.amount)} und treibt Geld auf.`;
+      const an = S.debt.to === 'bank' ? 'der Bank' : S.debt.to === 'pot' ? 'dem Jackpot' : S.debt.to === ich ? 'dir' : S.players[S.debt.to].name;
+      return `${du ? 'Du schuldest' : `${p.name} schuldet`} ${an} ${geld(S.debt.amount)}.`;
     }
-    case 'end': return du ? 'Dein Zug ist fast vorbei. Bauen, handeln oder beenden?' : `${p.name} beendet gleich den Zug.`;
+    case 'end': return du ? 'Noch bauen oder handeln? Sonst Zug beenden.' : `${p.name} beendet gleich den Zug.`;
     default: return '';
   }
 }
 
-/* ---------- Spielerleiste ---------- */
+/* ---------- Spielerleiste, Markt und Aufträge ---------- */
+
+const balken = (S, pid) => Object.keys(GROUPS).map((g) => {
+  const felder = GROUPS[g].spaces;
+  if (!felder.some((i) => S.props[i]?.owner === pid)) return '';
+  const voll = felder.every((i) => S.props[i]?.owner === pid);
+  return `<span class="${voll ? 'is-voll' : ''}" style="--g:${GROUPS[g].color}">${felder.map((i) => `<i class="${S.props[i]?.owner !== pid ? 'is-leer' : S.props[i].mortgaged ? 'is-hypo' : ''}"></i>`).join('')}</span>`;
+}).join('');
 
 export function spielerleiste(S, { ich, wer, weg = {} }) {
   return S.order.map((pid) => {
     const p = S.players[pid];
-    const gruppen = Object.keys(GROUPS).map((g) => {
-      const eigene = GROUPS[g].spaces.filter((i) => S.props[i]?.owner === pid);
-      if (!eigene.length) return '';
-      const voll = eigene.length === GROUPS[g].spaces.length;
-      return `<span class="${voll ? 'is-voll' : ''}" style="--g:${GROUPS[g].color}">${GROUPS[g].spaces.map((i) => `<i class="${S.props[i]?.owner !== pid ? 'is-leer' : S.props[i].mortgaged ? 'is-hypo' : ''}"></i>`).join('')}</span>`;
-    }).join('');
-    const marke = p.out ? '<span class="mk-marke is-bot">raus</span>' : weg[pid] ? '<span class="mk-marke is-weg">weg</span>' : p.jail ? '<span class="mk-marke is-knast">Haft</span>' : p.bot ? '<span class="mk-marke is-bot">Bot</span>' : '';
+    const marke = p.out ? 'raus' : weg[pid] ? 'getrennt' : p.jail ? 'Prüfamt' : p.bot ? 'Bot' : '';
     const besitz = propsOf(S, pid).length;
-    return `<button type="button" class="mk-chip ${wer === pid ? 'is-dran' : ''} ${p.out ? 'is-raus' : ''}" style="--f:${esc(p.color)}" data-tu="spieler" data-pid="${esc(pid)}" data-k="chip${esc(pid)}" aria-label="${esc(p.name)}${p.bot ? ', Bot' : ''}, ${p.out ? 'ausgeschieden' : `${geld(p.money)}, ${mehrzahl(besitz, 'Grundstück', 'Grundstücke')}`}${wer === pid ? ', ist dran' : ''}. Besitz ansehen">
-      ${figur(p)}<span class="mk-chip-name"><span>${pid === ich ? 'Du' : esc(p.name)}</span>${symbol(p.color)}${marke}</span><span class="mk-zahl mk-chip-geld" data-geld="${esc(pid)}"></span>
-      <span class="mk-besitz">${gruppen}</span></button>`;
+    return `<button type="button" class="mk-chip ${wer === pid ? 'is-dran' : ''} ${p.out ? 'is-raus' : ''} ${marke === 'Bot' ? 'is-bot' : ''}" style="--f:${esc(p.color)}" data-tu="spieler" data-pid="${esc(pid)}" data-k="chip${esc(pid)}" aria-label="${esc(p.name)}${p.bot ? ', Bot' : ''}, ${p.out ? 'ausgeschieden' : `${geld(p.money)}, ${mehrzahl(besitz, 'Grundstück', 'Grundstücke')}`}${wer === pid ? ', ist dran' : ''}. Besitz ansehen">
+      ${figur(p)}<span class="mk-chip-name"><span>${pid === ich ? 'Du' : esc(p.name)}</span>${symbol(p.color)}${marke ? `<em class="${p.jail || weg[pid] ? 'is-rot' : ''}">${marke}</em>` : ''}</span><span class="mk-zahl mk-chip-geld" data-geld="${esc(pid)}"></span>
+      <span class="mk-besitz">${balken(S, pid)}</span></button>`;
   }).join('');
 }
 
-/** Feld der Person am Zug: Name, Preis und was es hier kostet. */
-export function ort(S, pid, ich) {
-  const p = S.players[pid];
-  const f = SPACES[p.pos];
-  const prop = S.props[p.pos];
-  const wem = prop && (prop.owner === ich ? 'gehört dir' : `gehört ${S.players[prop.owner].name}`);
-  const text = p.pos === 10 ? (p.jail ? 'sitzt im Gefängnis' : 'nur zu Besuch')
-    : !f.price ? { go: `200${NB}M im Vorbeigehen`, tax: `${geld(f.amount)} zahlen`, parking: S.rules.freeParkingPot ? `Topf: ${geld(S.pot)}` : 'Pause', gotojail: 'direkt in Haft' }[f.type] || 'Karte ziehen'
-      : prop ? `${wem}${prop.mortgaged ? ', beliehen' : f.type === 'utility' ? '' : `, Miete ${geld(rentFor(S, p.pos, 7))}`}` : 'noch frei';
-  return `<i style="--g:${f.group ? GROUPS[f.group].color : '#17463a'}"></i><b>${esc(p.pos === 10 ? 'Gefängnis' : f.name)}</b><small>${esc(text)}</small>${f.price ? `<span class="mk-zahl">${geld(f.price)}</span>` : ''}`;
+export function marktleiste(S) {
+  const teile = [];
+  if (S.market) teile.push(`<button type="button" data-tu="markt" data-k="markt" style="--g:${S.market.group ? GROUPS[S.market.group].color : 'var(--gold)'}"><i></i><span><b>${esc(marktText(S.market.id, S.market.group))}</b><small>${MARKETS[S.market.id].text}</small></span></button>`);
+  if (S.missions) teile.push(`<button type="button" data-tu="markt" data-k="auftraege" style="--g:var(--gold)"><i></i><span><b>Aufträge</b><small>${S.missions.open.length ? `${S.missions.open.length} offen, bis ${geld(Math.max(...S.missions.open.map((id) => MISSIONS[id].reward)))}` : 'alle erfüllt'}</small></span></button>`);
+  return teile.join('');
 }
 
-/* ---------- Urkunden ---------- */
+export function marktBogen(S, ich) {
+  const m = S.market;
+  const markt = m ? `<section class="mk-block"><h3>Marktlage</h3><p><b>${esc(marktText(m.id, m.group))}:</b> ${MARKETS[m.id].text}. ${S.round > m.until ? '' : `Gilt bis Ende von Runde ${m.until}.`}</p><p class="mk-hinweis">Danach: ${esc(marktText(m.next.id, m.next.group))}, ${MARKETS[m.next.id].text}.</p></section>` : '';
+  const a = S.missions;
+  const auftraege = a ? `<section class="mk-block"><h3>Aufträge</h3><p class="mk-hinweis">Offen für alle. Wer zuerst fertig ist, bekommt die Prämie.</p><ul class="mk-auftraege">${a.open.map((id) => `<li><span>${MISSIONS[id].name}</span><b class="mk-zahl">${geld(MISSIONS[id].reward)}</b></li>`).join('')}${Object.keys(a.done).map((id) => `<li class="is-fertig">${figur(S.players[a.done[id]], 'is-mini')}<span>${MISSIONS[id].name}<small>${a.done[id] === ich ? 'von dir erfüllt' : `erfüllt von ${esc(S.players[a.done[id]].name)}`}</small></span></li>`).join('')}</ul></section>` : '';
+  return { titel: 'Markt und Aufträge', leib: markt + auftraege };
+}
 
-export function urkunde(i, S, dicht = false) {
+/* ---------- Felder ---------- */
+
+const stufen = (n, max = 5) => `<span class="mk-stufen" role="img" aria-label="${stufeText(n)}">${Array.from({ length: max }, (_, k) => `<i class="${k < n ? 'is-an' : ''}"></i>`).join('')}</span>`;
+
+export function urkunde(i, S) {
   const f = SPACES[i];
-  const prop = S?.props[i];
-  const kurz = S?.rules.speed === 'kurz';
-  const zeile = (text, wert, jetzt) => `<tr class="${jetzt ? 'is-jetzt' : ''}"><td>${text}${jetzt ? '<span class="mk-sr"> (gilt jetzt)</span>' : ''}</td><td class="mk-zahl">${wert}</td></tr>`;
+  const prop = S.props[i];
+  const kurz = S.rules.speed === 'kurz';
   const offen = prop && !prop.mortgaged;
   const voll = prop && groupOwned(S, prop.owner, f.group);
-  const zahlDer = prop ? GROUPS[f.group].spaces.filter((n) => S.props[n]?.owner === prop.owner).length : 0;
-  let zeilen = '';
-  let kosten = '';
-  let hinweis = '';
-  if (f.type === 'street') {
-    zeilen = zeile('Miete', geld(f.rent[0]), offen && !voll) + zeile('mit ganzer Farbgruppe', geld(f.rent[0] * 2), offen && voll && !prop.houses);
-    for (let n = 1; n <= 5; n += 1) if (!(kurz && n === 4)) zeilen += zeile(`mit ${n === 5 ? 'Hotel' : haeuserText(n)}`, geld(f.rent[n]), offen && prop.houses === n);
-    kosten = zeile('Ein Haus kostet', geld(f.house)) + zeile('Ein Hotel kostet', `${geld(f.house)} + ${kurz ? 3 : 4} Häuser`);
-    hinweis = 'Gebaut wird, sobald dir die ganze Farbgruppe gehört.';
+  const hat = prop ? GROUPS[f.group].spaces.filter((n) => S.props[n]?.owner === prop.owner).length : 0;
+  const zeile = (text, wert, jetzt) => `<tr class="${jetzt ? 'is-jetzt' : ''}"><td>${text}${jetzt ? '<span class="mk-sr"> (gilt jetzt)</span>' : ''}</td><td class="mk-zahl">${wert}</td></tr>`;
+  let mieten = '';
+  let bau = '';
+  if (strasse(i)) {
+    mieten = zeile('Grundmiete', geld(f.rent[0]), offen && !voll) + zeile('ganzes Viertel', geld(f.rent[0] * 2), offen && voll && !prop.houses);
+    for (let n = 1; n <= 5; n += 1) if (!(kurz && n === 4)) mieten += zeile(stufeText(n), geld(f.rent[n]), offen && prop.houses === n);
+    bau = zeile('Jede Stufe kostet', geld(buildCost(S, i)));
   } else if (f.type === 'station') {
-    zeilen = f.rent.map((r, n) => zeile(`mit ${mehrzahl(n + 1, 'Bahnhof', 'Bahnhöfen')}`, geld(r), offen && zahlDer === n + 1)).join('');
-  } else {
-    zeilen = zeile('mit einem Werk', `${f.rent[0]} × Augenzahl`, offen && zahlDer === 1) + zeile('mit beiden Werken', `${f.rent[1]} × Augenzahl`, offen && zahlDer === 2);
-  }
-  const zeichen = f.type === 'station' ? ZEICHEN.bahn : f.type === 'utility' ? (i === 12 ? ZEICHEN.strom : ZEICHEN.wasser) : '';
-  return `<article class="mk-urkunde ${prop?.mortgaged ? 'is-hypo' : ''} ${dicht ? 'is-dicht' : ''}" style="${gruppeStil(f.group)}"><div>
-    <header>${zeichen}<small>Besitzurkunde</small><h3>${esc(f.name)}</h3></header>
-    <table><tbody>${zeilen}</tbody><tbody>${kosten}${zeile('Kaufpreis', geld(f.price))}${zeile('Hypothekenwert', geld(f.mortgage))}</tbody></table>
-    ${prop?.mortgaged ? `<p class="mk-klein"><b>Beliehen, bringt keine Miete.</b> Auslösen kostet ${geld(unmortgageCost(S, i))}.</p>` : hinweis && !dicht ? `<p class="mk-klein">${hinweis}</p>` : ''}
-  </div></article>`;
+    mieten = f.rent.map((r, n) => zeile(`mit ${mehrzahl(n + 1, 'Knoten', 'Knoten')}`, geld(r), offen && hat === n + 1)).join('');
+  } else mieten = f.rent.map((r, n) => zeile(n ? 'mit beiden Versorgern' : 'mit einem Versorger', `${r} × Augen`, offen && hat === n + 1)).join('');
+  if (!strasse(i) && S.rules.projects) bau = zeile('Erweiterung, verdoppelt die Miete', prop?.houses ? 'gebaut' : geld(buildCost(S, i)), Boolean(prop?.houses));
+  return `<article class="mk-urkunde" style="${gruppeStil(f.group)}"><header>${strasse(i) ? '' : feldIcon(i)}<div><small>${GROUPS[f.group].name}</small><h3>${esc(f.name)}</h3></div><span class="mk-zahl">${geld(f.price)}</span></header>
+    <table><tbody>${mieten}</tbody><tbody>${bau}${zeile('Hypothek bringt', geld(f.mortgage))}</tbody></table></article>`;
 }
 
 const FELDTEXT = {
-  go: (S) => `Wer über Los zieht, bekommt 200${NB}M.${S.rules.doubleOnGo ? ` Wer genau darauf landet, bekommt 400${NB}M.` : ''}`,
-  jail: () => `Wer hier landet, ist nur zu Besuch. Heraus kommst du mit einem Pasch, 50${NB}M oder einer Freikarte. Nach dem dritten Versuch musst du zahlen.`,
-  parking: (S) => (S.rules.freeParkingPot ? `Im Topf liegen ${geld(S.pot)}. Wer hier landet, bekommt alles.` : 'Eine Pause. Hier passiert nichts.'),
-  gotojail: () => `Du gehst direkt ins Gefängnis. Über Los kommst du dabei nicht, also gibt es auch keine 200${NB}M.`,
-  chance: () => 'Zieh die oberste Karte und tu, was darauf steht.',
-  chest: () => 'Zieh die oberste Karte und tu, was darauf steht.',
+  go: (S) => `Wer hier vorbeikommt, bekommt ${geld(SPACES[0].amount)} Kapital.${S.rules.doubleOnGo ? ` Wer genau hier landet, bekommt ${geld(SPACES[0].amount * 2)}.` : ''}`,
+  jail: () => `Wer hier landet, ist nur zu Besuch. Wer vorgeladen wird, sitzt fest: Raus kommst du mit einem Pasch, ${geld(JAIL_FINE)} oder einer Freikarte. Nach dem dritten Versuch musst du zahlen.`,
+  parking: (S) => (S.rules.freeParkingPot ? `Im Jackpot liegen ${geld(S.pot)}. Wer hier landet, bekommt alles.` : 'Eine Pause über den Dächern. Hier passiert nichts.'),
+  gotojail: () => 'Du gehst direkt ins Prüfamt. Kapital vom Gründerplatz gibt es auf dem Weg nicht.',
+  chance: () => 'Zieh eine Schlagzeile. Sie gilt sofort.',
+  chest: () => 'Zieh eine Insider-Karte. Sie gilt sofort.',
 };
 
 export function feldBogen(i, S, { ich, darfHandeln }) {
   const f = SPACES[i];
   const prop = S.props[i];
   const da = S.order.filter((pid) => S.players[pid].pos === i && !S.players[pid].out);
-  const gaeste = da.length ? `<p class="mk-hinweis">Hier ${da.length === 1 ? 'steht' : 'stehen'}: ${da.map((pid) => esc(S.players[pid].name)).join(', ')}</p>` : '';
-  if (!f.price) return { titel: f.name, leib: `<p style="font-size:17px">${f.type === 'tax' ? `Hier zahlst du ${geld(f.amount)}${S.rules.freeParkingPot ? ' in den Topf bei Frei Parken' : ' an die Bank'}.` : FELDTEXT[f.type](S)}</p>${gaeste}` };
+  const leute = da.length ? `<p class="mk-da">${da.map((pid) => figur(S.players[pid], 'is-mini')).join('')}<span>${da.map((pid) => (pid === ich ? 'Du' : esc(S.players[pid].name))).join(', ')} ${da.length === 1 && da[0] !== ich ? 'steht' : da.length === 1 ? 'stehst' : 'stehen'} hier</span></p>` : '';
+  const verdient = S.stats.earned[i];
+  const zahlen = `<p class="mk-hinweis">${mehrzahl(S.stats.visits[i], 'Besuch', 'Besuche')} in dieser Partie${verdient ? `, ${geld(verdient)} Miete eingebracht` : ''}.</p>`;
+  const zeigen = knopf('zeigen', 'Auf dem Feld zeigen', { daten: `data-i="${i}"` });
+  if (!f.price) {
+    const text = f.type === 'tax' ? (f.each ? `Hier zahlst du ${geld(f.each)} für jedes deiner Grundstücke.` : `Hier zahlst du ${geld(f.amount)}.`) + (S.rules.freeParkingPot ? ' Das Geld geht in den Jackpot.' : '') : FELDTEXT[f.type](S);
+    return { titel: f.name, leib: `<p class="mk-gross">${text}</p>${leute}${zahlen}`, fuss: zeigen };
+  }
   const besitzer = prop && S.players[prop.owner];
   const status = prop
-    ? `<p class="mk-hinweis" style="display:flex;gap:8px;align-items:center;justify-content:center">${figur(besitzer, 'is-mini')}<span>${prop.owner === ich ? 'Gehört <b>dir</b>' : `Gehört <b>${esc(besitzer.name)}</b>`}${f.type === 'street' ? `, ${haeuserText(prop.houses)}` : ''}.${f.type !== 'utility' && !prop.mortgaged ? ` Miete jetzt: <b>${geld(rentFor(S, i, 7))}</b>` : ''}</span></p>`
-    : `<p class="mk-hinweis" style="text-align:center">Noch frei. Wer hier landet, darf für <b>${geld(f.price)}</b> kaufen.</p>`;
-  const fuss = prop && prop.owner === ich ? knopf('verwalten', 'Meinen Besitz verwalten', { klasse: 'is-gruen' })
-    : prop && ich && darfHandeln ? knopf('handelneu', `Mit ${esc(besitzer.name)} darüber handeln`, { klasse: 'is-gruen', daten: `data-pid="${esc(prop.owner)}" data-i="${i}"` }) : '';
-  return { titel: f.name, leib: urkunde(i, S) + status + gaeste, fuss };
+    ? `<div class="mk-besitzer">${figur(besitzer)}<div><b>${prop.owner === ich ? 'Gehört dir' : `Gehört ${esc(besitzer.name)}`}</b><small>${prop.mortgaged ? `Beliehen, keine Miete. Ablösen kostet ${geld(unmortgageCost(S, i))}.` : f.type === 'utility' ? `Miete jetzt: ${f.rent[GROUPS.werk.spaces.filter((n) => S.props[n]?.owner === prop.owner).length - 1] * (prop.houses ? 2 : 1)} × Augen` : `Miete jetzt: ${geld(rentFor(S, i, 7))}`}</small></div>${strasse(i) ? stufen(prop.houses) : ''}</div>`
+    : `<div class="mk-besitzer is-frei"><div><b>Noch frei</b><small>Wer hier landet, kann es für ${geld(f.price)} kaufen.</small></div></div>`;
+  const haupt = prop && prop.owner === ich ? knopf('bauen', 'Bauen und beleihen', { klasse: 'is-haupt' })
+    : prop && ich && darfHandeln ? knopf('handelneu', `${esc(besitzer.name)} ein Angebot machen`, { klasse: 'is-haupt', daten: `data-pid="${esc(prop.owner)}" data-i="${i}"` }) : '';
+  return { titel: f.name, leib: status + urkunde(i, S) + leute + zahlen, fuss: `<div class="mk-reihe">${haupt}${zeigen}</div>` };
+}
+
+/** Alle Grundstücke nach Vierteln. filter: 'alle' | 'frei' | pid */
+export function felderBogen(S, { ich, filter }) {
+  const passt = (i) => filter === 'alle' || (filter === 'frei' ? !S.props[i] : S.props[i]?.owner === filter);
+  const frei = SPACES.filter((f) => f.price && !S.props[f.i]).length;
+  const leute = S.order.filter((pid) => !S.players[pid].out);
+  const wahlen = `<div class="mk-filter" role="group" aria-label="Anzeigen"><button type="button" data-tu="filter" data-w="alle" data-k="falle" aria-pressed="${filter === 'alle'}">Alle</button><button type="button" data-tu="filter" data-w="frei" data-k="ffrei" aria-pressed="${filter === 'frei'}">Frei (${frei})</button>${leute.map((pid) => `<button type="button" data-tu="filter" data-w="${esc(pid)}" data-k="f${esc(pid)}" aria-pressed="${filter === pid}">${figur(S.players[pid], 'is-mini')}${pid === ich ? 'Du' : esc(S.players[pid].name)}</button>`).join('')}</div>`;
+  const liste = Object.keys(GROUPS).map((g) => {
+    const felder = GROUPS[g].spaces.filter(passt);
+    if (!felder.length) return '';
+    const eigner = new Set(GROUPS[g].spaces.map((i) => S.props[i]?.owner));
+    const ganz = eigner.size === 1 && !eigner.has(undefined) ? S.players[[...eigner][0]] : null;
+    return `<section class="mk-viertel" style="${gruppeStil(g)}"><h3><i></i>${GROUPS[g].name}${ganz ? `<span>${symbol(ganz.color)} komplett: ${ganz.id === ich ? 'du' : esc(ganz.name)}</span>` : ''}</h3>${felder.map((i) => {
+      const prop = S.props[i];
+      const p = prop && S.players[prop.owner];
+      const miete = !prop ? 'frei' : prop.mortgaged ? 'beliehen' : SPACES[i].type === 'utility' ? 'Miete nach Augen' : `Miete ${geld(rentFor(S, i, 7))}`;
+      return `<button type="button" class="mk-feldzeile ${prop ? '' : 'is-frei'}" data-tu="feld" data-i="${i}" data-k="fz${i}">${p ? figur(p, 'is-mini') : '<span class="mk-leer"></span>'}<span><b>${esc(wo(i))}</b><small>${p ? `${prop.owner === ich ? 'du' : esc(p.name)}, ` : ''}${miete}</small></span>${prop && strasse(i) ? stufen(prop.houses) : ''}<span class="mk-zahl">${geld(SPACES[i].price)}</span></button>`;
+    }).join('')}</section>`;
+  }).join('');
+  return { titel: 'Grundstücke', leib: wahlen + (liste || '<p class="mk-hinweis">Hier ist nichts zu sehen.</p>') };
 }
 
 /* ---------- Aktionsbereich ---------- */
@@ -233,254 +270,264 @@ export const wuerfel = (dice) => {
 
 const zettel = (i, S) => {
   const f = SPACES[i];
-  const miete = f.type === 'street' ? `Miete ${zahl(f.rent[0])} bis ${geld(f.rent[5])}` : f.type === 'station' ? `Miete 25 bis 200${NB}M` : 'Miete nach Augenzahl';
+  const miete = strasse(i) ? `Miete ${zahl(f.rent[0])} bis ${geld(f.rent[5])}` : f.type === 'station' ? `Miete ${f.rent[0]} bis ${geld(f.rent[2])}` : 'Miete nach Augenzahl';
   const fehlen = GROUPS[f.group].spaces.filter((n) => n !== i);
-  const wer = [...new Set(fehlen.map((n) => S.props[n]?.owner).filter(Boolean))];
-  const zusatz = wer.length === 1 && fehlen.every((n) => S.props[n]?.owner === wer[0]) ? ` · macht Gruppe von ${esc(S.players[wer[0]].name)} voll` : '';
-  return `<button type="button" class="mk-zettel" style="${gruppeStil(f.group)}" data-tu="feld" data-i="${i}" data-k="zettel" aria-label="Urkunde ${esc(f.name)} ansehen"><i></i><b>${esc(f.name)}</b><small>${miete}${zusatz}</small><span class="mk-zahl">${geld(f.price)}</span></button>`;
-};
-
-const neben = (can, S, ich) => {
-  const teile = [];
-  if (propsOf(S, ich).length) teile.push(knopf('verwalten', can.build ? 'Bauen' : 'Besitz', { klasse: can.build ? 'is-gruen' : '' }));
-  if (can.offerTrade) teile.push(knopf('handelneu', 'Handeln'));
-  return teile.join('');
+  const besitzer = new Set(fehlen.map((n) => S.props[n]?.owner));
+  const [einer] = besitzer;
+  const zusatz = besitzer.size === 1 && einer ? `, vervollständigt ${GROUPS[f.group].name} für ${esc(S.players[einer].name)}` : '';
+  return `<button type="button" class="mk-zettel" style="${gruppeStil(f.group)}" data-tu="feld" data-i="${i}" data-k="zettel" aria-label="${esc(f.name)} ansehen"><i></i><b>${esc(f.name)}</b><small>${GROUPS[f.group].name}, ${miete}${zusatz}</small><span class="mk-zahl">${geld(f.price)}</span></button>`;
 };
 
 /** Knöpfe und Felder für die Person, auf die gewartet wird. can = legal() nach Typ sortiert. */
-export function aktionen(S, ich, can, { gross, gebot = '', angebotWartet = false } = {}) {
+export function aktionen(S, ich, can, { gebot = '', auto = null } = {}) {
   const p = S.players[ich];
-  if (can.rejectTrade) {
-    return `<div class="mk-reihe">${knopf('handelzeigen', 'Angebot ansehen', { klasse: 'is-haupt' })}</div>`;
-  }
+  const bauen = can.build && S.phase === 'end' ? knopf('bauen', 'Bauen', { k: 'bauen2' }) : '';
   if (S.phase === 'roll') {
     let h = '';
     if (p.jail) {
-      if (can.useJailCard) h += knopf('zug', 'Freikarte einlösen', { klasse: 'is-gruen', daten: 'data-typ="useJailCard"' });
-      if (can.payJail) h += knopf('zug', `50${NB}M zahlen`, { klasse: 'is-gruen', daten: 'data-typ="payJail"' });
+      if (can.useJailCard) h += knopf('zug', 'Freikarte einlösen', { daten: 'data-typ="useJailCard"' });
+      if (can.payJail) h += knopf('zug', `${geld(JAIL_FINE)} zahlen`, { daten: 'data-typ="payJail"' });
     }
-    return `<div class="mk-reihe">${knopf('zug', p.jail ? 'Auf Pasch würfeln' : S.canRollAgain ? 'Noch einmal würfeln' : 'Würfeln', { klasse: 'is-haupt', daten: 'data-typ="roll" data-haupt' })}${h}${neben(can, S, ich)}</div>`;
+    return `<div class="mk-reihe">${knopf('zug', p.jail ? 'Auf Pasch würfeln' : S.canRollAgain ? 'Noch einmal würfeln' : 'Würfeln', { klasse: 'is-haupt', daten: 'data-typ="roll" data-haupt' })}${h}</div>`;
   }
   if (S.phase === 'buy') {
     const i = p.pos;
-    const lassen = S.rules.auction ? 'Versteigern lassen' : 'Nicht kaufen';
-    return `${gross ? urkunde(i, S, true) : zettel(i, S)}
-      <div class="mk-reihe">${can.buy ? knopf('zug', `Kaufen für ${geld(SPACES[i].price)}`, { klasse: 'is-haupt', daten: 'data-typ="buy" data-haupt' }) : knopf('verwalten', 'Geld auftreiben', { klasse: 'is-haupt' })}
-      ${knopf('zug', lassen, { daten: 'data-typ="decline"' })}</div>
-      ${can.buy ? `<p class="mk-hinweis">Danach hast du noch <b>${geld(p.money - SPACES[i].price)}</b>.</p>` : ''}`;
+    return `${zettel(i, S)}
+      <div class="mk-reihe">${can.buy ? knopf('zug', 'Kaufen', { klasse: 'is-haupt', daten: 'data-typ="buy" data-haupt', small: `danach ${geld(p.money - SPACES[i].price)}` }) : knopf('bauen', 'Geld auftreiben', { klasse: 'is-haupt' })}
+      ${knopf('zug', S.rules.auction ? 'Versteigern' : 'Nicht kaufen', { daten: 'data-typ="decline"' })}</div>`;
   }
-  if (S.phase === 'card') return `<div class="mk-reihe">${knopf('zug', 'Alles klar', { klasse: 'is-haupt', daten: 'data-typ="ackCard" data-haupt' })}</div>`;
-  if (S.phase === 'auction') return bieten(S, ich, can, gebot);
+  if (S.phase === 'card') return `<div class="mk-reihe">${knopf('zug', 'Verstanden', { klasse: 'is-haupt', daten: 'data-typ="ackCard" data-haupt' })}</div>`;
+  if (S.phase === 'auction') return bieten(S, ich, can, gebot, auto);
   if (S.phase === 'debt') return schulden(S, ich, can);
-  if (S.phase === 'end') return `<div class="mk-reihe">${knopf('zug', 'Zug beenden', { klasse: 'is-haupt', daten: 'data-typ="endTurn" data-haupt' })}${neben(can, S, ich)}</div>${angebotWartet ? '<p class="mk-hinweis">Dein Angebot liegt auf dem Tisch.</p>' : ''}`;
+  if (S.phase === 'end') return `<div class="mk-reihe">${knopf('zug', 'Zug beenden', { klasse: 'is-haupt', daten: 'data-typ="endTurn" data-haupt' })}${bauen}</div>`;
   return '';
 }
 
-/** Versteigerung, auch für alle, die nur zuschauen (can leer). */
+/** Versteigerung, auch für alle, die nur zuschauen. */
 export function versteigerung(S, ich) {
   const a = S.auction;
-  const was = a.kind === 'space' ? zettel(a.space, S) : `<p class="mk-gut">${a.kind === 'hotel' ? 'Das letzte Hotel' : 'Das letzte Haus'} der Bank, wird sofort gebaut.</p>`;
+  const was = a.kind === 'space' ? zettel(a.space, S) : `<p class="mk-gut">${a.kind === 'hotel' ? 'Der letzte Skyscraper' : 'Die letzte Ausbaustufe'} der Bank, wird sofort gebaut.</p>`;
   const bar = ich && S.players[ich] && !S.players[ich].out ? `<span class="mk-bar"><small>Du hast</small><b class="mk-zahl">${geld(S.players[ich].money)}</b></span>` : '';
   const hoch = a.highBy
-    ? `<div class="mk-gebot"><span><small>Höchstgebot ${a.highBy === ich ? 'von dir' : `von ${esc(S.players[a.highBy].name)}`}</small><span class="mk-zahl mk-hammer">${geld(a.high)}</span></span>${figur(S.players[a.highBy])}${bar}</div>`
+    ? `<div class="mk-gebot">${figur(S.players[a.highBy])}<span><small>${a.highBy === ich ? 'Dein Höchstgebot' : `Höchstgebot von ${esc(S.players[a.highBy].name)}`}</small><span class="mk-zahl mk-hammer">${geld(a.high)}</span></span>${bar}</div>`
     : `<div class="mk-gebot"><span><small>Noch kein Gebot</small><span class="mk-zahl">ab ${geld(a.min)}</span></span>${bar}</div>`;
   const liste = S.order.filter((pid) => !S.players[pid].out).map((pid) => `<li class="${a.active.includes(pid) ? '' : 'is-weg'} ${a.turn === pid ? 'is-am-zug' : ''}">${figur(S.players[pid], 'is-mini')}${pid === ich ? 'Du' : esc(S.players[pid].name)}</li>`).join('');
   return `${was}${hoch}<ul class="mk-bieter" aria-label="Wer noch mitbietet">${liste}</ul>`;
 }
 
-function bieten(S, ich, can, gebot) {
+function bieten(S, ich, can, gebot, auto) {
   const a = S.auction;
   const p = S.players[ich];
-  const basis = a.high;
-  const stufen = a.high ? [1, 10, 50, 100] : [a.min, 50, 100, 200];
-  const knoepfe = stufen.map((n) => knopf('bieten', a.high ? `+${n}` : geld(n), { daten: `data-n="${basis + n}"`, k: `biet${n}`, aus: basis + n > p.money, small: a.high ? geld(basis + n) : '' })).join('');
+  const betraege = a.high ? [BID_STEP, 20, 50, 100].map((n) => a.high + n) : [a.min, 50, 100, 150];
+  const knoepfe = betraege.map((n) => knopf('bieten', a.high ? `+${n - a.high}` : geld(n), { daten: `data-n="${n}"`, k: `biet${n - a.high}`, aus: n > p.money, small: a.high ? geld(n) : '' })).join('');
   const orte = can.bid?.[0].spaces;
-  const wahl = orte ? `<label class="mk-hinweis mk-bauort">Bauen auf <select class="mk-feld" data-feld="gebotfeld" data-k="gebotfeld">${orte.map((i) => `<option value="${i}" ${i === can.bid[0].space ? 'selected' : ''}>${esc(wo(i))}</option>`).join('')}</select></label>` : '';
-  return `${versteigerung(S, ich)}${wahl}
+  const ort = orte ? `<label class="mk-hinweis mk-bauort">Bauen auf <select class="mk-feld" data-feld="gebotfeld" data-k="gebotfeld">${orte.map((i) => `<option value="${i}" ${i === can.bid[0].space ? 'selected' : ''}>${esc(wo(i))}</option>`).join('')}</select></label>` : '';
+  return `${versteigerung(S, ich)}${ort}
     ${can.bid ? `<div class="mk-vier">${knoepfe}</div>
-    <form class="mk-eigen" data-form="gebot"><input class="mk-feld" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-feld="gebot" data-k="gebot" aria-label="Eigenes Gebot, mindestens ${a.min} M" placeholder="Eigener Betrag" value="${esc(gebot)}"><button class="mk-btn is-gruen" data-k="gebotok">Bieten</button></form>` : `<p class="mk-warn">Dein Bargeld reicht nicht für ${geld(a.min)}.${can.mortgage || can.sell ? ' Du kannst noch etwas beleihen oder verkaufen.' : ''}</p>`}
-    <div class="mk-reihe">${can.mortgage || can.sell ? knopf('verwalten', 'Geld auftreiben') : ''}${knopf('zug', 'Passen', { daten: 'data-typ="pass"' })}</div>`;
+    <form class="mk-eigen" data-form="gebot"><input class="mk-feld" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-feld="gebot" data-k="gebot" aria-label="Eigener Betrag, mindestens ${geld(a.min)}" placeholder="Betrag" value="${esc(gebot)}"><button class="mk-btn" data-k="gebotok">Bieten</button>${knopf('autobieten', 'Auto bis', { k: 'autobieten' })}</form>` : `<p class="mk-warn">Dein Bargeld reicht nicht für ${geld(a.min)}.</p>`}
+    ${auto ? `<p class="mk-gut">Automatik bietet bis ${geld(auto)}.</p>` : ''}
+    <div class="mk-reihe">${!can.bid && (can.mortgage || can.sell) ? knopf('bauen', 'Geld auftreiben', { klasse: 'is-haupt' }) : ''}${knopf('zug', 'Aussteigen', { daten: 'data-typ="pass"' })}</div>`;
 }
 
 /** Vorschläge gegen Schulden, das Schmerzloseste zuerst. */
 export function vorschlaege(S, pid, can) {
   const fehlt = S.debt.amount - S.players[pid].money;
   const liste = [];
-  for (const m of can.mortgage || []) liste.push({ ...m, plus: m.refund, last: groupOwned(S, pid, SPACES[m.space].group) ? 2 : 1, text: `${wo(m.space)} beleihen` });
-  for (const v of can.sell || []) liste.push({ ...v, plus: v.refund, last: 3, text: `${S.props[v.space].houses === 5 ? 'Hotel' : 'Haus'} auf ${wo(v.space)} verkaufen` });
-  // In jeder Gruppe zuerst der kleinste Posten, der allein reicht, sonst der größte.
+  for (const m of can.mortgage || []) liste.push({ ...m, plus: m.refund, last: groupOwned(S, pid, SPACES[m.space].group) ? 2 : 1 });
+  for (const v of can.sell || []) liste.push({ ...v, plus: v.refund, last: 3 });
+  // In jeder Stufe zuerst der kleinste Posten, der allein reicht, sonst der größte.
   return liste.sort((a, b) => a.last - b.last || (b.plus >= fehlt) - (a.plus >= fehlt) || (a.plus >= fehlt ? a.plus - b.plus : b.plus - a.plus));
 }
 
 function schulden(S, ich, can) {
   const p = S.players[ich];
   const fehlt = S.debt.amount - p.money;
-  if (can.payDebt) {
-    return `<p class="mk-gut">Es reicht. Nach dem Bezahlen bleiben dir ${geld(p.money - S.debt.amount)}.</p><div class="mk-reihe">${knopf('zug', `${geld(S.debt.amount)} bezahlen`, { klasse: 'is-haupt', daten: 'data-typ="payDebt" data-haupt' })}${knopf('verwalten', 'Besitz')}</div>`;
-  }
-  const liste = vorschlaege(S, ich, can);
-  const hoechstens = maxRaise(S, ich);
+  if (can.payDebt) return `<p class="mk-gut">Es reicht. Danach hast du ${geld(p.money - S.debt.amount)}.</p><div class="mk-reihe">${knopf('zug', `${geld(S.debt.amount)} bezahlen`, { klasse: 'is-haupt', daten: 'data-typ="payDebt" data-haupt' })}</div>`;
   if (can.bankrupt) {
-    return `<p class="mk-warn">Dir fehlen noch ${geld(fehlt)}. Selbst wenn du alles verkaufst und beleihst, kommst du nur auf ${geld(hoechstens)}. ${can.offerTrade ? 'Retten kann dich nur noch ein Handel.' : ''}</p>
-      <div class="mk-reihe">${can.offerTrade ? knopf('handelneu', 'Handel versuchen', { klasse: 'is-gruen' }) : ''}${liste.length ? knopf('verwalten', 'Besitz') : ''}${knopf('bankrott', 'Bankrott anmelden')}</div>`;
+    return `<p class="mk-warn">Dir fehlen ${geld(fehlt)}. Mit Verkaufen und Beleihen kommst du höchstens auf ${geld(maxRaise(S, ich))}. Retten kann dich nur ein Handel.</p>
+      <div class="mk-reihe">${can.offerTrade ? knopf('handeln', 'Handel versuchen', { klasse: 'is-haupt', k: 'handeln2' }) : ''}${knopf('bankrott', 'Insolvenz anmelden')}</div>`;
   }
-  return `<p class="mk-warn">Dir fehlen noch <span class="mk-zahl">${geld(fehlt)}</span>.</p>
-    <div class="mk-posten">${liste.slice(0, 3).map((v) => `<button type="button" data-tu="zug" data-typ="${v.type}" data-i="${v.space}" data-k="vor${v.type}${v.space}" style="${gruppeStil(SPACES[v.space].group)}"><i class="mk-balken"></i><span>${esc(v.text)}</span><b class="mk-zahl">+${geld(v.plus)}</b></button>`).join('')}</div>
-    <div class="mk-reihe">${knopf('schuldenauto', 'Automatisch auftreiben', { klasse: 'is-haupt', daten: 'data-haupt' })}${knopf('verwalten', 'Selbst aussuchen')}${can.offerTrade ? knopf('handelneu', 'Handeln') : ''}</div>`;
+  return `<p class="mk-warn">Dir fehlen <b class="mk-zahl">${geld(fehlt)}</b>. Entscheide selbst, was du verkaufst oder beleihst.</p>
+    <div class="mk-reihe">${knopf('bauen', 'Geld auftreiben', { klasse: 'is-haupt', daten: 'data-haupt' })}${knopf('schuldenauto', 'Automatisch')}${can.offerTrade ? knopf('handeln', 'Handeln', { k: 'handeln2' }) : ''}</div>`;
 }
 
 export function ereigniskarte(card, S, { ich, klickbar }) {
   const p = S.players[card.pid];
-  return `<button type="button" class="mk-karte is-${card.deck}" ${klickbar ? 'data-tu="zug" data-typ="ackCard"' : 'data-tu="skip"'} data-k="karte"><div><h3>${ZEICHEN[card.deck]}${DECKS[card.deck].name}</h3><p>${esc(card.text).replace(/(\d) M\b/g, `$1${NB}M`)}</p><footer>${figur(p, 'is-mini')}${card.pid === ich ? 'Deine Karte' : `Karte für ${esc(p.name)}`}</footer></div></button>`;
+  return `<button type="button" class="mk-karte is-${card.deck}" ${klickbar ? 'data-tu="zug" data-typ="ackCard"' : 'data-tu="skip"'} data-k="karte"><h3><svg viewBox="-21 -21 42 42" aria-hidden="true"><path d="${iconPath({ type: card.deck })}" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>${DECKS[card.deck].name}</h3><p>${mitNB(card.text)}</p><footer>${figur(p, 'is-mini')}${card.pid === ich ? 'Deine Karte' : `Karte für ${esc(p.name)}`}</footer></button>`;
 }
 
-export function protokoll(S) {
-  return [...S.log].reverse().map((z) => `<li style="--f:${esc(S.players[z.pid]?.color || '#b9a678')}"><span>${esc(z.text)}</span></li>`).join('');
-}
-
-/* ---------- Besitz verwalten ---------- */
-
-const haeuserBild = (n) => (n === 5 ? '<span class="mk-haeuser" role="img" aria-label="Hotel"><i class="is-hotel"></i></span>' : n ? `<span class="mk-haeuser" role="img" aria-label="${haeuserText(n)}">${'<i></i>'.repeat(n)}</span>` : '');
-
-/** warum(typ, feld) -> null (geht) oder Begründung */
-export function besitzBogen(S, pid, { ich, can, warum, darfHandeln, meinZug }) {
-  const p = S.players[pid];
-  const eigen = pid === ich;
-  const gruppen = Object.keys(GROUPS).filter((g) => GROUPS[g].spaces.some((i) => S.props[i]?.owner === pid));
-  const finde = (typ, i) => (can[typ] || []).find((a) => a.space === i);
-  const leib = gruppen.map((g) => {
-    const felder = GROUPS[g].spaces;
-    const eigene = felder.filter((i) => S.props[i]?.owner === pid);
-    const voll = eigene.length === felder.length;
-    const strasse = SPACES[felder[0]].type === 'street';
-    const fehlend = felder.filter((i) => !eigene.includes(i)).map((i) => `${wo(i)} (${S.props[i] ? (S.props[i].owner === ich ? 'gehört dir' : `gehört ${S.players[S.props[i].owner].name}`) : 'noch frei'})`);
-    const zeilen = eigene.map((i) => {
-      const f = SPACES[i];
-      const prop = S.props[i];
-      const miete = prop.mortgaged ? 'beliehen, keine Miete' : f.type === 'utility' ? `${f.rent[eigene.length - 1]} × Augen` : `Miete ${geld(rentFor(S, i, 7))}`;
-      let knoepfe = '';
-      const gruende = new Set();
-      if (eigen) {
-        const taste = (typ, text, small) => {
-          const grund = warum(typ, i);
-          if (grund && typ !== 'sell') gruende.add(grund);
-          return knopf('zug', text, { klasse: `is-klein ${typ === 'build' && !grund ? 'is-gruen' : ''}`, daten: `data-typ="${typ}" data-i="${i}"`, aus: Boolean(grund), small });
-        };
-        if (strasse && voll && !prop.mortgaged && prop.houses < 5) {
-          const hotel = prop.houses === (S.rules.speed === 'kurz' ? 3 : 4);
-          knoepfe += taste('build', hotel ? 'Hotel bauen' : 'Haus bauen', `−${geld(f.house)}`);
-        }
-        if (prop.houses) knoepfe += taste('sell', prop.houses === 5 ? 'Hotel verkaufen' : 'Haus verkaufen', `+${geld(finde('sell', i)?.refund ?? f.house / 2)}`);
-        else if (prop.mortgaged) knoepfe += taste('unmortgage', 'Auslösen', `−${geld(unmortgageCost(S, i))}`);
-        else if (!felder.some((n) => S.props[n]?.houses)) knoepfe += taste('mortgage', 'Beleihen', `+${geld(f.mortgage)}`);
-      }
-      return `<div class="mk-strasse"><div class="mk-strasse-kopf"><button type="button" data-tu="feld" data-i="${i}" data-k="str${i}">${esc(f.name)}</button>${haeuserBild(prop.houses)}<span>${miete}</span></div>${knoepfe ? `<div class="mk-knopfpaar">${knoepfe}</div>` : ''}${meinZug && gruende.size ? `<p class="mk-grund">${[...gruende].map(esc).join(' ')}</p>` : ''}</div>`;
-    }).join('');
-    const rest = strasse && voll ? 'komplett' : `${eigene.length} von ${felder.length}`;
-    return `<section class="mk-gruppe" style="${gruppeStil(g)}"><header><h3>${GROUPS[g].name}</h3><span>${rest}</span></header>${zeilen}${!voll ? `<p class="mk-grund" style="padding:8px 12px 10px;border-top:1px solid #e6d9b6">${strasse && eigen ? 'Zum Bauen fehlt' : 'Es fehlt'}: ${esc(fehlend.join(', '))}</p>` : ''}</section>`;
+export function protokoll(S, viel = false) {
+  let zug = null;
+  const zeilen = [...S.log].reverse().slice(0, viel ? 120 : 30);
+  return zeilen.map((z) => {
+    const kopf = viel && z.turn !== zug ? `<li class="mk-zugkopf">Zug ${z.turn}</li>` : '';
+    zug = z.turn;
+    return `${kopf}<li style="--f:${esc(S.players[z.pid]?.color || '#5d6676')}"><span>${mitNB(z.text)}</span></li>`;
   }).join('');
-  const sperre = eigen && !meinZug && gruppen.length ? `<p class="mk-warn" style="background:#efe2bf;color:var(--tinte)">Bauen und beleihen kannst du in deinem Zug oder zwischen zwei Zügen.</p>` : '';
-  const kopf = `<div style="display:flex;gap:10px;align-items:center">${figur(p)}<div><b class="mk-zahl" style="font-size:22px">${geld(p.money)}</b><div class="mk-hinweis">bar, Vermögen insgesamt ${geld(netWorth(S, pid))}${p.jailCards.length ? `, ${mehrzahl(p.jailCards.length, 'Freikarte', 'Freikarten')}` : ''}</div></div></div>`;
-  const bank = eigen && gruppen.some((g) => groupOwned(S, pid, g) && SPACES[GROUPS[g].spaces[0]].type === 'street') ? `<p class="mk-hinweis">Die Bank hat noch ${mehrzahl(S.bank.houses, 'Haus', 'Häuser')} und ${mehrzahl(S.bank.hotels, 'Hotel', 'Hotels')}.</p>` : '';
+}
+
+/* ---------- Bauen und Beleihen: ein Plan, eine Vorschau, ein Klick ---------- */
+
+/** plan = { levels: { Feld: Stufe }, loans: { Feld: bool } }, vorschau = { ok, message, state } */
+export function bauBogen(S, pid, { plan, vorschau, schuldner }) {
+  const p = S.players[pid];
+  const top = S.rules.speed === 'kurz' ? 3 : 4;
+  const hoch = (n) => (n >= 5 ? top + 1 : n);
+  const eigene = propsOf(S, pid);
+  const stufe = (i) => plan.levels[i] ?? S.props[i].houses;
+  const beliehen = (i) => plan.loans[i] ?? S.props[i].mortgaged;
+  const gruppen = Object.keys(GROUPS).filter((g) => GROUPS[g].spaces.some((i) => eigene.includes(i)))
+    .sort((a, b) => groupOwned(S, pid, b) - groupOwned(S, pid, a));
+  const leib = gruppen.map((g) => {
+    const alle = GROUPS[g].spaces;
+    const felder = alle.filter((i) => eigene.includes(i));
+    const voll = felder.length === alle.length;
+    const strassen = strasse(alle[0]);
+    const baubar = strassen ? voll : S.rules.projects;
+    const max = strassen ? top + 1 : 1;
+    const bebaut = strassen && felder.some((i) => stufe(i));
+    const fehlt = alle.filter((i) => !felder.includes(i)).map((i) => `${wo(i)} (${S.props[i] ? esc(S.players[S.props[i].owner].name) : 'frei'})`).join(', ');
+    const zeilen = felder.map((i) => {
+      const n = hoch(stufe(i));
+      const neu = plan.levels[i] !== undefined || plan.loans[i] !== undefined;
+      const stepper = baubar && !beliehen(i) ? `<span class="mk-stepper"><button type="button" data-tu="stufe" data-i="${i}" data-n="-1" data-k="sm${i}" aria-label="${esc(wo(i))} eine Stufe weniger" ${n ? '' : 'disabled'}>−</button>${stufen(n, max)}<button type="button" data-tu="stufe" data-i="${i}" data-n="1" data-k="sp${i}" aria-label="${esc(wo(i))} eine Stufe mehr" ${n < max && !schuldner ? '' : 'disabled'}>+</button></span>` : '';
+      const loan = !bebaut && !(n && !strassen) ? `<button type="button" class="mk-loan" data-tu="beleihen" data-i="${i}" data-k="bl${i}" aria-pressed="${beliehen(i)}">${beliehen(i) ? 'Beliehen' : 'Beleihen'}<small>${beliehen(i) && S.props[i].mortgaged ? `ablösen ${geld(unmortgageCost(S, i))}` : `+${geld(SPACES[i].mortgage)}`}</small></button>` : '';
+      const miete = beliehen(i) ? 'keine Miete' : SPACES[i].type === 'utility' ? 'Miete nach Augen' : `Miete ${geld(rentFor(vorschau.ok ? vorschau.state : S, i, 7))}`;
+      return `<div class="mk-bauzeile ${neu ? 'is-neu' : ''}"><button type="button" class="mk-link" data-tu="feld" data-i="${i}" data-k="bf${i}"><b>${esc(wo(i))}</b><small>${miete}${strassen && n ? `, ${n > top ? 'Skyscraper' : `Stufe ${n}`}` : ''}</small></button>${stepper}${loan}</div>`;
+    }).join('');
+    const alleHoch = strassen && voll && !schuldner ? `<button type="button" class="mk-mini" data-tu="viertelhoch" data-g="${g}" data-k="vh${g}">Alle +1 für ${geld(felder.reduce((sum, i) => sum + buildCost(S, i), 0))}</button>` : '';
+    return `<section class="mk-viertel" style="${gruppeStil(g)}"><h3><i></i>${GROUPS[g].name}<span>${voll ? 'komplett' : `${felder.length} von ${alle.length}`}</span>${alleHoch}</h3>${zeilen}${!voll && strassen ? `<p class="mk-hinweis">Zum Bauen fehlt: ${fehlt}</p>` : ''}</section>`;
+  }).join('');
+  const geaendert = Object.keys(plan.levels).length + Object.keys(plan.loans).length > 0;
+  const nachher = vorschau.ok ? vorschau.state.players[pid].money : null;
+  const ertrag = (st) => eigene.reduce((sum, i) => sum + rentFor(st, i, 7), 0);
+  const schuld = schuldner ? S.debt.amount : 0;
+  const bilanz = nachher === null ? '' : vorschau.state.phase === 'auction' && S.phase !== 'auction' ? '<p class="mk-warn">Das ist der letzte Vorrat der Bank, und andere wollen auch bauen. Es wird geboten.</p>' : `<dl class="mk-bilanz"><div><dt>${nachher >= p.money ? 'Bringt' : 'Kostet'}</dt><dd class="mk-zahl ${nachher >= p.money ? 'is-plus' : 'is-minus'}">${plusGeld(nachher - p.money)}</dd></div><div><dt>Bargeld danach</dt><dd class="mk-zahl">${geld(nachher)}</dd></div>${schuldner ? `<div><dt>${nachher >= schuld ? 'Reicht, übrig' : 'Fehlt noch'}</dt><dd class="mk-zahl ${nachher >= schuld ? 'is-plus' : 'is-minus'}">${geld(Math.abs(nachher - schuld))}</dd></div>` : `<div><dt>Alle Mieten zusammen</dt><dd class="mk-zahl">${zahl(ertrag(S))} → ${geld(ertrag(vorschau.state))}</dd></div>`}</dl>`;
+  const sperre = S.phase === 'auction' ? '<p class="mk-warn">Während der Versteigerung kannst du nur verkaufen und beleihen.</p>' : '';
   return {
-    titel: eigen ? 'Mein Besitz' : p.name,
-    leib: kopf + sperre + (leib || `<p class="mk-hinweis">${eigen ? 'Du besitzt noch nichts. Lande auf einem freien Feld und kauf es.' : 'Noch kein Besitz.'}</p>`) + bank,
-    fuss: !eigen && !p.out && darfHandeln ? knopf('handelneu', `Mit ${esc(p.name)} handeln`, { klasse: 'is-gruen', daten: `data-pid="${esc(pid)}"` }) : eigen && can.offerTrade ? knopf('handelneu', 'Handeln') : '',
+    titel: schuldner ? 'Geld auftreiben' : 'Bauen und beleihen',
+    leib: `<p class="mk-konto"><span>Bargeld <b class="mk-zahl">${geld(p.money)}</b></span>${schuldner ? `<span>Schulden <b class="mk-zahl is-minus">${geld(schuld)}</b></span>` : `<span>Vorrat der Bank: ${S.bank.houses} Stufen, ${S.bank.hotels} Skyscraper</span>`}</p>${sperre}${leib || '<p class="mk-hinweis">Du besitzt noch nichts. Lande auf einem freien Feld und kauf es, oder mach jemandem ein Angebot.</p>'}`,
+    fuss: gruppen.length ? `${geaendert ? (vorschau.ok ? bilanz : `<p class="mk-warn">${esc(vorschau.message)}</p>`) : `<p class="mk-hinweis">${schuldner ? 'Stell zusammen, was du verkaufst oder beleihst.' : 'Stell mit + und − einen Plan zusammen. Gebaut wird erst, wenn du bestätigst.'}</p>`}<div class="mk-reihe">${knopf('planjetzt', 'Plan ausführen', { klasse: 'is-haupt', aus: !vorschau.ok, daten: 'data-haupt' })}${geaendert ? knopf('planweg', 'Zurücksetzen') : ''}</div>` : '',
+  };
+}
+
+export function spielerBogen(S, pid, { ich, darfHandeln }) {
+  const p = S.players[pid];
+  const felder = propsOf(S, pid);
+  const kopf = `<div class="mk-besitzer">${figur(p)}<div><b class="mk-zahl">${geld(p.money)}</b><small>Vermögen ${geld(p.out ? 0 : netWorth(S, pid))}${p.jailCards.length ? `, ${mehrzahl(p.jailCards.length, 'Freikarte', 'Freikarten')}` : ''}</small></div></div>`;
+  const rest = felderBogen(S, { ich, filter: pid }).leib.replace(/^<div class="mk-filter[\s\S]*?<\/div>/, '');
+  return {
+    titel: p.name,
+    leib: kopf + (felder.length ? rest : '<p class="mk-hinweis">Noch kein Besitz.</p>'),
+    fuss: `<div class="mk-reihe">${!p.out && darfHandeln && pid !== ich ? knopf('handelneu', 'Handel anbieten', { klasse: 'is-haupt', daten: `data-pid="${esc(pid)}"` }) : ''}${p.out ? '' : knopf('zeigfigur', 'Figur zeigen', { daten: `data-pid="${esc(pid)}"` })}</div>`,
   };
 }
 
 /* ---------- Handel ---------- */
 
-/** Farbgruppen, die pid durch den Tausch gewinnt oder verliert. */
-function gruppenWechsel(S, von, an, give, take) {
+/** Viertel, die pid durch den Tausch gewinnt oder verliert. */
+function viertelWechsel(S, von, an, give, take) {
   const besitzer = (i) => (give.props.includes(i) ? an : take.props.includes(i) ? von : S.props[i]?.owner);
   const out = { [von]: { plus: [], minus: [] }, [an]: { plus: [], minus: [] } };
-  for (const g of Object.keys(GROUPS)) {
-    for (const pid of [von, an]) {
-      const vorher = groupOwned(S, pid, g);
-      const nachher = GROUPS[g].spaces.every((i) => besitzer(i) === pid);
-      if (nachher && !vorher) out[pid].plus.push(GROUPS[g].name);
-      if (vorher && !nachher) out[pid].minus.push(GROUPS[g].name);
-    }
+  for (const g of Object.keys(GROUPS)) for (const pid of [von, an]) {
+    const vorher = groupOwned(S, pid, g);
+    const nachher = GROUPS[g].spaces.every((i) => besitzer(i) === pid);
+    if (nachher && !vorher) out[pid].plus.push(GROUPS[g].name);
+    if (vorher && !nachher) out[pid].minus.push(GROUPS[g].name);
   }
   return out;
 }
-const seitenWert = (S, seite) => seite.money + seite.props.reduce((n, i) => n + (S.props[i]?.mortgaged ? SPACES[i].mortgage : SPACES[i].price), 0) + seite.jailCards * 50;
+const seitenWert = (S, seite) => seite.money + seite.props.reduce((n, i) => n + (S.props[i]?.mortgaged ? SPACES[i].mortgage : SPACES[i].price), 0) + seite.jailCards * JAIL_FINE;
 
 function waage(S, h, ich, fees = {}) {
-  const wechsel = gruppenWechsel(S, h.from, h.to, h.give, h.take);
-  const zeile = (pid, seite) => `<div><dt>${pid === ich ? 'Du bekommst' : `${esc(S.players[pid].name)} bekommt`}</dt><dd class="mk-zahl"><b>${geld(seitenWert(S, seite))}</b></dd></div>`;
+  const wechsel = viertelWechsel(S, h.from, h.to, h.give, h.take);
+  const name = (pid) => esc(S.players[pid].name);
+  const wert = (pid, seite) => `<div><dt>${pid === ich ? 'Du bekommst' : `${name(pid)} bekommt`}</dt><dd class="mk-zahl">${geld(seitenWert(S, seite))}</dd></div>`;
   const merk = [h.from, h.to].flatMap((pid) => {
-    const wer = pid === ich ? 'Du hast' : `${esc(S.players[pid].name)} hat`;
+    const wer = pid === ich ? 'Du hast' : `${name(pid)} hat`;
     return [
       ...(wechsel[pid].plus.length ? [`<p class="${pid === ich ? 'mk-gut' : 'mk-warn'}">${wer} danach komplett: ${wechsel[pid].plus.join(', ')}</p>`] : []),
       ...(wechsel[pid].minus.length ? [`<p class="mk-warn">${wer} danach nicht mehr komplett: ${wechsel[pid].minus.join(', ')}</p>`] : []),
-      ...(fees[pid] ? [`<p class="mk-hinweis">${pid === ich ? 'Du zahlst' : `${esc(S.players[pid].name)} zahlt`} dazu ${geld(fees[pid])} Zinsen für übernommene Hypotheken.</p>`] : []),
+      ...(fees[pid] ? [`<p class="mk-hinweis">${pid === ich ? 'Du zahlst' : `${name(pid)} zahlt`} dazu ${geld(fees[pid])} Gebühr für übernommene Hypotheken.</p>`] : []),
     ];
   }).join('');
-  return `<dl class="mk-waage">${zeile(h.from, h.take)}${zeile(h.to, h.give)}</dl><p class="mk-hinweis mk-rechnung" style="font-size:12.5px">Gerechnet nach Kaufpreis, Freikarten zu 50${NB}M.</p>${merk}`;
+  return `<dl class="mk-bilanz" aria-label="Wert nach Kaufpreis">${wert(h.from, h.take)}${wert(h.to, h.give)}</dl>${merk}`;
 }
 
+const inhalt = (S, s) => [...(s.money ? [geld(s.money)] : []), ...s.props.map((i) => esc(wo(i))), ...(s.jailCards ? [mehrzahl(s.jailCards, 'Freikarte', 'Freikarten')] : [])].join(', ') || 'nichts';
 const postenText = (S, i) => {
-  const f = SPACES[i];
-  const besitzer = S.props[i]?.owner;
-  const n = GROUPS[f.group].spaces.filter((x) => S.props[x]?.owner === besitzer).length;
-  return `<i class="mk-balken"></i><span>${esc(f.name)}<small>${geld(f.price)}, ${n} von ${GROUPS[f.group].spaces.length}${S.props[i]?.mortgaged ? ', beliehen' : ''}</small></span>`;
+  const n = GROUPS[SPACES[i].group].spaces.filter((x) => S.props[x]?.owner === S.props[i]?.owner).length;
+  return `<i></i><span>${esc(wo(i))}<small>${geld(SPACES[i].price)}, ${n}/${GROUPS[SPACES[i].group].spaces.length}${S.props[i]?.mortgaged ? ', beliehen' : ''}</small></span>`;
 };
 
+/** Eingang: fremde Angebote als Karten über dem Aktionsbereich. */
+export function eingang(S, liste, reihum) {
+  return liste.map((t) => `<div class="mk-post">${figur(S.players[t.from], 'is-mini')}<p><b>${esc(S.players[t.from].name)}</b> ${t.counter ? 'macht ein Gegenangebot' : 'bietet einen Handel an'}${reihum ? ` (an ${esc(S.players[t.to].name)})` : ''}<small>${inhalt(S, t.give)} gegen ${inhalt(S, t.take)}</small></p>${knopf('angebot', 'Ansehen', { klasse: 'is-klein is-gold', daten: `data-id="${t.id}"` })}</div>`).join('');
+}
+
+/** Übersicht: offene Angebote und mit wem gehandelt werden kann. */
+export function handelBogen(S, { ich, partner }) {
+  const zeile = (t, meins) => `<button type="button" class="mk-feldzeile" data-tu="angebot" data-id="${t.id}" data-k="an${t.id}">${figur(S.players[meins ? t.to : t.from], 'is-mini')}<span><b>${meins ? `An ${esc(S.players[t.to].name)}, wartet auf Antwort` : `Von ${esc(S.players[t.from].name)}`}</b><small>${inhalt(S, t.give)} gegen ${inhalt(S, t.take)}</small></span></button>`;
+  const an = tradesTo(S, ich).map((t) => zeile(t, false)).join('');
+  const von = tradesFrom(S, ich).map((t) => zeile(t, true)).join('');
+  return {
+    titel: 'Handeln',
+    leib: `${an || von ? `<section class="mk-block"><h3>Offene Angebote</h3>${an}${von}</section>` : ''}<section class="mk-block"><h3>Neues Angebot an</h3>${partner.map((pid) => `<button type="button" class="mk-feldzeile" data-tu="handelneu" data-pid="${esc(pid)}" data-k="hn${esc(pid)}">${figur(S.players[pid])}<span><b>${esc(S.players[pid].name)}</b><small>${geld(S.players[pid].money)} bar, ${mehrzahl(propsOf(S, pid).length, 'Grundstück', 'Grundstücke')}</small></span><span class="mk-besitz">${balken(S, pid)}</span></button>`).join('')}</section><p class="mk-hinweis">Angebote gehen jederzeit, auch wenn andere dran sind. Unbeantwortete verfallen nach zwei Runden.</p>`,
+  };
+}
+
 /** Zusammenstellen: h = { from, to, give, take, gegen } */
-export function handelBogen(S, h, { ich, partner, check }) {
+export function entwurfBogen(S, h, { ich, check }) {
   const seite = (pid, key) => {
     const s = h[key];
     const p = S.players[pid];
     const du = pid === ich;
-    const felder = propsOf(S, pid).sort((a, b) => a - b);
-    const bebaut = (i) => SPACES[i].type === 'street' && GROUPS[SPACES[i].group].spaces.some((n) => S.props[n]?.houses);
-    const karten = p.jailCards.length ? `<button type="button" data-tu="hfrei" data-seite="${key}" data-k="hfrei${key}" aria-pressed="${s.jailCards > 0}" style="--g:var(--gold)"><i class="mk-balken"></i><span>Freikarte<small>${s.jailCards} von ${p.jailCards.length}</small></span></button>` : '';
+    const felder = propsOf(S, pid).sort((a, b) => Object.keys(GROUPS).indexOf(SPACES[a].group) - Object.keys(GROUPS).indexOf(SPACES[b].group) || a - b);
+    const bebaut = (i) => (strasse(i) ? GROUPS[SPACES[i].group].spaces.some((n) => S.props[n]?.houses) : S.props[i].houses > 0);
+    const karten = p.jailCards.length ? `<button type="button" data-tu="hfrei" data-seite="${key}" data-k="hfrei${key}" aria-pressed="${s.jailCards > 0}" style="--g:var(--gold)"><i></i><span>Freikarte<small>${s.jailCards} von ${p.jailCards.length}</small></span></button>` : '';
+    const schritt = (n) => `<button type="button" class="mk-mini" data-tu="hgeld" data-seite="${key}" data-n="${n}" data-k="hg${n}${key}" aria-label="${Math.abs(n)} ${CURRENCY} ${n < 0 ? 'weniger' : 'mehr'}">${n < 0 ? '−' : '+'}${Math.abs(n)}</button>`;
     return `<section class="mk-seite"><h3>${figur(p, 'is-mini')}<span>${du ? 'Du gibst' : `${esc(p.name)} gibt`}</span></h3>
-      <div class="mk-geldwahl"><button type="button" class="mk-btn" data-tu="hgeld" data-seite="${key}" data-n="-10" data-k="hm${key}" aria-label="10 M weniger">−</button><input class="mk-feld" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-feld="hgeld" data-seite="${key}" data-k="hg${key}" aria-label="Geld, das ${du ? 'du gibst' : `${esc(p.name)} gibt`}" value="${s.money || ''}" placeholder="0${NB}M"><button type="button" class="mk-btn" data-tu="hgeld" data-seite="${key}" data-n="10" data-k="hp${key}" aria-label="10 M mehr">+</button></div>
-      <p class="mk-hinweis" style="font-size:12.5px">hat ${geld(p.money)}</p>
-      <div class="mk-posten">${felder.map((i) => `<button type="button" data-tu="hfeld" data-seite="${key}" data-i="${i}" data-k="hf${i}" style="${gruppeStil(SPACES[i].group)}" aria-pressed="${s.props.includes(i)}" ${bebaut(i) ? 'disabled title="Erst die Häuser der Gruppe verkaufen"' : ''}>${postenText(S, i)}</button>`).join('')}${karten}${felder.length || karten ? '' : '<p class="mk-hinweis">Kein Besitz</p>'}</div></section>`;
+      <label class="mk-geldwahl"><input class="mk-feld" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-feld="hgeld" data-seite="${key}" data-k="hg${key}" aria-label="Geld, das ${du ? 'du gibst' : `${esc(p.name)} gibt`}" value="${s.money || ''}" placeholder="0"><span>${CURRENCY}</span></label>
+      <div class="mk-schritte">${schritt(-50)}${schritt(10)}${schritt(50)}${schritt(100)}</div><p class="mk-hinweis">von ${geld(p.money)}</p>
+      <div class="mk-posten">${felder.map((i) => `<button type="button" data-tu="hfeld" data-seite="${key}" data-i="${i}" data-k="hf${i}" style="${gruppeStil(SPACES[i].group)}" aria-pressed="${s.props.includes(i)}" ${bebaut(i) ? 'disabled title="Erst die Gebäude dort verkaufen"' : ''}>${postenText(S, i)}</button>`).join('')}${karten}${felder.length || karten ? '' : '<p class="mk-hinweis">Kein Besitz</p>'}</div></section>`;
   };
-  const wahl = h.gegen ? '' : `<div class="mk-partner" role="group" aria-label="Mit wem?">${partner.map((pid) => `<button type="button" data-tu="hpartner" data-pid="${esc(pid)}" data-k="hpa${esc(pid)}" aria-pressed="${pid === h.to}">${figur(S.players[pid], 'is-mini')}${esc(S.players[pid].name)}</button>`).join('')}</div>`;
   const leer = check.code === 'trade-empty';
   return {
-    titel: h.gegen ? `Gegenangebot an ${S.players[h.to].name}` : 'Handel anbieten',
-    leib: `${wahl}<div class="mk-tausch">${seite(h.from, 'give')}${seite(h.to, 'take')}</div>`,
-    fuss: `${leer ? '<p class="mk-hinweis">Tippe an, was den Besitzer wechseln soll.</p>' : waage(S, h, ich, check.fees)}${!check.ok && !leer ? `<p class="mk-warn">${esc(check.message)}</p>` : ''}${knopf('hsenden', h.gegen ? 'Gegenangebot machen' : 'Angebot machen', { klasse: 'is-haupt', aus: !check.ok })}`,
+    titel: h.gegen ? `Gegenangebot an ${S.players[h.to].name}` : `Angebot an ${S.players[h.to].name}`,
+    leib: `<div class="mk-tausch">${seite(h.from, 'give')}${seite(h.to, 'take')}</div>`,
+    fuss: `${leer ? '<p class="mk-hinweis">Tippe an, was den Besitzer wechseln soll.</p>' : waage(S, h, ich, check.fees)}${!check.ok && !leer ? `<p class="mk-warn">${esc(check.message)}</p>` : ''}<div class="mk-reihe">${knopf('hsenden', h.gegen ? 'Gegenangebot senden' : 'Angebot senden', { klasse: 'is-haupt', aus: !check.ok })}</div>`,
   };
 }
 
-/** Vorliegendes Angebot aus Sicht des Empfängers (oder Zuschauers). */
-export function angebotBogen(S, { ich, can, check }) {
-  const h = S.trade;
-  const seite = (pid, s) => `<section class="mk-seite"><h3>${figur(S.players[pid], 'is-mini')}<span>${pid === ich ? 'Du gibst' : `${esc(S.players[pid].name)} gibt`}</span></h3><ul class="mk-posten">${s.money ? `<li style="--g:var(--plus)"><i class="mk-balken"></i><span class="mk-zahl" style="font-size:18px">${geld(s.money)}</span></li>` : ''}${s.props.map((i) => `<li style="${gruppeStil(SPACES[i].group)}">${postenText(S, i)}</li>`).join('')}${s.jailCards ? `<li style="--g:var(--gold)"><i class="mk-balken"></i><span>${mehrzahl(s.jailCards, 'Freikarte', 'Freikarten')}</span></li>` : ''}${!s.money && !s.props.length && !s.jailCards ? '<li style="--g:transparent"><i class="mk-balken"></i><span>nichts</span></li>' : ''}</ul></section>`;
-  const annehmbar = Boolean(can.acceptTrade);
-  const knoepfe = can.rejectTrade
-    ? `<div class="mk-reihe">${knopf('zug', 'Annehmen', { klasse: 'is-haupt', daten: 'data-typ="acceptTrade"', aus: !annehmbar })}${can.offerTrade ? knopf('hgegen', 'Gegenangebot') : ''}${knopf('zug', 'Ablehnen', { daten: 'data-typ="rejectTrade"' })}</div>`
-    : can.cancelTrade ? knopf('zug', 'Angebot zurückziehen', { daten: 'data-typ="cancelTrade"' }) : '';
+/** Ein vorliegendes Angebot aus Sicht von ich. */
+export function angebotBogen(S, t, { ich, annehmbar, grund, check }) {
+  const seite = (pid, s) => `<section class="mk-seite"><h3>${figur(S.players[pid], 'is-mini')}<span>${pid === ich ? 'Du gibst' : `${esc(S.players[pid].name)} gibt`}</span></h3><ul class="mk-posten">${s.money ? `<li style="--g:var(--gold)"><i></i><span class="mk-zahl">${geld(s.money)}</span></li>` : ''}${s.props.map((i) => `<li style="${gruppeStil(SPACES[i].group)}">${postenText(S, i)}</li>`).join('')}${s.jailCards ? `<li style="--g:var(--gold)"><i></i><span>${mehrzahl(s.jailCards, 'Freikarte', 'Freikarten')}</span></li>` : ''}${!s.money && !s.props.length && !s.jailCards ? '<li style="--g:transparent"><i></i><span>nichts</span></li>' : ''}</ul></section>`;
+  const anMich = t.to === ich;
+  const daten = (typ) => `data-typ="${typ}" data-id="${t.id}"`;
   return {
-    titel: h.to === ich ? `${S.players[h.from].name} bietet dir an` : `Angebot an ${S.players[h.to].name}`,
-    leib: `<div class="mk-tausch">${h.to === ich ? seite(h.from, h.give) + seite(h.to, h.take) : seite(h.from, h.give) + seite(h.to, h.take)}</div>`,
-    fuss: `${waage(S, h, ich, check.fees)}${can.rejectTrade && !annehmbar ? `<p class="mk-warn">${esc(check.message || 'Gerade geht das nicht.')}</p>` : ''}${knoepfe}`,
+    titel: anMich ? `${S.players[t.from].name} bietet dir an` : `Angebot an ${S.players[t.to].name}`,
+    leib: `<div class="mk-tausch">${seite(t.from, t.give)}${seite(t.to, t.take)}</div>`,
+    fuss: `${waage(S, t, ich, check.fees)}${anMich && !annehmbar ? `<p class="mk-warn">${esc(grund || check.message || 'Gerade geht das nicht.')}</p>` : ''}<div class="mk-reihe">${anMich
+      ? `${knopf('zug', 'Annehmen', { klasse: 'is-haupt', daten: daten('acceptTrade'), aus: !annehmbar })}${knopf('hgegen', 'Gegenangebot', { daten: `data-id="${t.id}"` })}${knopf('zug', 'Ablehnen', { daten: daten('rejectTrade') })}`
+      : knopf('zug', 'Angebot zurückziehen', { daten: daten('cancelTrade') })}</div>`,
   };
 }
 
 /* ---------- Menü ---------- */
 
-const wahl = (tu, werte, jetzt, aus = false, label = '') => `<div class="mk-wahl" role="group" aria-label="${label}">${werte.map(([w, t]) => `<button type="button" data-tu="${tu}" data-w="${w}" data-k="${tu}${w}" aria-pressed="${String(w) === String(jetzt)}" ${aus ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
-const schalter = (tu, an, label, aus = false) => `<button type="button" class="mk-schalter" role="switch" data-tu="${tu}" data-k="${tu}" aria-checked="${an}" aria-label="${label}" ${aus ? 'disabled' : ''}></button>`;
-
+const MODUS = { market: 'Marktlage', missions: 'Aufträge', projects: 'Erweiterungen' };
+export const modusVon = (r) => { const n = Object.keys(MODUS).filter((k) => r[k]).length; return n === 0 ? 'klassisch' : n === 3 ? 'tycoon' : 'eigen'; };
 export function regelnKurz(r) {
   const extra = [];
   if (r.speed === 'kurz') extra.push('Kurzspiel');
-  if (r.timeLimitMin) extra.push(`Zeitlimit ${r.timeLimitMin} Minuten`);
+  if (r.timeLimitMin) extra.push(`${r.timeLimitMin} Minuten`);
+  for (const key of Object.keys(MODUS)) if (r[key]) extra.push(MODUS[key]);
   if (!r.auction) extra.push('ohne Versteigerung');
   if (!r.evenBuild) extra.push('frei bauen');
-  if (r.freeParkingPot) extra.push('Topf bei Frei Parken');
-  if (r.doubleOnGo) extra.push('400 M auf Los');
-  if (r.startMoney !== DEFAULT_RULES.startMoney) extra.push(`${geld(r.startMoney)} Startgeld`);
-  return extra.length ? extra.join(', ') : 'Offizielle Regeln';
+  if (r.freeParkingPot) extra.push('Jackpot');
+  if (r.doubleOnGo) extra.push('doppeltes Kapital');
+  if (r.startMoney !== DEFAULT_RULES.startMoney) extra.push(`${geld(r.startMoney)} Startkapital`);
+  return extra.length ? extra.join(', ') : 'Klassisch';
 }
 
 export function menueBogen(S, { opt, ich, online, host, restMin, bestaetigen }) {
@@ -488,29 +535,30 @@ export function menueBogen(S, { opt, ich, online, host, restMin, bestaetigen }) 
   return {
     titel: 'Menü',
     leib: `<div class="mk-liste">
-      <div class="mk-zeile" style="flex-wrap:wrap"><div style="flex-basis:180px"><b>Tempo</b><small>Wie schnell Figuren ziehen und Bots spielen</small></div>${wahl('tempo', [['gemuetlich', 'Gemütlich'], ['normal', 'Normal'], ['schnell', 'Schnell']], opt.tempo, false, 'Tempo')}</div>
-      <div class="mk-zeile" style="flex-wrap:wrap"><div style="flex-basis:60px"><b>Kamera</b></div>${wahl('kamera', [['auto', 'Automatisch'], ['folgen', 'Folgen'], ['uebersicht', 'Übersicht'], ['oben', 'Von oben']], opt.kamera, false, 'Kamera')}</div>
-      <div class="mk-zeile"><div><b>Zug von selbst beenden</b><small>Wenn du gerade nichts bauen oder auslösen kannst</small></div>${schalter('autoende', opt.autoende, 'Zug von selbst beenden')}</div>
-      <div class="mk-zeile"><div><b>Regeln dieser Partie</b><small>${regelnKurz(S.rules)}${restMin !== null ? `. Noch etwa ${mehrzahl(restMin, 'Minute', 'Minuten')}, dann zählt das Vermögen.` : ''}</small></div></div>
-    </div>${bestaetigen ? `<div class="mk-warn"><p>${bestaetigen === 'aufgeben' ? 'Wirklich aufgeben? Dein Besitz geht an die Bank.' : online ? 'Partie für alle abbrechen und zurück zur Vorbereitung?' : 'Zurück zur Vorbereitung? Der Spielstand bleibt gespeichert.'}</p><div class="mk-reihe" style="margin-top:8px">${knopf(`${bestaetigen}ja`, 'Ja')}${knopf('menuenein', 'Nein')}</div></div>` : ''}`,
-    fuss: `<div class="mk-reihe">${lebt ? knopf('aufgeben', 'Aufgeben') : ''}${!online || host ? knopf('neu', online ? 'Neue Partie' : 'Zur Vorbereitung') : ''}</div>`,
+      <div class="mk-zeile is-eng"><div><b>Tempo</b></div>${wahl('tempo', [['normal', 'Normal'], ['schnell', 'Schnell'], ['sofort', 'Sofort']], opt.tempo, { label: 'Tempo', breit: true })}</div>
+      <div class="mk-zeile"><div><b>Zug von selbst beenden</b><small>Wenn du nichts bauen oder ablösen kannst</small></div>${schalter('autoende', opt.autoende, 'Zug von selbst beenden')}</div>
+      <div class="mk-zeile"><div><b>Regeln dieser Partie</b><small>${regelnKurz(S.rules)}${restMin !== null ? `. Noch etwa ${mehrzahl(restMin, 'Minute', 'Minuten')}, dann zählt das Vermögen.` : ''}${S.rules.speed === 'kurz' ? `. Runde ${S.round} von ${SHORT_ROUNDS}.` : ''}</small></div></div>
+      ${S.market || S.missions ? `<div class="mk-zeile"><div><b>Markt und Aufträge</b><small>${S.market ? esc(marktText(S.market.id, S.market.group)) : `${S.missions.open.length} Aufträge offen`}</small></div>${knopf('markt', 'Ansehen', { klasse: 'is-klein', k: 'markt2' })}</div>` : ''}
+      <div class="mk-zeile"><div><b>Kamera</b><small>Ziehen verschiebt, zwei Finger zoomen und drehen. Mit der Maus: Rad zoomt, rechte Taste dreht. Die Leertaste drückt immer den wichtigsten Knopf.</small></div></div>
+    </div>${bestaetigen ? `<div class="mk-warn"><p>${bestaetigen === 'aufgeben' ? 'Wirklich aufgeben? Dein Besitz geht an die Bank.' : online ? 'Partie für alle abbrechen und zurück zur Vorbereitung?' : 'Zurück zum Start? Der Spielstand bleibt gespeichert.'}</p><div class="mk-reihe">${knopf(`${bestaetigen}ja`, 'Ja')}${knopf('menuenein', 'Nein')}</div></div>` : ''}`,
+    fuss: `<div class="mk-reihe">${lebt ? knopf('aufgeben', 'Aufgeben') : ''}${!online || host ? knopf('neu', online ? 'Neue Partie' : 'Zum Start') : ''}</div>`,
   };
 }
 
-export function bankrottBogen(S, ich) {
+export function bankrottBogen(S) {
   const an = S.debt.to === 'bank' || S.debt.to === 'pot' ? 'die Bank' : S.players[S.debt.to].name;
-  return { titel: 'Bankrott anmelden?', leib: `<p style="font-size:17px">Du kannst ${geld(S.debt.amount)} nicht mehr aufbringen. Dein gesamter Besitz geht an ${esc(an)}, und du scheidest aus. Zuschauen kannst du weiter.</p>`, fuss: `<div class="mk-reihe">${knopf('zug', 'Ja, ich bin bankrott', { klasse: 'is-haupt', daten: 'data-typ="bankrupt"' })}${knopf('zu', 'Noch nicht')}</div>` };
+  return { titel: 'Insolvenz anmelden?', leib: `<p class="mk-gross">Du kannst ${geld(S.debt.amount)} nicht mehr aufbringen. Dein gesamter Besitz geht an ${esc(an)}, und du scheidest aus. Zuschauen kannst du weiter.</p>`, fuss: `<div class="mk-reihe">${knopf('zug', 'Insolvenz anmelden', { klasse: 'is-haupt', daten: 'data-typ="bankrupt"' })}${knopf('zu', 'Noch nicht')}</div>` };
 }
 
-/* ---------- Ende ---------- */
+/* ---------- Statistik und Ende ---------- */
 
 const MUSTER = ['', '7 4', '2 4', '11 4 2 4', '14 5', '5 3 2 3 2 3'];
-const linie = (color, n) => `<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22" stroke="${esc(color)}" stroke-width="2.500" stroke-dasharray="${MUSTER[n % 6]}" fill="none"/></svg>`;
+const linie = (color, n) => `<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22" stroke="${esc(color)}" stroke-width="2.5" stroke-dasharray="${MUSTER[n % 6]}" fill="none"/></svg>`;
 
 /** Vermögensverlauf. verlauf = [{ z: Zug, w: { pid: Wert } }] */
 export function kurve(S, verlauf, breite = 460) {
-  if (verlauf.length < 2) return '';
-  const B = breite; const H = 210; const L = 46; const R = 10; const O = 10; const U = 24;
+  if (verlauf.length < 2) return '<p class="mk-hinweis">Der Verlauf erscheint nach dem ersten Zug.</p>';
+  const B = breite; const H = 200; const L = 46; const R = 10; const O = 10; const U = 24;
   const max = Math.max(...verlauf.flatMap((v) => Object.values(v.w)), 100);
   const schritt = [250, 500, 1000, 2000, 2500, 5000, 10000, 20000].find((s) => max / s <= 4.2) || 50000;
   const oben = Math.ceil(max / schritt) * schritt;
@@ -518,77 +566,102 @@ export function kurve(S, verlauf, breite = 460) {
   const x = (z) => L + ((z - z0) / (z1 - z0)) * (B - L - R);
   const y = (w) => O + (1 - w / oben) * (H - O - U);
   let gitter = '';
-  for (let w = 0; w <= oben; w += schritt) gitter += `<path d="M${L} ${y(w).toFixed(1)}H${B - R}" stroke="#ddd0ac"/><text x="${L - 7}" y="${(y(w) + 4).toFixed(1)}" text-anchor="end">${zahl(w)}</text>`;
-  const linien = S.order.map((pid, n) => `<path d="${verlauf.map((v, i) => `${i ? 'L' : 'M'}${x(v.z).toFixed(1)} ${y(v.w[pid] ?? 0).toFixed(1)}`).join('')}" fill="none" stroke="${esc(S.players[pid].color)}" stroke-width="2.200" stroke-linejoin="round" stroke-linecap="${n ? 'butt' : 'round'}" stroke-dasharray="${MUSTER[n % 6]}"/>`).join('');
-  return `<div class="mk-kurve" data-kurve data-l="${L}" data-r="${R}" data-b="${B}"><ul class="mk-legende">${S.order.map((pid, n) => `<li>${linie(S.players[pid].color, n)}${esc(S.players[pid].name)}</li>`).join('')}</ul><svg viewBox="0 0 ${B} ${H}" role="img" aria-label="Verlauf des Vermögens über ${z1} Züge">${gitter}${linien}<path data-faden d="" stroke="#675741"/><text x="${L}" y="${H - 5}">Zug ${z0}</text><text x="${B - R}" y="${H - 5}" text-anchor="end">Zug ${z1}</text></svg><div class="mk-tipp" hidden></div></div>`;
+  for (let w = 0; w <= oben; w += schritt) gitter += `<path d="M${L} ${y(w).toFixed(1)}H${B - R}" stroke="#2f3848"/><text x="${L - 7}" y="${(y(w) + 4).toFixed(1)}" text-anchor="end">${zahl(w)}</text>`;
+  const linien = S.order.map((pid, n) => `<path d="${verlauf.map((v, i) => `${i ? 'L' : 'M'}${x(v.z).toFixed(1)} ${y(v.w[pid] ?? 0).toFixed(1)}`).join('')}" fill="none" stroke="${esc(S.players[pid].color)}" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="${MUSTER[n % 6]}"/>`).join('');
+  return `<div class="mk-kurve" data-kurve data-l="${L}" data-r="${R}" data-b="${B}"><ul class="mk-legende">${S.order.map((pid, n) => `<li>${linie(S.players[pid].color, n)}${esc(S.players[pid].name)}</li>`).join('')}</ul><svg viewBox="0 0 ${B} ${H}" role="img" aria-label="Verlauf des Vermögens über ${z1} Züge">${gitter}${linien}<path data-faden d="" stroke="#8a94a6"/><text x="${L}" y="${H - 5}">Zug ${z0}</text><text x="${B - R}" y="${H - 5}" text-anchor="end">Zug ${z1}</text></svg><div class="mk-tipp" hidden></div></div>`;
 }
 export function kurveTipp(S, v) {
   return `<b>Zug ${v.z}</b><ul>${[...S.order].sort((a, b) => (v.w[b] ?? 0) - (v.w[a] ?? 0)).map((pid) => `<li>${linie(S.players[pid].color, S.order.indexOf(pid))}<span>${esc(S.players[pid].name)}</span><b class="mk-zahl">${geld(v.w[pid] ?? 0)}</b></li>`).join('')}</ul>`;
 }
 
-const GRUND = { bankrott: 'Alle anderen sind bankrott.', kurz: 'Kurzspiel: Nach dem zweiten Bankrott zählt das Vermögen.', zeit: 'Die Zeit ist um, es zählt das Vermögen.', stillstand: 'Keiner kam mehr voran, es zählt das Vermögen.' };
-export function endeBogen(S, { ich, verlauf, grund, darfNeu, breite }) {
-  const reihe = [...S.order].sort((a, b) => (S.players[a].rank || 9) - (S.players[b].rank || 9));
-  const zeilen = reihe.map((pid) => {
+const saeulen = (S, paare, einheit) => {
+  const max = Math.max(1, ...paare.map(([, n]) => n));
+  return `<ul class="mk-saeulen">${paare.map(([i, n]) => `<li><button type="button" data-tu="feld" data-i="${i}" data-k="sa${einheit}${i}"><span>${esc(wo(i))}</span><i style="width:${Math.max(3, (n / max) * 100).toFixed(0)}%;background:${SPACES[i].group ? GROUPS[SPACES[i].group].color : '#8a94a6'}"></i><b class="mk-zahl">${einheit === 'x' ? `${n}×` : geld(n)}</b></button></li>`).join('')}</ul>`;
+};
+
+function rangliste(S, ich) {
+  const werte = Object.fromEntries(S.order.map((pid) => [pid, S.final?.[pid] ?? (S.players[pid].out ? 0 : netWorth(S, pid))]));
+  const reihe = [...S.order].sort((a, b) => (S.players[a].rank || 0) - (S.players[b].rank || 0) || werte[b] - werte[a]);
+  return `<table class="mk-rang"><thead><tr><th>Name</th><th>Vermögen</th><th>Bargeld</th><th>Miete ein/aus</th></tr></thead><tbody>${reihe.map((pid) => {
     const p = S.players[pid];
-    const wert = S.final?.[pid] ?? netWorth(S, pid);
-    return `<tr class="${p.rank === 1 ? 'is-erster' : ''}"><td class="mk-zahl">${p.rank}.</td><td><div>${figur(p, 'is-mini')}<span>${pid === ich ? 'Du' : esc(p.name)}</span></div></td><td class="mk-zahl">${p.out ? 'bankrott' : geld(p.money)}</td><td class="mk-zahl"><b>${geld(wert)}</b></td></tr>`;
-  }).join('');
+    return `<tr class="${p.rank === 1 ? 'is-erster' : ''}"><td><div>${figur(p, 'is-mini')}<span>${pid === ich ? 'Du' : esc(p.name)}</span></div></td><td class="mk-zahl"><b>${p.out ? 'raus' : zahl(werte[pid])}</b></td><td class="mk-zahl">${zahl(p.money)}</td><td class="mk-zahl">${zahl(S.stats.income[pid] || 0)} / ${zahl(S.stats.spent[pid] || 0)}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function zahlen(S, verlauf, breite) {
+  const oft = S.stats.visits.map((n, i) => [i, n]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const viel = Object.entries(S.stats.earned).map(([i, n]) => [Number(i), n]).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return `<section class="mk-block"><h3>Vermögen</h3>${kurve(S, verlauf, breite)}</section>
+    ${oft.length ? `<section class="mk-block"><h3>Meistbesuchte Felder</h3>${saeulen(S, oft, 'x')}</section>` : ''}
+    ${viel.length ? `<section class="mk-block"><h3>Ertragreichste Grundstücke</h3>${saeulen(S, viel, 'cr')}</section>` : ''}`;
+}
+export const statistikBogen = (S, { ich, verlauf, breite }) => ({ titel: 'Statistik', leib: `<p class="mk-hinweis">Runde ${S.round}, Zug ${S.turn}</p>${rangliste(S, ich)}${zahlen(S, verlauf, breite)}` });
+
+const GRUND = { bankrott: 'Alle anderen sind insolvent.', kurz: 'Kurzspiel: Mit der ersten Insolvenz zählt das Vermögen.', runden: `Kurzspiel: Nach ${SHORT_ROUNDS} Runden zählt das Vermögen.`, zeit: 'Die Zeit ist um, es zählt das Vermögen.', stillstand: 'Keiner kam mehr voran, es zählt das Vermögen.' };
+export function endeBogen(S, { ich, verlauf, grund, darfNeu, breite }) {
   return {
-    titel: S.winner === ich ? 'Du bist Mietkönig!' : `${S.players[S.winner].name} ist Mietkönig`,
-    leib: `<p style="font-size:16px">${GRUND[grund] || ''} Gespielt wurden ${mehrzahl(S.turn, 'Zug', 'Züge')}.</p><table class="mk-rang"><thead><tr><th><span class="mk-sr">Platz</span></th><th>Name</th><th>Bargeld</th><th>Vermögen</th></tr></thead><tbody>${zeilen}</tbody></table>${verlauf.length > 1 ? `<section><h3 style="font-size:17px;margin-bottom:8px">So lief das Vermögen</h3>${kurve(S, verlauf, breite)}</section>` : ''}`,
-    fuss: darfNeu ? `<div class="mk-reihe">${knopf('nochmal', 'Gleiche Runde noch einmal', { klasse: 'is-haupt', daten: 'data-haupt' })}${knopf('neuja', 'Zur Vorbereitung')}</div>` : '<p class="mk-hinweis">Der Host startet die nächste Partie.</p>',
+    titel: S.winner === ich ? 'Die Skyline gehört dir' : `${S.players[S.winner].name} gewinnt`,
+    leib: `<p class="mk-gross">${GRUND[grund] || ''}</p><p class="mk-hinweis">${mehrzahl(S.turn, 'Zug', 'Züge')} in ${mehrzahl(grund === 'runden' ? SHORT_ROUNDS : S.round, 'Runde', 'Runden')}.</p>${rangliste(S, ich)}${zahlen(S, verlauf, breite)}`,
+    fuss: darfNeu ? `<div class="mk-reihe">${knopf('nochmal', 'Revanche', { klasse: 'is-haupt', daten: 'data-haupt' })}${knopf('neuja', 'Zum Start')}</div>` : '<p class="mk-hinweis">Der Host startet die nächste Partie.</p>',
   };
 }
 
-/* ---------- Vorbereitung ---------- */
+/* ---------- Start ---------- */
 
 const STUFEN = [['leicht', 'Bot, leicht'], ['mittel', 'Bot, mittel'], ['schwer', 'Bot, schwer']];
+export const dauerVon = (r) => (r.speed === 'kurz' ? 'kurz' : r.timeLimitMin ? 'zeit' : 'normal');
 
-export function vorbereitung({ plaetze, regeln, zugzeit }, { online, host, ich, offen, bilder, regelnAuf, gespeichert, fehlt, code }) {
+export function vorbereitung({ plaetze, regeln, zugzeit }, { online, host, ich, offen, bilder, regelnAuf, leuteAuf, gespeichert, fehlt, code }) {
   const darf = !online || host;
-  const bild = (token) => (bilder?.[token] ? `<img src="${bilder[token]}" alt="" width="40" height="40" style="display:block">` : figurSvg(token));
+  const bild = (token) => (bilder?.[token] ? `<img src="${bilder[token]}" alt="" width="42" height="42">` : figurSvg(token));
   const platz = (p, n) => {
     const meins = online ? p.id === ich || (host && p.art === 'bot') : true;
     const auf = offen === p.id && meins;
     const kopf = meins ? `<button type="button" class="mk-figur" style="--f:${esc(p.color)};color:${schriftAuf(p.color)}" data-tu="platzauf" data-id="${esc(p.id)}" data-k="pauf${esc(p.id)}" aria-expanded="${auf}" aria-label="Figur und Farbe von ${esc(p.name)} ändern, jetzt ${tokenName(p.token)}">${figurSvg(p.token)}</button>` : figur(p);
     const name = !online && p.art === 'mensch' ? `<input class="mk-feld" maxlength="14" data-feld="name" data-id="${esc(p.id)}" data-k="pn${esc(p.id)}" aria-label="Name auf Platz ${n + 1}" value="${esc(p.name)}">`
-      : `<span class="mk-platz-name">${esc(p.name)}${online && p.id === ich ? '<small>Du</small>' : p.weg ? '<small>nicht verbunden</small>' : `<small>${tokenName(p.token)}</small>`}</span>`;
+      : `<span class="mk-platz-name">${esc(p.name)}<small>${online && p.id === ich ? 'Du' : p.weg ? 'nicht verbunden' : tokenName(p.token)}</small></span>`;
     const art = darf && (p.art === 'bot' || !online)
       ? `<select class="mk-feld" data-feld="art" data-id="${esc(p.id)}" data-k="pa${esc(p.id)}" aria-label="Wer spielt auf Platz ${n + 1}">${online ? '' : `<option value="mensch" ${p.art === 'mensch' ? 'selected' : ''}>Mensch</option>`}${STUFEN.map(([w, t]) => `<option value="${w}" ${p.art === 'bot' && p.stufe === w ? 'selected' : ''}>${t}</option>`).join('')}</select>`
       : `<span class="mk-hinweis">${p.art === 'bot' ? `Bot, ${p.stufe}` : p.host ? 'Host' : ''}</span>`;
     const weg = darf && (p.art === 'bot' || !online) && plaetze.length > (online ? 0 : 2) ? `<button type="button" class="mk-weg" data-tu="platzweg" data-id="${esc(p.id)}" data-k="pw${esc(p.id)}" aria-label="${esc(p.name)} entfernen">${ZEICHEN.zu}</button>` : '<span></span>';
     const vergebenT = new Set(plaetze.filter((q) => q !== p).map((q) => q.token));
     const vergebenF = new Set(plaetze.filter((q) => q !== p).map((q) => q.color));
-    const auswahl = auf ? `<div class="mk-auswahl"><div role="group" aria-label="Figur">${TOKENS.map((t) => `<button type="button" data-tu="figur" data-id="${esc(p.id)}" data-w="${t.id}" data-k="fi${t.id}" aria-pressed="${p.token === t.id}" aria-label="${t.name}${vergebenT.has(t.id) ? ', vergeben' : ''}" title="${t.name}" ${vergebenT.has(t.id) ? 'disabled' : ''}>${bild(t.id)}</button>`).join('')}</div><div role="group" aria-label="Farbe">${COLORS.map((c, x) => `<button type="button" class="is-farbe" style="--f:${c}" data-tu="farbe" data-id="${esc(p.id)}" data-w="${c}" data-k="fa${x}" aria-pressed="${p.color === c}" aria-label="Farbe ${x + 1}${vergebenF.has(c) ? ', vergeben' : ''}" ${vergebenF.has(c) ? 'disabled' : ''}></button>`).join('')}</div></div>` : '';
+    const auswahl = auf ? `<div class="mk-auswahl"><div role="group" aria-label="Figur">${TOKENS.map((t) => `<button type="button" data-tu="figur" data-id="${esc(p.id)}" data-w="${t.id}" data-k="fi${t.id}" aria-pressed="${p.token === t.id}" aria-label="${t.name}${vergebenT.has(t.id) ? ', vergeben' : ''}" title="${t.name}" ${vergebenT.has(t.id) ? 'disabled' : ''}>${bild(t.id)}</button>`).join('')}</div><div role="group" aria-label="Farbe">${COLORS.map((c, x) => `<button type="button" class="is-farbe" style="--f:${c};color:${schriftAuf(c)}" data-tu="farbe" data-id="${esc(p.id)}" data-w="${c}" data-k="fa${x}" aria-pressed="${p.color === c}" aria-label="Farbe ${x + 1}${vergebenF.has(c) ? ', vergeben' : ''}" ${vergebenF.has(c) ? 'disabled' : ''}></button>`).join('')}</div></div>` : '';
     return `<div class="mk-platz">${kopf}${name}${art}${weg}${auswahl}</div>`;
   };
   const voll = plaetze.length >= 6;
   const r = regeln;
-  const zeile = (titel, text, el) => `<div class="mk-zeile"><div><b>${titel}</b><small>${text}</small></div>${el}</div>`;
-  const breit = (titel, text, el) => `<div class="mk-zeile is-eng"><div><b>${titel}</b><small>${text}</small></div>${el}</div>`;
-  const anders = regelnKurz(r) !== 'Offizielle Regeln';
-  const regelTeil = `<details class="mk-regeln" ${regelnAuf ? 'open' : ''}><summary data-k="regeln"><span>Regeln<small>${regelnKurz(r)}</small></span></summary><div class="mk-liste" style="padding:6px 4px 0">
-      ${breit('Spiellänge', r.speed === 'kurz' ? 'Kurzspiel: Zwei Grundstücke werden vorab verteilt, ein Hotel braucht nur drei Häuser, Schluss ist beim zweiten Bankrott.' : 'Normal: Gespielt wird, bis nur noch eine Person zahlen kann.', wahl('r-speed', [['normal', 'Normal'], ['kurz', 'Kurzspiel']], r.speed, !darf, 'Spiellänge'))}
-      ${breit('Zeitlimit', 'Läuft die Zeit ab, gewinnt das größte Vermögen.', wahl('r-zeit', [[0, 'Keins'], [30, '30 min'], [60, '60 min'], [90, '90 min']], r.timeLimitMin, !darf, 'Zeitlimit'))}
-      ${online ? breit('Bedenkzeit je Entscheidung', 'Wer zu lange braucht, für den entscheidet kurz ein Bot.', wahl('r-zug', [[0, 'Keine'], [30, '30 s'], [60, '60 s'], [120, '2 min']], zugzeit, !darf, 'Bedenkzeit')) : ''}
-      ${zeile('Versteigern', 'Kauft jemand ein freies Feld nicht, wird es versteigert. Offizielle Regel.', schalter('r-auction', r.auction, 'Versteigern', !darf))}
-      ${zeile('Gleichmäßig bauen', 'In einer Farbgruppe darf keine Straße mehr als ein Haus voraus sein. Offizielle Regel.', schalter('r-evenBuild', r.evenBuild, 'Gleichmäßig bauen', !darf))}
-      ${zeile('Topf bei Frei Parken', 'Hausregel: Steuern und Strafen landen im Topf, wer auf Frei Parken landet, bekommt ihn. Macht Partien länger.', schalter('r-freeParkingPot', r.freeParkingPot, 'Topf bei Frei Parken', !darf))}
-      ${zeile('Doppelt auf Los', `Hausregel: Wer genau auf Los landet, bekommt 400 statt 200${NB}M.`, schalter('r-doubleOnGo', r.doubleOnGo, 'Doppelt auf Los', !darf))}
-      ${breit('Startgeld', `Offiziell sind 1.500${NB}M.`, wahl('r-startMoney', [[1000, '1.000'], [1500, '1.500'], [2000, '2.000'], [2500, '2.500']], r.startMoney, !darf, 'Startgeld'))}
-      ${anders && darf ? knopf('regelnreset', 'Offizielle Regeln wiederherstellen', { klasse: 'is-leise' }) : ''}</div></details>`;
+  const aus = !darf;
+  const zeile = (titel, text, tu, an) => `<div class="mk-zeile"><div><b>${titel}</b><small>${text}</small></div>${schalter(tu, an, titel, aus)}</div>`;
+  const breit = (titel, el) => `<div class="mk-zeile is-eng"><div><b>${titel}</b></div>${el}</div>`;
+  const dauer = dauerVon(r);
+  const modus = modusVon(r);
+  const dauerText = { normal: 'Bis nur noch eine Person zahlen kann.', kurz: `Drei Grundstücke zum Start, höchstens ${SHORT_ROUNDS} Runden.`, zeit: 'Danach gewinnt das größte Vermögen.' }[dauer];
+  const modusText = { klassisch: 'Kaufen, bauen, handeln.', tycoon: 'Dazu wechselnde Marktlagen, Aufträge mit Prämien und Erweiterungen.', eigen: 'Eigene Zusammenstellung.' }[modus];
   const bots = plaetze.filter((p) => p.art === 'bot').length;
   const menschen = plaetze.length - bots;
-  const start = online ? `Partie mit ${plaetze.length} starten` : menschen === 1 ? `Losspielen gegen ${mehrzahl(bots, 'Bot', 'Bots')}` : 'Losspielen';
+  const start = online ? `Partie mit ${plaetze.length} starten` : 'Partie starten';
   return {
     leib: `${gespeichert ? `<div class="mk-weiter"><div><b>Angefangene Partie</b><small>${esc(gespeichert)}</small></div>${knopf('weiter', 'Weiterspielen')}</div>` : ''}
-      ${code ? `<p class="mk-hinweis">Raumcode zum Mitspielen: <b class="mk-zahl" style="font-size:18px;user-select:text;-webkit-user-select:text">${esc(code)}</b></p>` : ''}
-      <section><h3>Wer spielt mit?</h3><div>${plaetze.map(platz).join('')}</div>
-      ${darf && !voll ? `<div class="mk-reihe" style="margin-top:8px">${online ? '' : knopf('plusmensch', '+ Mensch', { klasse: 'is-klein' })}${knopf('plusbot', '+ Bot', { klasse: 'is-klein' })}</div>` : ''}
-      ${!online && menschen > 1 ? '<p class="mk-hinweis" style="margin-top:8px">Ihr spielt an einem Gerät und gebt es weiter. Oben steht immer, wer dran ist.</p>' : ''}</section>
-      <section>${regelTeil}</section>`,
-    fuss: darf ? `${knopf('start', start, { klasse: 'is-haupt', aus: Boolean(fehlt), daten: 'data-haupt' })}${fehlt ? `<p class="mk-hinweis" style="text-align:center">${esc(fehlt)}</p>` : ''}` : '<p class="mk-hinweis" style="text-align:center">Such dir Figur und Farbe aus. Der Host startet die Partie.</p>',
+      ${code ? `<p class="mk-hinweis">Raumcode: <b class="mk-zahl mk-code">${esc(code)}</b></p>` : ''}
+      <div class="mk-liste">${breit('Modus', wahl('r-modus', [['klassisch', 'Klassisch'], ['tycoon', 'Tycoon']], modus, { aus, label: 'Modus', breit: true }) + `<p class="mk-hinweis">${modusText}</p>`)}
+      ${breit('Dauer', wahl('r-dauer', [['kurz', 'Kurz'], ['normal', 'Normal'], ['zeit', `${r.timeLimitMin || 45} min`]], dauer, { aus, label: 'Dauer', breit: true }) + `<p class="mk-hinweis">${dauerText}</p>`)}</div>
+      <details class="mk-klappe" data-klappe="leute" ${leuteAuf ? 'open' : ''}><summary data-k="leute"><span>Mitspieler<small>${menschen ? mehrzahl(menschen, 'Mensch', 'Menschen') : ''}${menschen && bots ? ', ' : ''}${bots ? mehrzahl(bots, 'Bot', 'Bots') : ''}</small></span><span class="mk-gesichter">${plaetze.map((p) => figur(p, 'is-mini')).join('')}</span></summary><div>${plaetze.map(platz).join('')}
+      ${darf && !voll ? `<div class="mk-reihe">${online ? '' : knopf('plusmensch', '+ Mensch', { klasse: 'is-klein' })}${knopf('plusbot', '+ Bot', { klasse: 'is-klein' })}</div>` : ''}
+      ${!online && menschen > 1 ? '<p class="mk-hinweis">Ihr spielt an einem Gerät und gebt es weiter.</p>' : ''}</div></details>
+      <details class="mk-klappe" data-klappe="regeln" ${regelnAuf ? 'open' : ''}><summary data-k="regeln"><span>Hausregeln<small>${regelnKurz(r)}</small></span></summary><div class="mk-liste">
+      ${breit('Zeitlimit', wahl('r-zeit', [[0, 'Keins'], [30, '30'], [45, '45'], [60, '60'], [90, '90 min']], r.timeLimitMin, { aus, label: 'Zeitlimit', breit: true }))}
+      ${online ? breit('Bedenkzeit je Entscheidung', wahl('r-zug', [[0, 'Keine'], [30, '30 s'], [60, '60 s'], [120, '2 min']], zugzeit, { aus, label: 'Bedenkzeit', breit: true })) : ''}
+      ${breit('Startkapital', wahl('r-startMoney', [[1200, '1.200'], [1600, '1.600'], [2000, '2.000'], [2600, '2.600']], r.startMoney, { aus, label: 'Startkapital', breit: true }))}
+      ${zeile('Marktlage', 'Alle zwei Runden verändert sich der Markt, mit Ankündigung.', 'r-market', r.market)}
+      ${zeile('Aufträge', 'Drei offene Ziele. Wer zuerst fertig ist, bekommt die Prämie.', 'r-missions', r.missions)}
+      ${zeile('Erweiterungen', 'Verkehrsknoten und Versorger lassen sich einmal ausbauen.', 'r-projects', r.projects)}
+      ${zeile('Versteigern', 'Wer ein freies Feld nicht kauft, gibt es zur Versteigerung frei.', 'r-auction', r.auction)}
+      ${zeile('Gleichmäßig bauen', 'Kein Grundstück darf seinem Viertel um mehr als eine Stufe voraus sein.', 'r-evenBuild', r.evenBuild)}
+      ${zeile('Jackpot', 'Abgaben und Strafen sammeln sich. Wer auf dem Rooftop landet, bekommt sie.', 'r-freeParkingPot', r.freeParkingPot)}
+      ${zeile('Doppeltes Kapital', 'Wer genau auf dem Gründerplatz landet, bekommt das Doppelte.', 'r-doubleOnGo', r.doubleOnGo)}
+      ${regelnKurz(r) !== 'Klassisch' && darf ? knopf('regelnreset', 'Auf Klassisch zurücksetzen', { klasse: 'is-klein' }) : ''}</div></details>`,
+    fuss: darf ? `${knopf('start', start, { klasse: 'is-haupt is-riesig', aus: Boolean(fehlt), daten: 'data-haupt' })}${fehlt ? `<p class="mk-hinweis">${esc(fehlt)}</p>` : ''}` : '<p class="mk-hinweis">Der Host startet die Partie. Figur und Farbe änderst du unter Mitspieler.</p>',
   };
 }
 
@@ -597,16 +670,19 @@ export function vorbereitung({ plaetze, regeln, zugzeit }, { online, host, ich, 
 /** Flaches SVG-Brett mit derselben Schnittstelle wie board3d.js, falls das Gerät kein WebGL hat. */
 export function createFlatBoard(container, { onSpace, onDiceClick } = {}) {
   const el = document.createElement('div');
-  el.style.cssText = 'position:absolute;display:grid;place-items:center;transition:all .25s';
+  el.style.cssText = 'position:absolute;display:grid;place-items:center';
   container.appendChild(el);
   let S = null;
+  let marken = [];
+  const ecke = 15; const breit = (100 - 2 * ecke) / (SIDE - 1);
   const ort = (i) => {
-    const s = i % 10; const seite = Math.floor(i / 10);
-    const k = s === 0 ? 0 : 14 + (s - 1) * 8;
-    if (seite === 0) return s ? [100 - k - 8, 86, 8, 14] : [86, 86, 14, 14];
-    if (seite === 1) return s ? [0, 100 - k - 8, 14, 8] : [0, 86, 14, 14];
-    if (seite === 2) return s ? [k, 0, 8, 14] : [0, 0, 14, 14];
-    return s ? [86, k, 14, 8] : [86, 0, 14, 14];
+    const s = i % SIDE; const seite = Math.floor(i / SIDE);
+    const k = s ? ecke + (s - 1) * breit : 0;
+    const lang = s ? breit : ecke;
+    if (seite === 0) return [0, 100 - k - lang, ecke, lang];
+    if (seite === 1) return [k, 0, lang, ecke];
+    if (seite === 2) return [100 - ecke, k, ecke, lang];
+    return [100 - k - lang, 100 - ecke, lang, ecke];
   };
   const malen = () => {
     if (!S) return;
@@ -614,13 +690,13 @@ export function createFlatBoard(container, { onSpace, onDiceClick } = {}) {
       const [x, y, w, h] = ort(i);
       const prop = S.props[i];
       const farbe = f.group ? GROUPS[f.group].color : null;
-      return `<g data-feld="${i}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${prop?.mortgaged ? '#d9c9b4' : '#f7eed8'}" stroke="#2b2119" stroke-width=".25"/>${farbe ? `<rect x="${x + 0.4}" y="${y + 0.4}" width="${w - 0.8}" height="2.200" fill="${farbe}"/>` : ''}<text x="${x + w / 2}" y="${y + h / 2 + 1}" font-size="1.250" text-anchor="middle" fill="#2b2119">${esc(f.short)}</text>${prop ? `<circle cx="${x + w - 1.4}" cy="${y + h - 1.4}" r=".9" fill="${S.players[prop.owner].color}"/>${prop.houses ? `<text x="${x + 0.8}" y="${y + h - 0.8}" font-size="2" font-weight="700" fill="#1d6b45">${prop.houses === 5 ? 'H' : prop.houses}</text>` : ''}` : ''}</g>`;
+      return `<g data-feld="${i}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${prop?.mortgaged ? '#3a1f26' : '#1b222f'}" stroke="${marken.includes(i) ? '#ffd27a' : '#3a4557'}" stroke-width="${marken.includes(i) ? 0.8 : 0.25}"/>${farbe ? `<rect x="${x + 0.4}" y="${y + 0.4}" width="${w - 0.8}" height="2.4" fill="${farbe}"/>` : ''}<text x="${x + w / 2}" y="${y + h / 2 + 0.8}" font-size="2.3" font-weight="700" text-anchor="middle" fill="#f1ece1">${esc(f.code)}</text>${prop ? `<rect x="${x + 0.6}" y="${y + h - 2}" width="${w - 1.2}" height="1.4" fill="${S.players[prop.owner].color}"/>${prop.houses ? `<text x="${x + w / 2}" y="${y + h - 2.7}" text-anchor="middle" font-size="1.9" font-weight="700" fill="#eebb62">${prop.houses === 5 ? 'SKY' : `+${prop.houses}`}</text>` : ''}` : ''}</g>`;
     }).join('');
     const figuren = S.order.filter((pid) => !S.players[pid].out).map((pid, n) => {
       const [x, y, w, h] = ort(S.players[pid].pos);
-      return `<circle cx="${x + w / 2 - 2 + (n % 3) * 2}" cy="${y + h / 2 + 2 + Math.floor(n / 3) * 2}" r="1.300" fill="${S.players[pid].color}" stroke="#fff" stroke-width=".3"/>`;
+      return `<circle cx="${x + w / 2 - 2 + (n % 3) * 2}" cy="${y + h / 2 + 2.4 + Math.floor(n / 3) * 2}" r="1.4" fill="${S.players[pid].color}" stroke="#fff" stroke-width=".3"/>`;
     }).join('');
-    el.innerHTML = `<svg viewBox="0 0 100 100" style="width:100%;height:100%;font-family:Figtree,sans-serif"><rect width="100" height="100" fill="#cfe0cd"/>${felder}<text x="50" y="40" text-anchor="middle" font-size="9" font-weight="800" fill="#17463a">Mietkönig</text><g data-wurf style="cursor:pointer"><rect x="38" y="50" width="24" height="12" rx="2" fill="#8a2036"/><text x="50" y="58" text-anchor="middle" font-size="5" fill="#fff6e4">${S.dice ? S.dice.join(' + ') : 'Würfel'}</text></g>${figuren}</svg>`;
+    el.innerHTML = `<svg viewBox="0 0 100 100" style="width:100%;height:100%;font-family:'Bricolage Grotesque',sans-serif"><rect width="100" height="100" fill="#10151e"/>${felder}<text x="50" y="42" text-anchor="middle" font-size="7" font-weight="800" fill="#f1ece1">SKYLINE <tspan fill="#eebb62">TYCOON</tspan></text><g data-wurf style="cursor:pointer"><rect x="36" y="50" width="28" height="13" rx="2" fill="#262e3c" stroke="#eebb62" stroke-width=".4"/><text x="50" y="58.5" text-anchor="middle" font-size="5" fill="#f1ece1">${S.dice ? S.dice.join(' + ') : 'Würfel'}</text></g>${figuren}</svg>`;
   };
   const klick = (e) => {
     const f = e.target.closest('[data-feld]');
@@ -631,7 +707,8 @@ export function createFlatBoard(container, { onSpace, onDiceClick } = {}) {
   return {
     sync(state) { S = state; malen(); },
     play() { malen(); return Promise.resolve(); },
-    focus() {}, setCamera() {}, highlight() {}, setPaused() {}, skip() {}, setSpeed() {},
+    highlight(liste) { marken = liste || []; malen(); },
+    setCamera() {}, setFlat() {}, rotate() {}, setPaused() {}, skip() {}, setSpeed() {},
     setInsets({ top = 0, right = 0, bottom = 0, left = 0 }) { Object.assign(el.style, { top: `${top}px`, right: `${right}px`, bottom: `${bottom}px`, left: `${left}px` }); },
     destroy() { el.remove(); },
   };
