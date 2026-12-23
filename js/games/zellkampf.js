@@ -6,10 +6,13 @@ import { ICON } from './arena/stil.js';
 import { Sim, START } from './zellkampf/sim.js';
 import { SKILLS, cousin } from './zellkampf/bots.js';
 import { LEVELS, MAPS } from './zellkampf/auftraege.js';
-import { createScene, LOOKS, THEMES, DROP_NAMES } from './zellkampf/scene.js';
+import { LOOKS, THEMES, DROP_NAMES } from './zellkampf/farben.js';
 import { Host, Mirror } from './zellkampf/net.js';
 import { CSS } from './zellkampf/stil.js';
 
+// Three.js is large: fetch it right away, but let menu and rules start without it.
+const early = import('./zellkampf/scene.js').catch(() => null);
+const loadScene = async () => (await early) || import('./zellkampf/scene.js');
 const seed = () => 1 + Math.floor(Math.random() * 9999);
 const crew = (n, look) => Array.from({ length: n }, (_, i) => {
   const c = cousin(i);
@@ -25,7 +28,7 @@ const NEWS = { regen: ['Zuckerregen', 'Drei Haufen warten'], kirschen: ['Kirsche
 const game = {
   id: 'zellkampf', cls: 'zel', title: 'Zellkampf', css: CSS,
   titleHtml: [...'Zellkampf'].map((c, i) => `<span style="--i:${i}">${c}</span>`).join(''),
-  Sim, Host, Mirror, createScene, levels: LEVELS, skills: SKILLS, maps: MAPS, looks: LOOKS, compass: true,
+  Sim, Host, Mirror, loadScene, levels: LEVELS, skills: SKILLS, maps: MAPS, looks: LOOKS, compass: true,
   lookLabel: 'Deine Sorte',
   lookIcon: (l) => `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 5c9 0 15 6 15 15 0 8-5 14-15 14S5 28 5 20C5 11 11 5 20 5Z" fill="${l.a}"/><path d="M11 12c2-3 5-4 7-4" stroke="#fff" stroke-width="2.500" stroke-linecap="round" fill="none" opacity=".8"/><circle cx="15" cy="18" r="4.500" fill="#fff"/><circle cx="26" cy="18" r="4.500" fill="#fff"/><circle cx="16" cy="18.500" r="2.200" fill="#22080f"/><circle cx="25" cy="18.500" r="2.200" fill="#22080f"/><ellipse cx="20.500" cy="27" rx="3" ry="2.500" fill="#4a0a22"/></svg>`,
   endlessText: 'Wie schwer wirst du?', autoText: 'dein Blob passt so lange selbst auf.', killWord: 'gefressen',
@@ -98,7 +101,7 @@ const game = {
   show: g,
   boardText: (sim, s, v) => (sim.cfg.board === 'crown' ? `${Math.floor(v)} s` : sim.cfg.board === 'last' ? (s.alive ? g(s.mass) : 'raus') : g(v)),
   summary: (sim) => `${sim.count.eaten} Blobs gefressen, ${sim.count.splits} Mal geteilt, ${clock(sim.t)} min`,
-  effects: (s) => [['speed', ICON.bolt, 'Tempo'], ['shield', ICON.shield, 'Schutz'], ['magnet', ICON.magnet, 'Magnet'], ['glue', split, 'Kleber']].filter(([k]) => s[k] > 0.5).map(([k, i, n]) => [i, s[k], n]),
+  effects: (s) => [...(s.spare > 0 ? [[ICON.heart, s.spare, 'Rettungen']] : []), ...[['speed', ICON.bolt, 'Tempo'], ['shield', ICON.shield, 'Schutz'], ['magnet', ICON.magnet, 'Magnet'], ['glue', split, 'Kleber']].filter(([k]) => s[k] > 0.5).map(([k, i, n]) => [i, s[k], n])],
   goal(sim, mode, level) {
     const q = sim.cfg.goal;
     if (mode === 'match') return sim.rules.noRespawn ? { text: `Noch ${sim.figures.filter((s) => s.alive).length}`, small: 'Der Teller schrumpft' } : { text: clock(q.time - sim.t) };
@@ -178,6 +181,11 @@ const game = {
           pop(mine.x, mine.y, { kirsche: 'Kirsche!', tempo: 'Tempo', schutz: 'Schutz', magnet: 'Magnet', kleber: 'Kleber: schnell verschmelzen' }[e[3]]);
           sound.powerup?.();
         }
+        break;
+      case 'rett':
+        toast('Glück gehabt', e[2] ? `Noch ${e[2]} Rettung` : 'Das war die letzte Rettung', 1.8);
+        sound.hit?.();
+        buzz([40, 30, 40]);
         break;
       case 'w':
         if (s === mine) {

@@ -1,31 +1,9 @@
 // The clay arena in 3D: thick striped snakes, balls, rolling pin, brook, whirl. Reads the sim, never changes it.
 import { seeded } from '../arena/netz.js';
-import { THREE, Pool, rgb, paint, merge, bump, inlay, FORM_NAMES, createArenaStage } from '../arena/knete.js';
+import { THREE, Pool, rgb, paint, merge, bump, inlay, FORM_NAMES, createArenaStage, dropTree, breathe } from '../arena/knete.js';
 import { disposeTree } from '../three-kit.js';
 import { gapOf, ORB_MAX } from './sim.js';
-
-export const LOOKS = [
-  { name: 'Petrol und Senf', a: '#0c8577', b: '#ffb81f' },
-  { name: 'Himbeere und Rosa', a: '#c4105f', b: '#ff93bd' },
-  { name: 'Orange und Creme', a: '#ff7a1a', b: '#fff0d2' },
-  { name: 'Lila und Flieder', a: '#6c3fb4', b: '#cda6ff' },
-  { name: 'Rot und Gelb', a: '#e02a2a', b: '#ffd23c' },
-  { name: 'Blau und Himmel', a: '#1f5fc9', b: '#8fd0ff' },
-  { name: 'Flieder und Weiß', a: '#b57ae8', b: '#ffffff' },
-  { name: 'Pink und Petrol', a: '#ff4a86', b: '#0f6d66' },
-  { name: 'Schoko und Minze', a: '#7a4326', b: '#b8f5cf' },
-  { name: 'Weiß und Rot', a: '#fdf6ea', b: '#e8264f' },
-];
-export const BALLS = ['#e0226d', '#ffb81f', '#ffffff', '#ff7a1a', '#0c8577', '#8e59d6'];
-export const BALL_NAMES = ['rote Bälle', 'gelbe Würfel', 'weiße Ringe', 'orange Kegel', 'grüne Achtecke', 'lila Walzen'];
-
-export const THEMES = {
-  minze: { floor: '#8fe9c0', mark: '#7cdcb0', light: '#a9f3d2', pop: '#ffd05a', out: '#42b894', rim: ['#c4105f', '#ff93bd'], prop: ['#c4105f', '#ffb81f', '#0c8577'] },
-  beere: { floor: '#ffb3cf', mark: '#ff9fc1', light: '#ffc9de', pop: '#fff0d2', out: '#d84a86', rim: ['#0c8577', '#ffb81f'], prop: ['#0c8577', '#ff7a1a', '#ffffff'] },
-  senf: { floor: '#ffdc7c', mark: '#fbcf60', light: '#ffe79f', pop: '#ff9f6b', out: '#f0a02a', rim: ['#6c3fb4', '#cda6ff'], prop: ['#6c3fb4', '#c4105f', '#0c8577'] },
-  himmel: { floor: '#aee0f7', mark: '#99d4f0', light: '#c6ecfb', pop: '#ffffff', out: '#4f9fce', rim: ['#ff7a1a', '#fff0d2'], prop: ['#ff7a1a', '#c4105f', '#ffd23c'] },
-  pfirsich: { floor: '#ffc9a3', mark: '#ffbb8d', light: '#ffd9bd', pop: '#8fe9c0', out: '#e97e4c', rim: ['#1f5fc9', '#8fd0ff'], prop: ['#1f5fc9', '#ffd23c', '#c4105f'] },
-};
+import { LOOKS, BALLS, THEMES } from './farben.js';
 
 const TAU = Math.PI * 2;
 const ITEM_TINT = { magnet: '#e02a2a', schild: '#1f5fc9', blitz: '#ffd23c', doppel: '#6c3fb4' };
@@ -128,10 +106,12 @@ function waves(color, light) {
   return t;
 }
 
-export function createScene(host, { calm }) {
-  const view = createArenaStage(host, { background: THEMES.minze.out, light: { key: 3.1, fill: 0.35, color: 0xfff3e2, fillColor: 0xffffff }, sky: 0.4 });
+export async function createScene(host, { calm }) {
+  const view = await createArenaStage(host, { background: THEMES.minze.out, light: { key: 3.1, fill: 0.35, color: 0xfff3e2, fillColor: 0xffffff }, sky: 0.4 });
   const { scene } = view;
+  await breathe();
   const print = bump(512, prints);
+  const keep = new Set([print]);
   const clay = (extra) => new THREE.MeshStandardMaterial({ roughness: 0.5, bumpMap: print, bumpScale: 1.4, ...extra });
   const smooth = (extra) => new THREE.MeshStandardMaterial({ roughness: 0.35, ...extra });
 
@@ -164,6 +144,7 @@ export function createScene(host, { calm }) {
     return merge(p.map((g) => g.toNonIndexed()));
   })();
 
+  await breathe();
   const pools = {
     body: new Pool(bodyGeo, clay({ roughness: 0.44 }), 1700, { receive: true }),
     head: new Pool(headGeo, clay({ vertexColors: true, roughness: 0.4 }), 26),
@@ -185,6 +166,7 @@ export function createScene(host, { calm }) {
     .map((g, i) => new Pool(g, clay({ color: BALLS[i] }), 200, { tint: false }));
   for (const p of [...Object.values(pools), ...forms]) scene.add(p.mesh);
 
+  await breathe();
   const items = {};
   {
     const wrap = (g, hex) => paint(g, hex);
@@ -200,6 +182,7 @@ export function createScene(host, { calm }) {
   const itemPools = Object.fromEntries(Object.entries(items).map(([k, g]) => [k, new Pool(g, smooth({ vertexColors: true }), 5, { tint: false })]));
   for (const p of Object.values(itemPools)) scene.add(p.mesh);
 
+  await breathe();
   const rollers = [0, 1, 2].map(() => {
     const g = new THREE.Group();
     const wood = new THREE.MeshStandardMaterial({ color: '#d99a55', roughness: 0.55, bumpMap: print });
@@ -224,6 +207,8 @@ export function createScene(host, { calm }) {
     return { g, roll, ends, lane };
   });
 
+  const floors = new Map();
+  const retired = [];
   let arena = new THREE.Group();
   scene.add(arena);
   let edge = null;
@@ -244,15 +229,18 @@ export function createScene(host, { calm }) {
     demoAt = null;
     crumbs.length = 0;
     for (const f of flashes.splice(0)) scene.remove(f.mesh), disposeTree(f.mesh);
+    // The old arena goes after the new one has been drawn: until then its shaders stay in use.
     scene.remove(arena);
-    disposeTree(arena);
+    retired.push(arena);
     arena = new THREE.Group();
     scene.add(arena);
     water = [];
     theme = THEMES[sim.cfg.theme] || THEMES.minze;
     scene.background.set(theme.out);
     const R = sim.cfg.R;
-    const tex = floorPaint(theme);
+    if (!floors.has(theme)) floors.set(theme, floorPaint(theme));
+    const tex = floors.get(theme);
+    keep.add(tex);
     const ground = new THREE.Mesh(new THREE.CircleGeometry(R + 2, 90).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
     const uv = ground.geometry.attributes.uv;
     const p = ground.geometry.attributes.position;
@@ -439,6 +427,7 @@ export function createScene(host, { calm }) {
       flashes.push({ mesh, t: 0 });
       crumble(cx, cy, 10 + e[4], [ballRgb[1], looks[s.look][1]], 1);
     } else if (e[0] === 't') crumble(s.x, s.y, 14, [ballRgb[1], [1, 1, 1]], 0.9);
+    else if (e[0] === 'rett') crumble(s.x, s.y, 24, looks[s.look], 1.2), (view.cam.shake = calm ? 0 : 0.4);
     else if (e[0] === 'port') crumble(e[4], e[5], 16, [rgb('#cda6ff')], 0.9);
   }
 
@@ -649,6 +638,7 @@ export function createScene(host, { calm }) {
         flashes.splice(i, 1);
       }
     }
+    while (retired.length) dropTree(retired.shift(), keep);
     for (const p of Object.values(pools)) p.end();
     for (const p of forms) p.end();
     for (const p of Object.values(itemPools)) p.end();
@@ -664,7 +654,12 @@ export function createScene(host, { calm }) {
       return true;
     }),
     info: view.renderer.info,
-    destroy: view.destroy,
+    warm: view.warm,
+    destroy() {
+      for (const a of retired) dropTree(a, keep);
+      for (const t of floors.values()) t.dispose();
+      view.destroy();
+    },
   };
   return api;
 }

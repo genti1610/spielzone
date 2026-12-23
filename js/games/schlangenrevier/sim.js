@@ -115,6 +115,7 @@ export class Sim {
     this.nextWave = cfg.waves ? 35 : Infinity;
     this.nextItem = 9;
     for (const a of cfg.actors) this.addActor(a);
+    if (this.me) this.me.spare = cfg.spare || 0;
     if (mirror) return;
     for (let i = 0; i < (cfg.orbs ?? Math.round(cfg.R * cfg.R * 0.095)); i++) this.ambient();
     for (const [x, y, n, v] of cfg.piles || []) this.pile(x, y, n, v);
@@ -138,7 +139,7 @@ export class Sim {
       hearts: meta.hearts || 0, alive: false, life: 0, x: 0, y: 0, a: 0, ta: 0, turbo: false, mass: START, r: 0.7, len: 8,
       trail: new Trail(), n: 0, sx: new Float32Array(280), sy: new Float32Array(280), sc: new Uint8Array(280),
       bx: 0, by: 0, br: 0, kills: 0, loops: 0, crown: 0, best: 0, diedAt: -9, order: 0, respawnAt: 0, shield: 0, magnet: 0, blitz: 0, double: 0,
-      touching: false, loopAt: -9, drop: 0, gulps: [], ai: { next: 0 }, odo: 0, odoLog: [], v: 0, stunned: 0,
+      spare: 0, safe: 0, touching: false, loopAt: -9, drop: 0, gulps: [], ai: { next: 0 }, odo: 0, odoLog: [], v: 0, stunned: 0,
     };
     this.snakes.push(s);
     return s;
@@ -264,7 +265,7 @@ export class Sim {
   pile(x, y, n, v = 2) {
     const c = Math.floor(this.dice() * PIECES);
     for (let i = 0; i < n; i++) {
-      const d = 0.95 * Math.sqrt(i);
+      const d = 0.8 * Math.sqrt(i);
       this.addOrb(x + Math.cos(i * 2.4) * d, y + Math.sin(i * 2.4) * d, v, (c + (i % 2)) % PIECES, 1);
     }
   }
@@ -420,7 +421,7 @@ export class Sim {
         }
         continue;
       }
-      for (const k of ['shield', 'magnet', 'blitz', 'double', 'stunned']) if (s[k] > 0) s[k] -= dt;
+      for (const k of ['shield', 'magnet', 'blitz', 'double', 'stunned', 'safe']) if (s[k] > 0) s[k] -= dt;
       if (s.bot && !s.remote) think(this, s, dt);
       if (s.remote) s.remote(s, dt);
       else this.move(s, dt);
@@ -487,7 +488,8 @@ export class Sim {
     if (a.shield > 0) return null;
     for (const b of this.snakes) {
       if (b === a || !b.alive || b.shield > 0 || (this.cfg.teams && a.team === b.team)) continue;
-      const reach = (a.r + b.r) * 0.74 + pad;
+      // People get a little mercy when they brush past somebody.
+      const reach = (a.r + b.r) * (a.pid || a.meta.human ? 0.66 : 0.74) + pad;
       if (Math.hypot(a.x - b.bx, a.y - b.by) > b.br + reach) continue;
       const skip = this.unseen(a, b);
       for (let k = Math.ceil(skip / b.gap); k < b.n; k++) {
@@ -504,9 +506,15 @@ export class Sim {
   }
 
   kill(s, by, why) {
-    if (!s.alive) return;
+    if (!s.alive || s.safe > 0) return;
     if (s.shield > 0 && why !== 'hunger' && why !== 'kringel') {
       if (why === 'schlange') return;
+    }
+    if (s.boss && !(by && (by.pid || by.meta.human))) {
+      // Only people take crowns, everything else just makes it turn around.
+      s.shield = 1.2;
+      s.ta = s.a = wrapAngle(Math.atan2(-s.y, -s.x) + 0.4);
+      return;
     }
     if (s.boss && s.hearts > 1) {
       // A boss swallows the bump: one heart less, a shower of balls, a moment of confusion.
@@ -516,6 +524,10 @@ export class Sim {
       s.ta = s.a = wrapAngle(Math.atan2(-s.y, -s.x) + 0.4);
       this.scatter(s, 10, 6);
       this.emit(['h', s.i, s.hearts, by ? by.i : -1]);
+      return;
+    }
+    if (s.spare > 0 && why !== 'hunger') {
+      this.rescue(s, why);
       return;
     }
     s.alive = false;
@@ -530,6 +542,25 @@ export class Sim {
     if (s.boss && this.me) this.count.boss = (this.count.boss || 0) + 1;
     this.scatter(s, Math.min(34, 6 + Math.floor(s.len / 1.7)), 0);
     this.emit(['k', s.i, by ? by.i : -1, why, Math.floor(s.mass)]);
+  }
+
+  /** Orders of the journey forgive a crash or two: shorter, but still in the arena. */
+  rescue(s, why) {
+    s.spare--;
+    s.safe = 1.6;
+    s.shield = Math.max(s.shield, 3);
+    this.scatter(s, 8, (s.mass * 0.2) / 8);
+    s.mass = Math.max(24, s.mass * 0.75);
+    if (why === 'strudel') {
+      [s.x, s.y] = this.safePlace(s);
+      s.trail.jump(s.x, s.y);
+    } else if (why === 'rand') {
+      const k = (this.R - s.r - 0.6) / Math.hypot(s.x, s.y);
+      s.x *= k;
+      s.y *= k;
+    }
+    if (why === 'rand' || why === 'strudel') s.a = s.ta = Math.atan2(-s.y, -s.x) + (why === 'rand' ? 0.5 : 1.5);
+    this.emit(['rett', s.i, s.spare, why]);
   }
 
   scatter(s, count, value) {
@@ -596,7 +627,7 @@ export class Sim {
     }
     if (s === this.me) {
       this.count.loops++;
-      if (caught >= 5) this.count.fullLoops = (this.count.fullLoops || 0) + 1;
+      if (caught >= 4) this.count.fullLoops = (this.count.fullLoops || 0) + 1;
     }
     this.emit(['b', s.i, Math.round(k * s.gap * 10) / 10, Math.round(gain), caught]);
   }
@@ -612,7 +643,7 @@ export class Sim {
   }
 
   eat(s, dt) {
-    const pull = (s.magnet > 0 ? 9 : 2.1) + s.r;
+    const pull = s.magnet > 0 ? 9 + s.r : 0.9 + s.r * 0.9;
     const mouth = s.r + 0.35;
     const mx = s.x + Math.cos(s.a) * s.r * 0.5;
     const my = s.y + Math.sin(s.a) * s.r * 0.5;

@@ -43,7 +43,7 @@
   const loop = (t) => { if (live) tick(Math.min(50, Math.max(1, t - (last || t - 16)))); last = t; raf(loop); };
   raf(loop);
   window.__clock = {
-    get now() { return now; },
+    get now() { return now; }, reseed(n) { seed = n; },
     stop() { live = false; }, start() { live = true; last = 0; },
     async advance(ms, step = 1000 / 60) { for (let left = ms; left > 0.01; left -= step) { tick(Math.min(step, left)); await breathe(); animate(); } },
   };

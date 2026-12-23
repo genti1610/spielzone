@@ -7,6 +7,7 @@ export const CSS = `
 @keyframes zel-wob{0%,100%{transform:scale(1.05,.94)}50%{transform:scale(.95,1.07)}}
 .ar-zel.is-small h1{font-size:min(17vw,66px)}
 .ar-zel.is-flat h1{font-size:36px}
+.ar-zel:not(.is-small):not(.is-flat) .is-paper h1{font-size:66px}
 .ar-zel .ar-big,.ar-zel .ar-go,.ar-zel .ar-act{color:#fff;border-radius:40px;position:relative;background:linear-gradient(#0f8fae,#0a6a82 55%,#085567);box-shadow:inset 0 -9px 14px rgba(255,255,255,.22),inset 0 0 0 2px rgba(255,255,255,.18),0 9px 18px rgba(74,10,34,.35);transition:transform .25s cubic-bezier(.3,2.4,.5,1)}
 .ar-zel .ar-big::before,.ar-zel .ar-go::before,.ar-zel .ar-act::before{content:"";position:absolute;left:22px;right:38%;top:6px;height:9px;border-radius:9px;background:rgba(255,255,255,.5);pointer-events:none}
 .ar-zel .ar-act::before{left:22%;right:42%;top:9px;height:12px;transform:rotate(-18deg)}

@@ -1,24 +1,10 @@
 // The dessert table in 3D: glossy jelly blobs with faces on pudding, whipped cream around the edge.
 // The jelly is one instanced mesh; its vertex shader wobbles, flattens at contacts and reaches out while melting.
 import { seeded } from '../arena/netz.js';
-import { THREE, Pool, rgb, paint, merge, inlay, FORM_NAMES, createArenaStage } from '../arena/knete.js';
-import { disposeTree } from '../three-kit.js';
+import { THREE, Pool, rgb, paint, merge, inlay, FORM_NAMES, createArenaStage, dropTree, breathe } from '../arena/knete.js';
 import { EDGE, FOOD_MAX, radiusOf } from './sim.js';
+import { LOOKS, DROPS, THEMES } from './farben.js';
 
-export const LOOKS = [
-  { name: 'Petrol', a: '#0b7f9c' }, { name: 'Mango', a: '#ff9d0a' }, { name: 'Kirsche', a: '#ee2f2f' }, { name: 'Zitrone', a: '#ffd91a' }, { name: 'Traube', a: '#7b3fc4' },
-  { name: 'Limette', a: '#4fae2b' }, { name: 'Blaubeere', a: '#2c55d4' }, { name: 'Pfirsich', a: '#ffa98c' }, { name: 'Minze', a: '#25c7a0' }, { name: 'Brombeere', a: '#96154f' },
-].map((l) => ({ ...l, b: l.a }));
-export const DROPS = ['#e4155f', '#ffc61a', '#0b7f9c', '#ff7a1a', '#ffffff', '#7b3fc4'];
-export const DROP_NAMES = ['Himbeerkugeln', 'gelbe Würfel', 'blaue Kissen', 'orange Kegel', 'weiße Ringe', 'lila Stangen'];
-
-export const THEMES = {
-  erdbeer: { floor: '#ff8ba5', mark: '#fb7794', light: '#ffa3b8', pop: '#ffe3ea', out: '#0f8093', prop: ['#ffc61a', '#e4155f', '#ffffff'], cream: '#fff4ea' },
-  vanille: { floor: '#ffe3a1', mark: '#fbd685', light: '#ffecbc', pop: '#ff9fb4', out: '#d85a78', prop: ['#0b7f9c', '#ee2f2f', '#ffffff'], cream: '#ffffff' },
-  minze: { floor: '#a9ecd3', mark: '#93e2c5', light: '#c2f4e1', pop: '#ffffff', out: '#e06a86', prop: ['#e4155f', '#ffc61a', '#ffffff'], cream: '#fff4ea' },
-  flieder: { floor: '#dcc6f7', mark: '#cfb4f1', light: '#e8d8fb', pop: '#ffe08a', out: '#8a5bc0', prop: ['#ffc61a', '#0b7f9c', '#ff7a1a'], cream: '#ffffff' },
-  pfirsich: { floor: '#ffc7a6', mark: '#ffb88f', light: '#ffd7bf', pop: '#ffffff', out: '#2a93a3', prop: ['#e4155f', '#7b3fc4', '#ffffff'], cream: '#fff4ea' },
-};
 const TAU = Math.PI * 2;
 const TILT = 0.98;
 
@@ -128,10 +114,12 @@ function jelly() {
   return { pool, attrs, time };
 }
 
-export function createScene(host, { calm }) {
-  const view = createArenaStage(host, { background: THEMES.erdbeer.out, tilt: TILT, light: { key: 2.9, fill: 0.4, color: 0xfff1e4, fillColor: 0xffffff }, sky: 0.5 });
+export async function createScene(host, { calm }) {
+  const view = await createArenaStage(host, { background: THEMES.erdbeer.out, tilt: TILT, light: { key: 2.9, fill: 0.4, color: 0xfff1e4, fillColor: 0xffffff }, sky: 0.5 });
   const { scene } = view;
   const gloss = (extra) => new THREE.MeshStandardMaterial({ roughness: 0.28, ...extra });
+  await breathe();
+  const keep = new Set();
   const blob = jelly();
   const ballGeo = new THREE.SphereGeometry(1, 14, 10);
   const inner = new Pool(new THREE.SphereGeometry(1, 18, 12), gloss({ roughness: 0.2 }), 24, { cast: false });
@@ -148,6 +136,7 @@ export function createScene(host, { calm }) {
     }
     return merge(p);
   })();
+  await breathe();
   const pools = {
     eye: new Pool(ballGeo, gloss({ roughness: 0.15 }), 220, { cast: false, tint: false }),
     pupil: new Pool(ballGeo, gloss({ color: '#22080f', roughness: 0.1 }), 220, { cast: false, tint: false }),
@@ -177,6 +166,7 @@ export function createScene(host, { calm }) {
   pools.tint.mesh.renderOrder = 3;
   const forms = [ballGeo, new THREE.BoxGeometry(1.5, 1.5, 1.5), new THREE.OctahedronGeometry(1.25), new THREE.ConeGeometry(1, 1.8, 14), new THREE.TorusGeometry(0.72, 0.36, 8, 18).rotateX(Math.PI / 2), new THREE.CylinderGeometry(0.5, 0.5, 2.1, 12).rotateZ(Math.PI / 2)]
     .map((g, i) => new Pool(g, gloss({ color: DROPS[i] }), 260, { tint: false }));
+  await breathe();
   const itemPools = {};
   {
     const bolt = new THREE.Shape();
@@ -196,6 +186,8 @@ export function createScene(host, { calm }) {
 
   const looks = LOOKS.map((l) => rgb(l.a));
   const dropRgb = DROPS.map(rgb);
+  const floors = new Map();
+  const retired = [];
   let arena = new THREE.Group();
   scene.add(arena);
   let edge = null;
@@ -209,6 +201,12 @@ export function createScene(host, { calm }) {
   const swallowed = [];
   const popped = new Map();
 
+  function floorOf(t) {
+    if (!floors.has(t)) floors.set(t, icing(t));
+    keep.add(floors.get(t));
+    return floors.get(t);
+  }
+
   function load(sim, mode) {
     api.mode = mode;
     api.watch = null;
@@ -216,15 +214,16 @@ export function createScene(host, { calm }) {
     demoAt = null;
     bits.length = swallowed.length = 0;
     popped.clear();
+    // The old arena goes after the new one has been drawn: until then its shaders stay in use.
     scene.remove(arena);
-    disposeTree(arena);
+    retired.push(arena);
     arena = new THREE.Group();
     scene.add(arena);
     moving = [];
     theme = THEMES[sim.cfg.theme] || THEMES.erdbeer;
     scene.background.set(theme.out);
     const R = sim.cfg.R;
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(R + 1.5, 90).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: icing(theme), roughness: 0.55 }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(R + 1.5, 90).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: floorOf(theme), roughness: 0.55 }));
     const uv = ground.geometry.attributes.uv;
     const p = ground.geometry.attributes.position;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / 24, p.getZ(i) / 24);
@@ -695,6 +694,7 @@ export function createScene(host, { calm }) {
       pools.bit.ball(c.x, c.h, c.y, q, q, q, 0);
       pools.bit.color(c.c);
     }
+    while (retired.length) dropTree(retired.shift(), keep);
     for (const p of all) p.end();
     for (const a of blob.attrs) a.needsUpdate = true;
   }
@@ -706,7 +706,12 @@ export function createScene(host, { calm }) {
       return true;
     }),
     info: view.renderer.info,
-    destroy: view.destroy,
+    warm: view.warm,
+    destroy() {
+      for (const a of retired) dropTree(a, keep);
+      for (const t of floors.values()) t.dispose();
+      view.destroy();
+    },
   };
   return api;
 }

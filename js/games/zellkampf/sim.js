@@ -41,6 +41,7 @@ export class Sim {
     this.nextWave = cfg.waves ? 35 : Infinity;
     this.nextItem = 9;
     for (const a of cfg.actors) this.addActor(a);
+    if (this.me) this.me.spare = cfg.spare || 0;
     if (mirror) return;
     const n = cfg.food ?? Math.round(cfg.R * cfg.R * 0.12);
     for (let i = 0; i < n; i++) this.ambient();
@@ -57,7 +58,7 @@ export class Sim {
       i: this.figures.length, meta, pid: meta.pid || 0, name: meta.name, look: meta.look, team: meta.team || 0,
       bot: !meta.pid && !meta.human, persona: meta.persona || 'fresser', boss: Boolean(meta.boss), hearts: meta.hearts || 0,
       alive: false, life: 0, x: 0, y: 0, a: 0, go: 0, mass: 0, best: 0, r: 1, cells: [], nextId: 0, kills: 0, crown: 0, diedAt: -9, order: 0,
-      respawnAt: 0, shield: 0, speed: 0, magnet: 0, glue: 0, splitWait: 0, spitWait: 0, want: 0, spit: false, ai: { next: 0 },
+      respawnAt: 0, spare: 0, shield: 0, speed: 0, magnet: 0, glue: 0, splitWait: 0, spitWait: 0, want: 0, spit: false, ai: { next: 0 },
     };
     this.figures.push(s);
     return s;
@@ -193,8 +194,8 @@ export class Sim {
   }
 
   treasure() {
-    let p = this.place(4, 1);
-    for (let i = 0; i < 10 && Math.hypot(p[0] - this.me.x, p[1] - this.me.y) < 14; i++) p = this.place(4, 1);
+    let p = this.place(4, 2.5);
+    for (let i = 0; i < 10 && Math.hypot(p[0] - this.me.x, p[1] - this.me.y) < 14; i++) p = this.place(4, 2.5);
     return this.addItem('kirsche', p[0], p[1]);
   }
 
@@ -508,6 +509,17 @@ export class Sim {
 
   finishOff(s, by, why) {
     if (!s.alive) return;
+    if (s.spare > 0 && why !== 'hunger') {
+      // Orders of the journey forgive a mistake: smaller, somewhere else, still in the game.
+      s.spare--;
+      s.shield = 3;
+      s.cells = [];
+      const [x, y] = this.safePlace(s);
+      this.makeCell(s, x, y, Math.max(START, Math.min(400, (s.lost || START) * 0.8)));
+      this.sum(s);
+      this.emit(['rett', s.i, s.spare]);
+      return;
+    }
     s.alive = false;
     s.diedAt = this.t;
     s.order = this.deaths = (this.deaths || 0) + 1;

@@ -9,6 +9,7 @@ export const ICON = {
   bolt: icon('<path d="M13.5 1.5 4 14h6.5L9 22.5 20 9.5h-7Z" fill="currentColor"/>'),
   magnet: icon('<path d="M5 3v9a7 7 0 0 0 14 0V3h-5v9a2 2 0 0 1-4 0V3Z" fill="currentColor"/>'),
   shield: icon('<path d="M12 2 4 5v7c0 5 3.500 8.500 8 10 4.500-1.500 8-5 8-10V5Z" fill="currentColor"/>'),
+  heart: icon('<path d="M12 21C5 15.500 2 12 2 8a5.200 5.200 0 0 1 10-2 5.200 5.200 0 0 1 10 2c0 4-3 7.500-10 13Z" fill="currentColor"/>'),
   double: icon('<path d="M3 7l6 10M9 7 3 17M13 9.500c0-4 7-4 7 0 0 3-7 4-7 7.500h7" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round"/>'),
 };
 

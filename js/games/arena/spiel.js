@@ -73,7 +73,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
   let endInfo = null;
   let toastT = 0;
   let shownScore = -1;
-  let fails = 0;
+  const fails = load('fehl', {}); // failed tries per order; after three of them it may be skipped
   let final = null;
   let mapT = 0;
   let boardT = 0;
@@ -81,7 +81,27 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
   let heard = false;
   const offs = [];
 
-  const scene = game.createScene(el.stage, { calm });
+  // Menu, rules and network do not wait for the 3D world; it moves in as soon as it is ready.
+  let ready = false;
+  let scene = { mode: '', load() {}, draw() {}, event() {}, setPaused() {}, destroy() {}, project: () => [root.clientWidth / 2, root.clientHeight / 2] };
+  async function bringScene() {
+    const { createScene } = await game.loadScene();
+    if (dead) return;
+    const world = await createScene(el.stage, { calm });
+    if (dead) {
+      world.destroy();
+      return;
+    }
+    scene = world;
+    scene.load(sim, mode === 'demo' ? 'demo' : screen === 'play' ? 'play' : 'show');
+    await scene.warm();
+    if (dead) return;
+    ready = true;
+    sim.events.length = 0;
+    last = performance.now();
+    scene.start(frame);
+    scene.setPaused(portalPaused);
+  }
   const controls = createControls(root, {
     actions: game.actions.map((a) => ({ id: a.id, keys: a.keys, el: $(`[data-action="${a.id}"]`) })),
     compass: game.compass,
@@ -315,13 +335,13 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
     }
     const l = game.levels[levelNo];
     if (!s.over.won) {
-      fails++;
+      fails[levelNo] = (fails[levelNo] || 0) + 1;
+      save('fehl', fails);
       panel('end', `<h2>${s.over.why === 'zeit' ? 'Zeit um' : endInfo?.title || 'Vorbei'}</h2><p class="ar-rule">${s.over.why === 'zeit' ? 'Knapp daneben. Du kennst die Arena jetzt.' : endInfo?.text || ''}</p>
         <p class="ar-note">Auftrag: ${l.goal}</p>
-        <div class="ar-row"><button type="button" class="ar-go" data-act="again" data-main>Nochmal</button><button type="button" class="ar-plain" data-act="map">Alle Aufträge</button>${fails >= 4 && !journey[levelNo] ? '<button type="button" class="ar-plain" data-act="skip">Überspringen</button>' : ''}</div>`, 'is-paper is-card');
+        <div class="ar-row"><button type="button" class="ar-go" data-act="again" data-main>Nochmal</button><button type="button" class="ar-plain" data-act="map">Alle Aufträge</button>${fails[levelNo] >= 3 && !journey[levelNo] && levelNo < game.levels.length - 1 ? '<button type="button" class="ar-plain" data-act="skip">Überspringen</button>' : ''}</div>`, 'is-paper is-card');
       return;
     }
-    fails = 0;
     const got = 1 | (l.stars[0].ok(s) ? 2 : 0) | (l.stars[1].ok(s) ? 4 : 0);
     journey[levelNo] = (journey[levelNo] || 0) | got;
     save('reise', journey);
@@ -634,7 +654,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
         return undefined;
       case 'again': return mode === 'level' ? level(levelNo) : mode === 'match' ? match() : endless();
       case 'next': return brief(levelNo + 1);
-      case 'skip': journey[levelNo] = journey[levelNo] || 8; save('reise', journey); fails = 0; return brief(levelNo + 1);
+      case 'skip': journey[levelNo] = journey[levelNo] || 8; save('reise', journey); return brief(levelNo + 1);
       default: return undefined;
     }
   }
@@ -659,11 +679,14 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
     panel('wait', `${titleHtml()}<p class="ar-wait">Verbinde mit dem Host …</p>`);
     offs.hi();
   }
-  const stopFrames = scene.start(frame);
+  bringScene().catch((e) => {
+    console.error(e);
+    if (!dead) toast('3D startet nicht', 'Lade die Seite neu.', 60);
+  });
 
   if (window.__arenaDebug) {
     window.__arena = {
-      go: (s) => { Object.assign(settings, s); match(); }, live: () => screen === 'play' && sim.t > 0.05 && !(sim.hold > 0.02), get sim() { return sim; }, get screen() { return screen; }, controls, scene, settings, brief, level, play, endless,
+      go: (s) => { Object.assign(settings, s); match(); }, live: () => screen === 'play' && sim.t > 0.05 && !(sim.hold > 0.02), get sim() { return sim; }, get screen() { return screen; }, controls, get scene() { return scene; }, ready: () => ready, settings, brief, level, play, endless,
       heads: () => game.heads(sim), stat: () => ({ me: { ok: sim.me.alive, leben: sim.me.life }, verzug: mirror ? Math.round(mirror.stream.delay) : 0, korrekturen: host ? [...host.drivers.values()].map((d) => d.fixes) : undefined }),
     };
   }
@@ -682,12 +705,11 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
       portalPaused = !online && Boolean(v);
       controls.clear();
       last = performance.now();
-      if (!online) scene.setPaused(portalPaused);
+      if (!online && ready) scene.setPaused(portalPaused);
     },
     destroy() {
       if (dead) return;
       dead = true;
-      stopFrames?.();
       stopBeat?.();
       for (const off of offs) off();
       watcher.disconnect();

@@ -8,6 +8,7 @@ export const CSS = `
 @keyframes srv-in{from{transform:translateY(-40px) scale(1.2,.6);opacity:0}}
 .ar-srv.is-small h1{font-size:min(11.4vw,46px)}
 .ar-srv.is-flat h1{font-size:30px}
+.ar-srv:not(.is-small):not(.is-flat) .is-paper h1{font-size:40px}
 .ar-srv .ar-big,.ar-srv .ar-go,.ar-srv .ar-act{color:#fff;border-radius:28px 34px 26px 36px/30px 26px 34px 28px;box-shadow:inset 0 5px 0 rgba(255,255,255,.28),inset 0 -7px 0 rgba(0,0,0,.14),0 6px 0 var(--edge),0 13px 16px rgba(12,58,52,.28);transition:transform .12s,box-shadow .12s}
 .ar-srv .ar-big:active,.ar-srv .ar-go:active,.ar-srv .ar-act.is-down{transform:translateY(5px) scale(1.01,.97);box-shadow:inset 0 5px 0 rgba(255,255,255,.28),inset 0 -4px 0 rgba(0,0,0,.14),0 1px 0 var(--edge),0 4px 8px rgba(12,58,52,.28)}
 .ar-srv .is-a{background:#c4105f;--edge:#80063b}

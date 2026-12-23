@@ -1,55 +1,47 @@
 # SpielZone — Übergabe
 
-Live: https://spielzone.islamapp.workers.dev (Cloudflare Workers, Auto-Deploy bei Push auf `main`)
+Live: https://spielzone.islamapp.workers.dev (Cloudflare Workers, **jeder Push auf `main` geht sofort live**)
 
-## Stand (22.12.2026)
+## Stand (23.12.2026)
 
-20 Spiele sind eingebunden, neu: Wortagenten, Kritzelraten, Stadt Land Fluss, Snake Lab.
-In den 16 bisherigen wurden Touch-Bedienung, Hochformat-Layouts und Startzustände ("bereit, dann los") ergänzt.
+21 Spiele, alle im Dezember 2026 neu gebaut, dazu Startseite als Spieleregal und der Gruppenmodus.
+Snake Lab und Turbo Snake sind zu `snake` zusammengelegt; neu sind `mietkoenig` und `schiffe-versenken`.
 
-### Online-Modus (lokal mit `wrangler dev` getestet, noch nicht live)
+- **Gestaltung:** `docs/BRIEF.md`. Regeln und Zahlen von Mietkönig: `docs/mietkoenig.md`,
+  Test: `node docs/tests/mietkoenig.test.mjs`.
+- **Startseite:** `js/catalog.js`. Titelbilder in `assets/covers/`, gerendert mit `docs/covers/`. `js/games/covers.js`
+  ist nur noch der Ersatz, falls ein Bild fehlt.
+- **Hover-Vorschauen:** `js/previews.js`, Clips in `assets/previews/`, Aufnahme mit `docs/previews/`.
+- **Umbenannte Spiele:** alte Bestwerte, Favoriten und Links übernimmt `RENAMED_IDS` in `js/app.js`.
 
-- `server/worker.js`, `js/net/{client,lobby}.js`, `online.css`; Registry-Feld `online: { min, max, mode }`.
-- `game`: Wortagenten, Kritzelraten, Stadt Land Fluss, Kistenkampf 3D, Schach, Ludo, Kartensturm, Stapelwerk,
-  Schlangenrevier, Snake Lab, Zellkampf, Cyber Duel. `race`: die Einzelspieler-Spiele.
-- Kosten im Free-Plan: eingehende WebSocket-Nachrichten zählen 20:1 gegen das Tageslimit an Anfragen.
+## Online
 
-### Home-Screen (Obsidian Arcade, 12/2026)
-
-- Aufbau: `#spotlight` (ein fester Hero: `featured: 'lead'` aus `js/games/index.js`, sonst das erste Spiel; nur bei Kategorie `all` ohne Suche) über `.catalog-head` (`#catalog-title`/`#catalog-count`) und dem flachen `#game-grid` (5/4/3/2 Spalten, direkte Kinder sind die Karten).
-- Karten: `article.game-card[data-game-id]` → `.media` (Cover-SVG, Overlays `.fav-btn`, `.best-readout`, `.play-chip`) + `.card-body` (Titel-Button `.card-play-trigger`, `.card-subtitle`). Kein Tilt, keine Außenbox, keine Meta-Zeile; `metaParts()` bleibt für Suche und Player.
-- Hover-Vorschauen: `js/previews.js` (`attachCardPreview(card, game)` in `createCard`, nach `coverSvg`-Hook), Styles in `js/previews.css` (nach `styles.css` geladen), Clips unter `assets/previews/<id>.mp4` (560×350, H.264/yuv420p, stumm, 3,6–4,4 s, ~1,2 MB gesamt; Registry-Feld `preview` in `js/games/index.js`). Nur bei `(hover: hover) and (pointer: fine)`, nicht bei `prefers-reduced-motion: reduce` oder Save-Data; 400 ms Hover-Intent, ein aktives Video global, `preload="none"`, Video erst beim ersten Hover erzeugt, Fehler/Timeout fallen still aufs Cover zurück. `is-preview-playing` blendet das Video über dem Cover ein (`.preview-badge` als Indikator).
-- Tokens stehen in `:root` in `styles.css`.
-
-### Portal (fertig, im Headless-Chromium durchgetestet)
-
-- Smartphone: Katalog zweispaltig; Player bildschirmfüllend mit einzeiliger Leiste (Safe-Areas, `100dvh`).
-  Favorit und Vollbild liegen dort im Pause-Menü.
-- Touch-Geräte zeigen keine Tastaturhinweise (auch keine Fußzeile im Player). Spielhinweise für Touch
-  gehören deshalb ins Spiel selbst.
-- Deep Links `#/<id>` (auch mit `?...` dahinter): neu ladbar, Zurück schließt das Spiel, unbekannte IDs
-  werden ignoriert.
-- Automatische Pause bei verstecktem Tab, Fokus geht an die Spielfläche und nach dem Schließen zurück.
-- Portal-Tasten werden in der Capture-Phase abgefangen; Spiele bekommen sie nicht.
-- `manifest.webmanifest` (kein Service Worker; Icons bis 512 px).
-- Umbenannte Spiele: alte Bestwerte, Favoriten und Links werden in `js/app.js` (`RENAMED_IDS`) übernommen.
+- `server/worker.js`: ein Durable Object je Raum oder Gruppe, leitet nur weiter. `js/net/group*.js` Gruppe,
+  `table.js` Spiel in der Gruppe, `lobby.js` einzelner Raum, `race.js` Punkteleiste.
+- Jedes Spiel bekommt online `net`, auch bei `mode: 'race'`: Rennspiele holen sich darüber den gemeinsamen Startwert
+  und sollen ohne Menü loslegen. Ausnahme bisher: Prism Breaker zeigt noch „Lauf starten“.
+- `net.code` ist je Gruppenrunde eindeutig (`CODE-7`) und taugt als Speicherschlüssel; `net.inviteCode` ist der Code
+  zum Weitergeben. `net.sendVolatile` für Positionsdaten, die verloren gehen dürfen.
+- **Kosten:** muss im Free-Plan bleiben (100.000 Anfragen am Tag, eingehende WebSocket-Nachrichten zählen 20:1).
+  Richtwert: höchstens etwa 15 Nachrichten je Sekunde und Person.
 
 ## Offene Punkte
 
-- Nach dem ersten Push prüfen, ob der Deploy mit Durable-Object-Migration und `ratelimits` durchläuft.
-- Auf echten Geräten prüfen (iOS Safari, Android Chrome): Zurück-Geste, Safe-Areas, "Zum Home-Bildschirm".
-- Vor einem kommerziellen Start: Markenrecherche für die neuen Namen (DPMA, EUIPO), Impressum und
-  Datenschutzerklärung. Eine Umbenennung beseitigt nicht das Risiko wegen ähnlicher Spielgestaltung.
-- Wüstensprint (Dinosaurier, Kakteen, Flugtiere) erinnert stark an das Offline-Spiel eines Browsers,
-  auch auf dem Cover.
+- Nie auf echten Handys oder in Safari geprüft: Steuerung mit dem Finger, Zurück-Geste, Safe-Areas, Bildrate, Ton.
+- Ganze Runden mit mehr als 5 Personen sind ungetestet.
+- Snake: In einem Test hingen Gäste einmal am Rundenende. Ursache unklar, eine Absicherung ist eingebaut.
+- Schwierigkeit ist meist nur mit Bots geprüft (Wüstensprint evtl. zu schwer, letzter Boss in Orbit Guard evtl. zu leicht).
+- Vor einem kommerziellen Start: Markenrecherche für die Namen (DPMA, EUIPO), Impressum und Datenschutzerklärung.
+  Eine Umbenennung beseitigt nicht das Risiko wegen ähnlicher Spielgestaltung (vor allem Mietkönig und Kartensturm).
 
 ## Schnittstelle eines Spiels
 
-`export function mountX(container, { onScore, getBest, sound, net })` (`net` nur online bei `mode: 'game'`) gibt `{ restart(), setPaused(bool), destroy() }` zurück.
-Gemeinsame Helfer: `js/games/engine.js` (High-DPI-Canvas, `isPortrait`, `isTouch`, 3D-Blöcke, Kugeln, Overlay), `js/sound.js`.
+`export function mountX(container, { onScore, getBest, sound, net })` gibt `{ restart(), setPaused(bool), destroy() }`
+zurück. `net` gibt es nur online.
 
 ## Regeln
 
 - Im Header und Favicon nur das Logo-Mark, nie den Namen.
+- Keine geschützten Namen (Monopoly, UNO, Tetris …) sichtbar im Produkt.
 - Plain `R`, `F`, WASD bleiben im Spiel frei; globale Tasten sind `P`, `Shift+R`, `Shift+F`, `Shift+M`.
-- Prüfen: `for f in js/*.js js/games/*.js js/net/*.js server/*.js; do node --check $f; done`
+- Prüfen: `find js server -name "*.js" -not -path "*/vendor/*" -exec node --check {} \;`

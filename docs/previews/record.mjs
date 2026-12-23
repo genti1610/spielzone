@@ -8,9 +8,10 @@ const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(h
 const a = process.argv.slice(2); const opt = (n, d) => { const i = a.indexOf('--' + n); return i < 0 ? d : a.splice(i, 2)[1]; };
 const work = path.resolve(opt('out', '/private/tmp/claude-501/s/972044269080/scratchpad/clips'));
 const { withBrowser } = await import(opt('lib', '/private/tmp/claude-501/s/972044269080/scratchpad/tools/lib.mjs'));
+process.setMaxListeners(40);
 const draft = a.includes('--draft'), probe = a.includes('--probe');
 let ids = a.filter((x) => !x.startsWith('--')); if (ids.includes('all')) ids = Object.keys(clips);
-const MAX = 178 * 1024;
+const MAX = 179000;
 fs.mkdirSync(work, { recursive: true });
 
 async function record(browser, id) {
@@ -42,7 +43,7 @@ async function record(browser, id) {
   await page.goto(`http://localhost:8787/dev?m=${c.m}&fn=${c.fn}&seed=${c.seed || 7}${c.query || ''}`);
   await page.waitForFunction('window.__game', null, { timeout: 20000 });
   await page.evaluate(() => document.fonts.ready); await h.real(c.settle ?? 900);
-  await page.evaluate(() => window.__clock.stop());
+  await page.evaluate(() => { window.__clock.stop(); window.__clock.reseed(11); });
   if (c.css) await h.hide(c.css);
   await c.play?.(h);
   const cdp = await ctx.newCDPSession(page);
@@ -54,7 +55,7 @@ async function record(browser, id) {
   }
   const raw = path.join(work, `${id}.raw.mp4`), n = Math.round((c.seconds + c.fade) * FPS);
   const crop = c.crop ? `crop=${c.crop.join(':')},` : '';
-  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-', '-vf', `${crop}scale=560:350:flags=lanczos:out_range=tv,format=yuv420p`, '-c:v', 'libx264', '-qp', '8', '-preset', 'veryfast', raw], { stdio: ['pipe', 'inherit', 'inherit'] });
+  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-', '-vf', `${crop}scale=560:350:flags=lanczos:out_range=tv,setsar=1,format=yuv420p`, '-c:v', 'libx264', '-qp', '8', '-preset', 'veryfast', raw], { stdio: ['pipe', 'inherit', 'inherit'] });
   const done = new Promise((r) => ff.on('close', r));
   for (let i = 0; i < n; i++) {
     await c.frame?.(h, i, i / FPS);

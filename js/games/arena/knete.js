@@ -62,6 +62,20 @@ export class Pool {
   }
 }
 
+/** Lets the browser paint and react between two pieces of work. */
+export const breathe = () => new Promise((done) => setTimeout(done));
+
+/** Frees everything below `root` except the textures in `keep`. */
+export function dropTree(root, keep) {
+  root.traverse((node) => {
+    node.geometry?.dispose();
+    if (!node.material) return;
+    for (const v of Object.values(node.material)) if (v?.isTexture && !keep.has(v)) v.dispose();
+    node.material.dispose();
+    if (node.isInstancedMesh) node.dispose();
+  });
+}
+
 export const rgb = (hex) => {
   C.set(hex);
   return [C.r, C.g, C.b];
@@ -151,9 +165,20 @@ export function inlay(form, r, x, y, turn, hex, height = 0) {
  * Stage plus camera rig. The sim lies in the x/z plane.
  *   look(x, y, view, dt, snap)   view = half the shorter visible side in units
  */
-export function createArenaStage(host, { background, fov = 36, tilt = 0.98, light, sky = 0.55 }) {
-  const stage = createStage(host, { background, fov, continuous: true, environment: sky, maxDpr: matchMedia('(pointer: coarse)').matches ? 1.75 : 2 });
+export async function createArenaStage(host, { background, fov = 36, tilt = 0.98, light, sky = 0.55 }) {
+  const stage = createStage(host, { background, fov, continuous: true, environment: 0, maxDpr: matchMedia('(pointer: coarse)').matches ? 1.75 : 2 });
+  // Nothing is drawn before warm() is through: shaders would be built one by one in the first picture.
+  stage.setPaused(true);
+  stage.canvas.style.opacity = 0;
+  stage.canvas.style.transition = 'opacity .3s';
   stage.renderer.toneMapping = THREE.NeutralToneMapping;
+  await breathe();
+  const pmrem = new THREE.PMREMGenerator(stage.renderer);
+  const room = new THREE.RoomEnvironment();
+  stage.scene.environment = pmrem.fromScene(room, 0.04).texture;
+  stage.scene.environmentIntensity = sky;
+  room.dispose?.();
+  pmrem.dispose();
   const small = Math.min(host.clientWidth, host.clientHeight) < 520;
   const { sun, back } = addLights(stage.scene, { radius: 26, mapSize: small ? 1024 : 2048, position: [-0.55, 1.5, 0.35], ...light });
   stage.scene.add(sun.target);
@@ -163,6 +188,12 @@ export function createArenaStage(host, { background, fov = 36, tilt = 0.98, ligh
   let sized = 0;
   return {
     ...stage, sun, back, cam,
+    /** Builds all shaders in the background (where the browser can), then shows the picture. */
+    async warm() {
+      const wait = new Promise((done) => setTimeout(done, 2500));
+      await Promise.race([stage.renderer.compileAsync(stage.scene, stage.camera).catch(() => {}), wait]);
+      stage.canvas.style.opacity = 1;
+    },
     look(x, y, view, dt, snap, shift = '') {
       const k = snap ? 1 : 1 - Math.exp(-9 * dt);
       cam.x += (x - cam.x) * k;

@@ -7,10 +7,13 @@ import { wrapAngle } from './arena/netz.js';
 import { Sim, START } from './schlangenrevier/sim.js';
 import { SKILLS, cousin } from './schlangenrevier/bots.js';
 import { LEVELS, MAPS } from './schlangenrevier/auftraege.js';
-import { createScene, LOOKS, THEMES, BALL_NAMES } from './schlangenrevier/scene.js';
+import { LOOKS, THEMES, BALL_NAMES } from './schlangenrevier/farben.js';
 import { Host, Mirror } from './schlangenrevier/net.js';
 import { CSS } from './schlangenrevier/stil.js';
 
+// Three.js is large: fetch it right away, but let menu and rules start without it.
+const early = import('./schlangenrevier/scene.js').catch(() => null);
+const loadScene = async () => (await early) || import('./schlangenrevier/scene.js');
 const seed = () => 1 + Math.floor(Math.random() * 9999);
 const crew = (n, look) => Array.from({ length: n }, (_, i) => {
   const c = cousin(i);
@@ -27,7 +30,7 @@ const NEWS = { regen: ['Kugelregen', 'Drei Haufen warten'], rolle: ['Nudelholz!'
 
 const game = {
   id: 'schlangenrevier', cls: 'srv', title: 'Schlangenrevier', titleHtml: TITLE, css: CSS,
-  Sim, Host, Mirror, createScene, levels: LEVELS, skills: SKILLS, maps: MAPS, looks: LOOKS, compass: false,
+  Sim, Host, Mirror, loadScene, levels: LEVELS, skills: SKILLS, maps: MAPS, looks: LOOKS, compass: false,
   lookLabel: 'Deine Schlange',
   lookIcon: (l) => `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M7 31c13 3 20-3 14-9S16 9 27 12" fill="none" stroke="${l.a}" stroke-width="8.5" stroke-linecap="round"/><path d="M7 31c13 3 20-3 14-9S16 9 27 12" fill="none" stroke="${l.b}" stroke-width="8.500" stroke-dasharray="4.500 8" stroke-dashoffset="-5"/><circle cx="29" cy="12.500" r="6.500" fill="${l.a}"/><circle cx="30" cy="10" r="2.800" fill="#fff"/><circle cx="31" cy="10" r="1.400" fill="#1a1014"/></svg>`,
   endlessText: 'Wie lang wirst du?', autoText: 'deine Schlange lenkt so lange selbst.', killWord: 'geplatzt',
@@ -84,7 +87,7 @@ const game = {
   show: (v) => `${Math.floor(v).toLocaleString('de-DE')} cm`,
   boardText: (sim, s, v) => (sim.cfg.board === 'crown' ? `${Math.floor(v)} s` : sim.cfg.board === 'last' ? (s.alive ? `${Math.floor(s.mass)} cm` : 'raus') : `${Math.floor(v)} cm`),
   summary: (sim) => `${sim.count.kills} geplatzt, ${sim.count.loops} Kringel, ${Math.floor(sim.t / 60)}:${String(Math.floor(sim.t % 60)).padStart(2, '0')} min`,
-  effects: (s) => [['magnet', ICON.magnet, 'Magnet'], ['shield', ICON.shield, 'Schutz'], ['blitz', ICON.bolt, 'Turbo gratis'], ['double', ICON.double, 'Doppelt']].filter(([k]) => s[k] > 0.5).map(([k, i, n]) => [i, s[k], n]),
+  effects: (s) => [...(s.spare > 0 ? [[ICON.heart, s.spare, 'Rettungen']] : []), ...[['magnet', ICON.magnet, 'Magnet'], ['shield', ICON.shield, 'Schutz'], ['blitz', ICON.bolt, 'Turbo gratis'], ['double', ICON.double, 'Doppelt']].filter(([k]) => s[k] > 0.5).map(([k, i, n]) => [i, s[k], n])],
   goal(sim, mode, level) {
     const g = sim.cfg.goal;
     const left = (t) => `${Math.floor(Math.max(0, t) / 60)}:${String(Math.floor(Math.max(0, t) % 60)).padStart(2, '0')}`;
@@ -153,6 +156,11 @@ const game = {
       case 'gate':
         sound.clearLine?.(e[1]);
         pop(mine.x, mine.y, `${e[1]}. Ring`);
+        break;
+      case 'rett':
+        toast('Glück gehabt', e[2] ? `Noch ${e[2]} Rettung` : 'Das war die letzte Rettung', 1.8);
+        sound.hit?.();
+        buzz([40, 30, 40]);
         break;
       case 'port':
         if (s === mine) sound.jump?.();
