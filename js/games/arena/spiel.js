@@ -440,7 +440,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
     const passed = advance(now);
     if (!sim) return;
     events();
-    scene.draw(sim, dt, passed ? acc / TICK : 1, { moving: passed > 0, mirror: Boolean(mirror), panel: el.panel.hidden || el.panel.classList.contains('is-card') ? '' : root.classList.contains('is-side') ? 'side' : 'low' });
+    scene.draw(sim, dt, passed ? (mirror ? mirror.acc : acc) / TICK : 1, { moving: passed > 0, mirror: Boolean(mirror), panel: el.panel.hidden || el.panel.classList.contains('is-card') ? '' : root.classList.contains('is-side') ? 'side' : 'low' });
     hud(dt);
     if (sim.over && !online && mode !== 'demo' && screen === 'play') {
       endAt += dt;

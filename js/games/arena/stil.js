@@ -56,6 +56,7 @@ export const BASE_CSS = `
 .ar.is-small .ar-me b{font-size:24px}
 .ar.is-low.is-small .ar-goal{top:70px;left:12px;transform:none;max-width:56%;text-align:left}
 .ar.is-low.is-small .ar-goal b{font-size:16px}
+.ar.is-low.is-small .ar-fx{position:absolute;left:0;top:128px;width:auto}
 .ar-toast{position:absolute;left:50%;top:21%;transform:translateX(-50%);z-index:3;text-align:center;animation:ar-toast .4s cubic-bezier(.2,1.6,.4,1);color:var(--ink);text-shadow:0 0 8px var(--glow),0 0 8px var(--glow),0 0 3px var(--glow);max-width:90%}
 .ar-toast b{display:block;font-size:clamp(32px,6vw,56px);font-weight:800;line-height:1;letter-spacing:-.03em}
 .ar-toast span{font-family:Figtree,system-ui,sans-serif;font-weight:700;font-size:17px}
@@ -133,6 +134,8 @@ export const BASE_CSS = `
 .ar.is-flat .ar-big span{font-size:13px}
 .ar.is-flat .ar-panel.is-paper{padding:12px}
 .ar.is-flat .ar-panel h2{font-size:22px}
-.ar.is-flat .ar-home{overflow:auto}
+.ar.is-flat .ar-looks{flex-wrap:nowrap;overflow-x:auto;padding:4px;margin:-4px;scrollbar-width:none}
+.ar.is-flat .ar-looks *{touch-action:pan-x}
+.ar.is-flat .ar-looks button{flex:none}
 @media (prefers-reduced-motion:reduce){.ar *{animation-duration:.01s!important;transition:none!important}}
 `;
