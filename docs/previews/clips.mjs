@@ -255,7 +255,7 @@ export const clips = {
     css: '.sl > :not(.sl-stage)', crop: [800, 500, 0, 160],
     async play(h) {
       await h.js(async () => {
-        const { step, DT } = await import('/js/games/wuestensprint/sim.js'), d = window.__game.debug; d.begin(); d.jump(2500);
+        const { step, DT } = await import('/js/games/wuestensprint/sim.js'), d = window.__game.debug;
         const HOLD = [0.03, 0.1, 0.17, 0.24, 0.31, 0.4, 0.5], ticks = (r, n, inp) => { for (let i = 0; i < n && !r.dead; i++) step(r, inp, null); return !r.dead; };
         const jump = (r, hold) => { const i = { press: true, held: true }; step(r, i, null); let n = Math.round(hold / DT); while (!r.ground && !r.dead) { if (n-- <= 0) i.held = false; step(r, i, null); } return !r.dead; };
         // Tries out when and how long to press so that the next leaps work out as well
@@ -268,11 +268,16 @@ export const clips = {
           return null;
         };
         let till = 0;
-        window.__pilot = () => { const { run, inp } = d; if (run.dead) return console.error('dead ' + run.x); if (run.held >= till) inp.held = false; if (!run.ground) return; const p = plan(run, 3); if (p && p.wait === 0) { inp.press = inp.held = true; till = p.hold; run.held = 0; } };
+        window.__pilot = () => { const { run, inp } = d; if (run.dead) return; if (run.held >= till) inp.held = false; if (!run.ground) return; const p = plan(run, 3) || plan(run, 2) || plan(run, 1); if (p && p.wait === 0) { inp.press = inp.held = true; till = p.hold; run.held = 0; } };
       });
-      for (let t = 0; t < 2600; t += 33) { await h.js(() => window.__pilot()); await h.wait(1000 / 30); }
+      // Far out, where it is fast and dense; another course if this one was too much
+      for (let n = 0; n < 9; n++) {
+        await h.js((seed) => { window.__clock.reseed(seed); const d = window.__game.debug; d.begin(); d.jump(2500); }, 20 + n);
+        for (let t = 0; t < 2600; t += 33) { await h.js(() => window.__pilot()); await h.wait(1000 / 30); }
+        if (await h.js(() => { const { run, screen } = window.__game.debug; return screen === 'run' && !run.dead; })) break;
+      }
     },
-    async frame(h) { await h.js(() => window.__pilot()); },
+    async frame(h, i) { await h.js(() => window.__pilot()); if (i === 149 && await h.js(() => { const { run, screen } = window.__game.debug; return screen !== 'run' || Boolean(run.dead); })) console.log('wuestensprint: the runner fell, record again'); },
   },
   'gravity-flip': {
     m: 'gravity-flip.js', fn: 'mountGravityFlip',
@@ -360,5 +365,36 @@ export const clips = {
       await h.wait(250);
     },
     async frame(h) { await h.js(() => window.__pilot()); },
+  },
+  'meme-runde': {
+    m: 'meme-runde.js', fn: 'mountMemeRunde',
+    // Only the picture and the rating: with the form hidden both screens have the picture in the middle
+    css: '.mm-top, .mm-people, .mm-side, .mm-sub { display: none !important } .mm-write { grid-template-columns: 1fr !important }',
+    seconds: 5,
+    async play(h) {
+      await h.js(async () => {
+        window.__game.destroy(); const host = document.getElementById('m'); host.replaceChildren();
+        const { TEMPLATES } = await import('/js/games/meme/render.js'), { mountMemeRunde } = await import('/js/games/meme-runde.js');
+        // A table of four on this page: everything the other three do goes through the rules of the host
+        const names = ['Du', 'Anna', 'Cem', 'Jule'];
+        const net = { selfId: 'p0', isHost: true, code: 'TEST', inviteCode: 'TEST', players: () => names.map((name, i) => ({ id: 'p' + i, name, isHost: !i, connected: true })), send() {}, on: () => () => {}, onPlayers: () => () => {} };
+        window.__lines = { onetree: 'Vier Kilometer Platz', octopus: 'Montag, 9 Uhr, alles ruhig', goose: 'Nicht mit diesen Schuhen', pigeonboss: 'Krümel sind jetzt Chefsache' };
+        const g = (window.__game = mountMemeRunde(host, { net })), { host: H } = g.debug();
+        H.start();
+        Object.keys(window.__lines).forEach((pic, i) => { H.G.used = TEMPLATES.map((x) => x.id).filter((id) => id !== pic); H.G.hands['p' + i].redraws = 3; H.redraw('p' + i); });
+        window.__others = () => { for (const id of ['p1', 'p2', 'p3']) { const pic = H.G.hands[id].pics[0]; H.draft(id, { gid: H.G.gid, round: H.G.round, pic, tx: [window.__lines[pic]], pos: [], final: true }); } };
+        window.__vote = (id, v) => H.vote(id, { id: H.G.entries[H.G.at].id, v });
+      });
+      await h.wait(900);
+    },
+    async frame(h, i) {
+      const n = i - 6;
+      if (n >= 0 && n < 40 && n % 2 === 0) await h.js((k) => { const e = document.querySelector('[data-k=tx0]'), s = window.__lines.onetree.slice(0, k); if (e.value !== s) { e.value = s; e.dispatchEvent(new Event('input', { bubbles: true })); } }, n / 2 + 1);
+      if (i === 52) await h.js(() => window.__others());
+      if (i === 60) { await h.js(() => { window.__clock.reseed(3); }); await h.tap('[data-k=submit]'); }
+      if (i === 84) await h.js(() => window.__vote('p1', 2) ?? window.__vote('p2', 3));
+      if (i === 92) await h.js(() => (document.querySelector('[data-k=v2]') || console.error('own picture first, change the seed')).click?.());
+      if (i === 98) await h.js(() => window.__vote('p3', 2));
+    },
   },
 };

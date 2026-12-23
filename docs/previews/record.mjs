@@ -44,8 +44,7 @@ async function record(browser, id) {
   await page.goto(`http://localhost:8787/dev?m=${c.m}&fn=${c.fn}&seed=${c.seed || 7}${c.query || ''}`);
   await page.waitForFunction('window.__game', null, { timeout: 20000 });
   await page.evaluate(() => document.fonts.ready); await h.real(c.settle ?? 900);
-  // Loading takes a different time every time: go on to the same moment, so that the runs differ less.
-  await page.evaluate(() => { const c = window.__clock; c.stop(); const n = performance.now(); c.advance(Math.ceil((n + 1) / 6000) * 6000 - n, 1000 / 60); c.reseed(11); });
+  await page.evaluate(() => { window.__clock.stop(); window.__clock.reseed(11); });
   if (c.css) await h.hide(c.css);
   await c.play?.(h);
   const cdp = await ctx.newCDPSession(page);

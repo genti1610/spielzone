@@ -345,5 +345,6 @@ export const games = [
     controlsEn: 'Type a caption, Enter sends it · Drag the text · Tap a rating',
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./meme-runde.js').then((m) => m.mountMemeRunde),
+    preview: 'assets/previews/meme-runde.mp4',
   },
 ];
