@@ -1,4 +1,4 @@
-// Stapelwerk online match. Every player simulates their own field. The host owns the match: seed, countdown,
+// Drop Stack online match. Every player simulates their own field. The host owns the match: seed, countdown,
 // eliminations, winner and where garbage goes. Attack totals and garbage are numbered, so messages lost during a
 // short disconnect are made up afterwards.
 import { COLS, decodeGrid, whole } from './sim.js';

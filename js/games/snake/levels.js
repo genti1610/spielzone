@@ -1,26 +1,26 @@
-// The journey: 6 worlds with 5 hand-built levels each. Maps are drawn for landscape; upright phones get
+// The levels: 6 groups of 5 hand-built maps. Maps are drawn for landscape; upright phones get
 // the same level mirrored along its diagonal (same difficulty, same solution).
 //
-//   #  wall            S  start (body behind it)     1-9 a-e  apples in this order (then from the start)
-//   *  golden acorn    o  crate   _  plate   =  gate (opens when every plate is filled)
-//   r y u  keys        R Y U  their doors            A B C D  wells, two each
-//   x  toadstool       m  molehill                   > < ^ v  belts
+//   #  wall            S  start (body behind it)     1-9 a-e  food in this order (then from the start)
+//   *  bonus           o  box     _  contact =  gate (opens when every contact is covered)
+//   r y u  keys        R Y U  their doors            A B C D  portals, two each
+//   x  mine            m  piston                     > < ^ v  belts
 //   H  hunter          Z  rival snake                ice: [x, y, w, h] areas
 import { BELT, ICE } from './sim.js';
 
 export const WORLDS = [
-  { id: 'wiese', name: 'Apfelwiese' },
-  { id: 'beet', name: 'Gemüsebeet' },
-  { id: 'teich', name: 'Seerosenteich' },
-  { id: 'winter', name: 'Wintergarten' },
-  { id: 'werkstatt', name: 'Spielzeugwerkstatt' },
-  { id: 'nacht', name: 'Nachtgarten' },
+  'Mauern',
+  'Schlösser',
+  'Portale',
+  'Eis',
+  'Bänder',
+  'Dunkel',
 ];
 
 const RAW = [
-  /* ---- 1 Apfelwiese: hedges and hedgehogs ---- */
+  /* ---- 1 walls and guards ---- */
   {
-    world: 1, name: 'Erste Äpfel', hint: 'Friss alle Äpfel. Die goldene Eichel ist Bonus.', need: 8, grow: 1, rate: 5, par: 22,
+    world: 1, name: 'Offen', hint: 'Friss alles auf. Die Raute ist ein Bonus.', need: 8, grow: 1, rate: 5, par: 22,
     map: `
 .............
 ..3.......5..
@@ -33,7 +33,7 @@ const RAW = [
 .............`,
   },
   {
-    world: 1, name: 'Zaunlücke', hint: 'Such dir die Lücke früh aus.', need: 11, grow: 1, rate: 5.4, par: 42,
+    world: 1, name: 'Lücke', hint: 'Such dir die Lücke früh aus.', need: 11, grow: 1, rate: 5.4, par: 42,
     map: `
 .......#.......
 .5.....#.....2.
@@ -46,7 +46,7 @@ const RAW = [
 ......6#......*`,
   },
   {
-    world: 1, name: 'Vier Beete', hint: 'Vier Räume, je zwei Durchgänge.', need: 14, grow: 2, rate: 5.8, par: 59,
+    world: 1, name: 'Vier Räume', hint: 'Zwischen den Räumen gibt es nur schmale Durchgänge.', need: 14, grow: 2, rate: 5.8, par: 59,
     map: `
 ........#........
 ..4.....#..6..1..
@@ -61,7 +61,7 @@ const RAW = [
 ........#......9.`,
   },
   {
-    world: 1, name: 'Heckengarten', hint: 'Enge Wege: Denk an deinen Schwanz.', need: 16, grow: 2, rate: 6, par: 54,
+    world: 1, name: 'Gassen', hint: 'Enge Wege. Denk an dein Ende.', need: 16, grow: 2, rate: 6, par: 54,
     map: `
 .........9.......
 .##.###.#.###.##.
@@ -76,7 +76,7 @@ const RAW = [
 ...S...a.........`,
   },
   {
-    world: 1, name: 'Igelparade', hint: 'Igel laufen feste Runden. Für deinen Körper halten sie an.', need: 14, grow: 2, rate: 6.4, par: 50,
+    world: 1, name: 'Wächter', hint: 'Wächter laufen feste Bahnen. Vor deinem Körper drehen sie um.', need: 14, grow: 2, rate: 6.4, par: 50,
     map: `
 ........7........
 .1.............2.
@@ -90,14 +90,14 @@ const RAW = [
 .3.............4.
 .................`,
     movers: [
-      { kind: 'igel', path: [[0, 3], [16, 3]], every: 2 },
-      { kind: 'igel', path: [[5, 0], [5, 10]], every: 3 },
+      { path: [[0, 3], [16, 3]], every: 2 },
+      { path: [[5, 0], [5, 10]], every: 3 },
     ],
   },
 
-  /* ---- 2 Gemüsebeet: keys, crates, moles ---- */
+  /* ---- 2 keys, boxes, pistons ---- */
   {
-    world: 2, name: 'Das Gartentor', hint: 'Der Schlüssel öffnet alle Türen seiner Farbe.', need: 14, grow: 2, rate: 5.8, par: 64,
+    world: 2, name: 'Schlüssel', hint: 'Der Schlüssel öffnet alle Türen seiner Farbe.', need: 14, grow: 2, rate: 5.8, par: 64,
     map: `
 .......#.........
 ..1....#..6..3...
@@ -112,7 +112,7 @@ const RAW = [
 .......7.#..8....`,
   },
   {
-    world: 2, name: 'Kiste voran', hint: 'Schieb die Kiste auf die Platte, dann geht das Tor auf.', need: 14, grow: 2, rate: 5.8, par: 38,
+    world: 2, name: 'Kontakt', hint: 'Schieb den Block auf den Kontakt, dann öffnet das Tor.', need: 14, grow: 2, rate: 5.8, par: 38,
     map: `
 .........#.......
 .2.......#....4..
@@ -127,7 +127,7 @@ const RAW = [
 .........#.......`,
   },
   {
-    world: 2, name: 'Zwei Schlüssel', hint: 'Rot führt zu Gelb.', need: 16, grow: 2, rate: 6.2, par: 58,
+    world: 2, name: 'Zwei Schlüssel', hint: 'Der erste Schlüssel führt zum zweiten.', need: 16, grow: 2, rate: 6.2, par: 58,
     map: `
 .....#.....#.....
 ..y..#..1..#..3..
@@ -142,7 +142,7 @@ const RAW = [
 .....#.....#.....`,
   },
   {
-    world: 2, name: 'Volles Lager', hint: 'Beide Kisten ins Regal. Verkeilte Kisten kommen zurück.', need: 16, grow: 2, rate: 6.4, par: 57,
+    world: 2, name: 'Zwei Blöcke', hint: 'Beide Blöcke auf die Kontakte. Verkeilte kommen zurück.', need: 16, grow: 2, rate: 6.4, par: 57,
     map: `
 .................
 .1....#####....2.
@@ -157,7 +157,7 @@ const RAW = [
 .................`,
   },
   {
-    world: 2, name: 'Familie Maulwurf', hint: 'Wackelt die Erde, bleib weg.', need: 20, grow: 2, rate: 6.8, par: 45, moles: { period: 26, up: 11 },
+    world: 2, name: 'Kolben', hint: 'Blinkt ein Feld, fährt dort gleich ein Kolben hoch.', need: 20, grow: 2, rate: 6.8, par: 45, pistons: { period: 26, up: 11 },
     map: `
 .................
 .1..m...6...m..2.
@@ -172,9 +172,9 @@ const RAW = [
 .................`,
   },
 
-  /* ---- 3 Seerosenteich: wells, open edges, ducks, a rival ---- */
+  /* ---- 3 portals, open edges, convoys, a rival ---- */
   {
-    world: 3, name: 'Zwei Brunnen', hint: 'Rein in den Brunnen, raus beim gleichfarbigen.', need: 16, grow: 2, rate: 6.4, par: 36,
+    world: 3, name: 'Zwei Portale', hint: 'Rein in A, raus bei A.', need: 16, grow: 2, rate: 6.4, par: 36,
     map: `
 ........#........
 ..1.....#.....2..
@@ -189,7 +189,7 @@ const RAW = [
 ........#........`,
   },
   {
-    world: 3, name: 'Drei Inseln', hint: 'Merk dir, welcher Brunnen wohin führt.', need: 18, grow: 2, rate: 6.6, par: 38,
+    world: 3, name: 'Drei Zonen', hint: 'Gleiche Buchstaben gehören zusammen.', need: 18, grow: 2, rate: 6.6, par: 38,
     map: `
 .....#.....#.....
 ..1..#..2..#..3..
@@ -220,7 +220,7 @@ const RAW = [
 .....#.....#.....`,
   },
   {
-    world: 3, name: 'Entenparade', hint: 'Enten schwimmen im Kreis und lassen dich nicht durch.', need: 20, grow: 2, rate: 7, par: 63,
+    world: 3, name: 'Konvoi', hint: 'Konvois fahren im Kreis und lassen dich nicht durch.', need: 20, grow: 2, rate: 7, par: 63,
     map: `
 .................
 .1......6......2.
@@ -234,12 +234,12 @@ const RAW = [
 .3.............4.
 ....S............`,
     movers: [
-      { kind: 'ente', path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, len: 3, every: 2 },
-      { kind: 'ente', path: [[16, 10], [16, 0], [0, 0], [0, 10]], loop: true, len: 3, every: 2, at: 10 },
+      { path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, len: 3, every: 2 },
+      { path: [[16, 10], [16, 0], [0, 0], [0, 10]], loop: true, len: 3, every: 2, at: 10 },
     ],
   },
   {
-    world: 3, name: 'Die Wasserschlange', hint: 'Wettfressen: Sei zuerst bei 12 Äpfeln.', need: 12, grow: 2, atOnce: 2, rate: 7, par: 32, rival: 'normal',
+    world: 3, name: 'Rivale', hint: 'Sei vor der anderen Schlange bei 12.', need: 12, grow: 2, atOnce: 2, rate: 7, par: 32, rival: 'normal',
     map: `
 .................
 ..1....8....5..2.
@@ -254,7 +254,7 @@ const RAW = [
 .................`,
   },
 
-  /* ---- 4 Wintergarten: ice, snowballs, the fox ---- */
+  /* ---- 4 ice, runners, mines, the hunter ---- */
   {
     world: 4, name: 'Glatteis', hint: 'Auf Eis kannst du nicht lenken.', need: 16, grow: 2, rate: 7, par: 47,
     map: `
@@ -272,7 +272,7 @@ const RAW = [
     starts: { S: [3, 5] }, ice: [[5, 2, 7, 7]],
   },
   {
-    world: 4, name: 'Rutschbahn', hint: 'Such dir die Reihe aus, bevor du aufs Eis fährst.', need: 18, grow: 2, rate: 7.2, par: 54,
+    world: 4, name: 'Spurwahl', hint: 'Such dir die Reihe aus, bevor du aufs Eis kommst.', need: 18, grow: 2, rate: 7.2, par: 54,
     map: `
 .................
 .1.............2.
@@ -288,7 +288,7 @@ const RAW = [
     ice: [[5, 0, 7, 11]],
   },
   {
-    world: 4, name: 'Giftiger Schnee', hint: 'Fliegenpilze sind tödlich, auch wenn du nur rutschst.', need: 18, grow: 2, rate: 7.4, par: 54,
+    world: 4, name: 'Minen', hint: 'Minen sind tödlich, auch wenn du nur rutschst.', need: 18, grow: 2, rate: 7.4, par: 54,
     map: `
 .................
 .1..x...5...x..2.
@@ -304,7 +304,7 @@ const RAW = [
     ice: [[4, 3, 9, 5]],
   },
   {
-    world: 4, name: 'Schneeballschlacht', hint: 'Schneebälle rollen schnell.', need: 16, grow: 2, rate: 7.6, par: 45,
+    world: 4, name: 'Läufer', hint: 'Diese Wächter sind doppelt so schnell.', need: 16, grow: 2, rate: 7.6, par: 45,
     map: `
 ..#.....6.....#..
 .1......#......2.
@@ -319,13 +319,13 @@ const RAW = [
 ..#.....7.....#..`,
     ice: [[3, 2, 11, 2], [3, 7, 11, 2]],
     movers: [
-      { kind: 'ball', path: [[0, 2], [16, 2]], every: 1 },
-      { kind: 'ball', path: [[16, 8], [0, 8]], every: 1 },
-      { kind: 'ball', path: [[8, 3], [8, 7]], every: 2 },
+      { path: [[0, 2], [16, 2]], every: 1 },
+      { path: [[16, 8], [0, 8]], every: 1 },
+      { path: [[8, 3], [8, 7]], every: 2 },
     ],
   },
   {
-    world: 4, name: 'Der Schneefuchs', hint: 'Er jagt deinen Kopf. Jeder Apfel trifft ihn, dein Körper hält ihn auf.', need: 20, grow: 2, rate: 7.8, par: 53,
+    world: 4, name: 'Jäger', hint: 'Er jagt deinen Kopf. Jedes Futter trifft ihn, dein Körper hält ihn auf.', need: 20, grow: 2, rate: 7.8, par: 53,
     hunter: { hp: 20, pace: [3, 2, 2], stun: 9, wait: 12 },
     map: `
 .................
@@ -342,9 +342,9 @@ const RAW = [
     ice: [[6, 3, 5, 5]],
   },
 
-  /* ---- 5 Spielzeugwerkstatt: belts, the train, presses ---- */
+  /* ---- 5 belts, a long convoy, pistons ---- */
   {
-    world: 5, name: 'Fließband', hint: 'Das Band bestimmt die Richtung. Nie gegen den Pfeil.', need: 18, grow: 2, rate: 7.6, par: 51,
+    world: 5, name: 'Fließband', hint: 'Das Band gibt die Richtung vor. Nie gegen den Pfeil.', need: 18, grow: 2, rate: 7.6, par: 51,
     map: `
 .................
 .1.............2.
@@ -376,7 +376,7 @@ const RAW = [
     starts: { S: [3, 5] },
   },
   {
-    world: 5, name: 'Spielzeugeisenbahn', hint: 'Der Zug hält nur für deinen Körper.', need: 20, grow: 2, rate: 8, par: 55,
+    world: 5, name: 'Langer Konvoi', hint: 'Er hält nur vor deinem Körper.', need: 20, grow: 2, rate: 8, par: 55,
     map: `
 .................
 .1..#...5...#..2.
@@ -390,11 +390,11 @@ const RAW = [
 .3..#.......#..4.
 ...S.............`,
     movers: [
-      { kind: 'zug', path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, len: 6, every: 1 },
+      { path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, len: 6, every: 1 },
     ],
   },
   {
-    world: 5, name: 'Versandabteilung', hint: 'Kisten auf die Platten, dann öffnet das Tor.', need: 18, grow: 2, rate: 8, par: 50,
+    world: 5, name: 'Umleitung', hint: 'Beide Blöcke auf die Kontakte, dann öffnet das Tor.', need: 18, grow: 2, rate: 8, par: 50,
     map: `
 ...........#.....
 .1.....2...#..5..
@@ -409,8 +409,8 @@ const RAW = [
 ..4........#.....`,
   },
   {
-    world: 5, name: 'Der Blechdachs', hint: 'Er wird mit jedem Drittel schneller. Achte auf die Stempel.', need: 24, grow: 2, rate: 8.2, par: 61,
-    hunter: { hp: 24, pace: [3, 2, 2], stun: 8, wait: 12 }, moles: { period: 30, up: 11 },
+    world: 5, name: 'Jäger und Kolben', hint: 'Mit jedem Drittel wird er schneller.', need: 24, grow: 2, rate: 8.2, par: 61,
+    hunter: { hp: 24, pace: [3, 2, 2], stun: 8, wait: 12 }, pistons: { period: 30, up: 11 },
     map: `
 .................
 .1......5......2.
@@ -425,9 +425,9 @@ const RAW = [
 ...S...........H.`,
   },
 
-  /* ---- 6 Nachtgarten: darkness and everything together ---- */
+  /* ---- 6 darkness and everything together ---- */
   {
-    world: 6, name: 'Mit der Laterne', hint: 'Äpfel blinken kurz auf. Merk dir den Weg.', need: 18, grow: 2, rate: 7.6, par: 49, flags: ['light'],
+    world: 6, name: 'Kegel', hint: 'Du siehst nur deine Umgebung. Futter blinkt kurz auf.', need: 18, grow: 2, rate: 7.6, par: 49, flags: ['light'],
     map: `
 .................
 .1..#...6...#..2.
@@ -442,7 +442,7 @@ const RAW = [
 ...S.............`,
   },
   {
-    world: 6, name: 'Hexenringe', hint: 'Giftpilze im Dunkeln leuchten schwach.', need: 20, grow: 2, rate: 8, par: 51, flags: ['light'],
+    world: 6, name: 'Minenringe', hint: 'Minen glimmen auch im Dunkeln.', need: 20, grow: 2, rate: 8, par: 51, flags: ['light'],
     map: `
 .................
 .1.....x.x.....2.
@@ -455,10 +455,10 @@ const RAW = [
 ....x.......x....
 .3.....x.x.....4.
 ...S.............`,
-    movers: [{ kind: 'igel', path: [[0, 5], [0, 0], [16, 0], [16, 5]], every: 2 }],
+    movers: [{ path: [[0, 5], [0, 0], [16, 0], [16, 5]], every: 2 }],
   },
   {
-    world: 6, name: 'Geisterbrunnen', hint: 'Schlüssel, Brunnen und kaum Licht.', need: 18, grow: 2, rate: 8, par: 42, flags: ['light'],
+    world: 6, name: 'Durchgang', hint: 'Schlüssel, Portale und kaum Licht.', need: 18, grow: 2, rate: 8, par: 42, flags: ['light'],
     map: `
 .......#.........
 ..1.A..#..B...2..
@@ -473,7 +473,7 @@ const RAW = [
 .....B.#......5..`,
   },
   {
-    world: 6, name: 'Zwillingsnacht', hint: 'Nach jedem Apfel tauschen Kopf und Schwanz.', need: 18, grow: 2, rate: 7.6, par: 55, flags: ['twin'],
+    world: 6, name: 'Wechsel', hint: 'Nach jedem Futter tauschen Kopf und Ende.', need: 18, grow: 2, rate: 7.6, par: 55, flags: ['twin'],
     map: `
 .................
 .1......5......2.
@@ -486,11 +486,11 @@ const RAW = [
 .................
 .3......8......4.
 ...S......*......`,
-    movers: [{ kind: 'igel', path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, every: 2 }],
+    movers: [{ path: [[2, 2], [14, 2], [14, 8], [2, 8]], loop: true, every: 2 }],
   },
   {
-    world: 6, name: 'König Dachs', hint: 'Das Finale. Nutz die Brunnen, er kann es nicht.', need: 28, grow: 2, rate: 8.8, par: 47, flags: ['light'],
-    hunter: { hp: 28, pace: [3, 2, 2], stun: 7, wait: 14 }, moles: { period: 34, up: 12 },
+    world: 6, name: 'Finale', hint: 'Nutz die Portale, der Jäger kann es nicht.', need: 28, grow: 2, rate: 8.8, par: 47, flags: ['light'],
+    hunter: { hp: 28, pace: [3, 2, 2], stun: 7, wait: 14 }, pistons: { period: 34, up: 12 },
     map: `
 .................
 .1......5......2.
@@ -517,9 +517,9 @@ function parse(raw, index) {
   const level = {
     index, world: raw.world, name: raw.name, hint: raw.hint, need: raw.need, grow: raw.grow || 1, atOnce: raw.atOnce || 1, rate: raw.rate, par: raw.par,
     flags: raw.flags || [], rival: raw.rival || null, cols, rows, floor: new Uint8Array(cols * rows),
-    walls: [], doors: [], gates: [], portals: [], keys: [], poisons: [], goals: [], boxes: [], moles: [], movers: [], apples: [], bonus: -1, hunter: null, snakes: [],
+    walls: [], doors: [], gates: [], portals: [], keys: [], mines: [], goals: [], boxes: [], pistons: [], movers: [], apples: [], bonus: -1, hunter: null, snakes: [],
   };
-  const wells = {};
+  const gatesOf = {};
   const apples = [];
   lines.forEach((line, y) => {
     if (line.length !== cols) throw new Error(`${raw.name}: Zeile ${y} hat ${line.length} statt ${cols} Zeichen`);
@@ -530,24 +530,24 @@ function parse(raw, index) {
       else if (KEYS.includes(c)) level.keys.push({ k, color: KEYS.indexOf(c) });
       else if (KEYS.includes(c.toLowerCase())) level.doors.push({ k, color: KEYS.indexOf(c.toLowerCase()) });
       else if (c === '=') level.gates.push(k);
-      else if (c === 'x') level.poisons.push(k);
+      else if (c === 'x') level.mines.push(k);
       else if (c === 'o') level.boxes.push(k);
       else if (c === '_') level.goals.push(k);
       else if (c === '*') level.bonus = k;
       else if ('><v^'.includes(c)) level.floor[k] = BELT + '><v^'.indexOf(c);
-      else if ('ABCD'.includes(c)) (wells[c] ||= []).push(k);
+      else if ('ABCD'.includes(c)) (gatesOf[c] ||= []).push(k);
       else if (c === 'S') level.snakes[0] = { k, dir: 0 };
       else if (c === 'Z') level.snakes[1] = { k, dir: 1 };
       else if (c === 'H') level.hunter = { ...raw.hunter, k };
       else if (c === 'm') {
-        const n = level.moles.length;
-        level.moles.push({ k, period: raw.moles?.period || 28, up: raw.moles?.up || 10, phase: (n * 11) % (raw.moles?.period || 28) });
+        const n = level.pistons.length;
+        level.pistons.push({ k, period: raw.pistons?.period || 28, up: raw.pistons?.up || 10, phase: (n * 11) % (raw.pistons?.period || 28) });
       } else if (c !== '.') throw new Error(`${raw.name}: unbekanntes Zeichen ${c}`);
     });
   });
   level.apples = apples.filter((k) => k !== undefined);
   if (raw.starts?.S) level.snakes[0].k = K(...raw.starts.S);
-  for (const [name, pair] of Object.entries(wells)) {
+  for (const [name, pair] of Object.entries(gatesOf)) {
     const color = 'ABCD'.indexOf(name);
     level.portals.push({ k: pair[0], to: pair[1], color }, { k: pair[1], to: pair[0], color });
   }
@@ -566,7 +566,7 @@ function parse(raw, index) {
       }
     }
     if (m.loop) path.pop();
-    return { kind: m.kind, path, loop: Boolean(m.loop), len: m.len || 1, every: m.every || 2, i: m.at || 0 };
+    return { path, loop: Boolean(m.loop), len: m.len || 1, every: m.every || 2, i: m.at || 0 };
   });
   return level;
 }
@@ -581,8 +581,8 @@ export function transpose(level) {
   const at = (o) => ({ ...o, k: T(o.k) });
   return {
     ...level, cols: rows, rows: cols, floor,
-    walls: level.walls.map(T), gates: level.gates.map(T), poisons: level.poisons.map(T), goals: level.goals.map(T), boxes: level.boxes.map(T), apples: level.apples.map(T),
-    doors: level.doors.map(at), keys: level.keys.map(at), moles: level.moles.map(at),
+    walls: level.walls.map(T), gates: level.gates.map(T), mines: level.mines.map(T), goals: level.goals.map(T), boxes: level.boxes.map(T), apples: level.apples.map(T),
+    doors: level.doors.map(at), keys: level.keys.map(at), pistons: level.pistons.map(at),
     portals: level.portals.map((p) => ({ ...p, k: T(p.k), to: T(p.to) })),
     movers: level.movers.map((m) => ({ ...m, path: m.path.map(T) })),
     bonus: level.bonus < 0 ? -1 : T(level.bonus),

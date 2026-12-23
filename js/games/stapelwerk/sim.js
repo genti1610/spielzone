@@ -1,4 +1,4 @@
-// Stapelwerk rules without any picture: one playing field with bag, wall kicks, hold, lock delay, spins, scoring and garbage.
+// Drop Stack rules without any picture: one playing field with bag, wall kicks, hold, lock delay, spins, scoring and garbage.
 export const COLS = 10;
 export const VISIBLE_ROWS = 20;
 export const HIDDEN_ROWS = 3;
@@ -64,7 +64,7 @@ export const PIECES = {
     ],
   },
 };
-// SRS wall kick tables (converted to screen +y downwards)
+// Kick tables: offsets tried in order when a turn is blocked (+y is down)
 export const JLSTZ_KICKS = {
   '0>1': [[0,0], [-1,0], [-1,-1], [0,2], [-1,2]],
   '1>0': [[0,0], [1,0], [1,1], [0,-2], [1,-2]],

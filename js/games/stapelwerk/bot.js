@@ -1,4 +1,4 @@
-// Stapelwerk rivals: they look at every straight drop of the current and the held piece and pick the best by a few rules of thumb.
+// Drop Stack opponents: they look at every straight drop of the current and the held piece and pick the best by a few rules of thumb.
 import { COLS, ROWS, PIECES, hits, stamp, removeRows } from './sim.js';
 
 function rate(grid, n, style) {
@@ -64,14 +64,14 @@ export function playOne(field, style) {
   field.lock();
 }
 
-// pace: pieces per second, noise: how badly they judge
+// pace: pieces per second, noise: how badly they judge, well: builds for four rows at once, team: several fields at once
 export const RIVALS = [
-  { name: 'Paula Purzel', pace: 0.42, noise: 9, color: '#f25a9b' },
-  { name: 'Klaus Klotz', pace: 0.6, noise: 6, color: '#22b47c' },
-  { name: 'Tilda Turm', pace: 0.8, noise: 4, color: '#9a63e8' },
-  { name: 'Rudi Ruckzuck', pace: 1.05, noise: 3, color: '#f47a20' },
-  { name: 'Kante und Ecke', pace: 0.8, noise: 2.5, color: '#4db4f0', twin: true },
-  { name: 'Fränzi Flink', pace: 1.35, noise: 1.5, well: true, color: '#e3241c' },
-  { name: 'Meister Stapel', pace: 1.7, noise: 0.8, well: true, color: '#f5c11e' },
-  { name: 'Die Drillinge', pace: 1.25, noise: 1, well: true, color: '#ffffff', twin: true, third: true },
+  { name: 'Mika', pace: 0.42, noise: 9 },
+  { name: 'Juno', pace: 0.6, noise: 6 },
+  { name: 'Tess', pace: 0.8, noise: 4 },
+  { name: 'Ravi', pace: 1.05, noise: 3 },
+  { name: 'Kai & Lou', pace: 0.8, noise: 2.5, team: ['Kai', 'Lou'] },
+  { name: 'Nora', pace: 1.35, noise: 1.5, well: true },
+  { name: 'Viktor', pace: 1.7, noise: 0.8, well: true },
+  { name: 'Trio', pace: 1.25, noise: 1, well: true, team: ['Iris', 'Levi', 'Sol'] },
 ];

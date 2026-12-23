@@ -1,50 +1,50 @@
-// Stapelwerk: screens, controls, sound, tasks, duels and the online match. Rules in stapelwerk/sim.js, online protocol in stapelwerk/versus.js,
-// rivals in stapelwerk/bot.js, tasks in stapelwerk/levels.js, picture in stapelwerk/view.js.
-import { createField, decodeGrid, encodeGrid, parseField, seededRandom, whole, BAG, COLS, ROWS, HIDDEN_ROWS, STAR, PIECES } from './stapelwerk/sim.js';
+// Drop Stack: screens, controls, sound, tasks, duels and the online match. Rules: stapelwerk/sim.js, online protocol:
+// stapelwerk/versus.js, opponents: stapelwerk/bot.js, tasks: stapelwerk/levels.js, picture and layout: stapelwerk/view.js.
+import { createField, decodeGrid, encodeGrid, parseField, seededRandom, whole, BAG, COLS, HIDDEN_ROWS, STAR, PIECES } from './stapelwerk/sim.js';
 import { createVersus, validGarbage, VS_COUNT_SEC, VS_LEVEL_SEC } from './stapelwerk/versus.js';
 import { choose, playOne, RIVALS } from './stapelwerk/bot.js';
 import { CHAPTERS, LEVELS } from './stapelwerk/levels.js';
-import { createView, CANDY } from './stapelwerk/view.js';
-import { CSS } from './stapelwerk/style.js';
-import { svg, starRow, loadSave, fmt, esc, clamp, makePops, menuKey, calm } from './spielzeug/kit.js';
+import { arrange, createView, PIGMENT } from './stapelwerk/view.js';
+import { CSS, calm, clamp, esc, fmt, loadSave, marks, menuKey, svg } from './stapelwerk/ui.js';
 
-const TITLE = 'Stapelwerk';
 const STEP = 1 / 120;
-const START_LEVELS = [1, 4, 8, 12];
+const START_LEVELS = [1, 5, 10, 15];
 const KEY_ACTIONS = {
   ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ArrowDown: 'down', s: 'down',
   ArrowUp: 'cw', x: 'cw', w: 'cw', z: 'ccw', y: 'ccw', Control: 'ccw', c: 'hold', ' ': 'drop',
 };
+const PADS = [['left', 'left', 'Links'], ['right', 'right', 'Rechts'], ['hold', '', 'Halten'], ['ccw', 'ccw', 'Links herum drehen'], ['cw', 'cw', 'Rechts herum drehen'], ['down', 'down', 'Soft-Drop'], ['drop', 'drop', 'Hard-Drop']];
 const clockText = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(t < 600 ? 1 : 0).padStart(t < 600 ? 4 : 2, '0').replace('.', ',')}`;
 
 export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   const { data: save, write } = loadSave('spielzone_stapelwerk_v1', {
-    mode: 'marathon', level: 1, best: 0, sprint: 0, stars: {}, beaten: 0, rival: 0, set: {},
+    level: 1, best: 0, sprint: 0, stars: {}, beaten: 0, rival: 0, set: {},
   });
   const set = { das: 135, arr: 28, soft: 36, ghost: true, pads: true, ...save.set };
   save.set = set;
+  if (!START_LEVELS.includes(save.level)) save.level = 1;
   const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
   const root = document.createElement('div');
-  root.className = 'sw';
-  root.innerHTML = `<style>${CSS}</style><div class="stage"></div>
-    <div class="hud" hidden>
-      <button class="holdbox" aria-label="Stein halten"></button><span class="cap hold">Halten</span><span class="cap next">Gleich</span>
-      <div class="stats"></div><div class="goalbar" hidden></div><div class="tools"></div><div class="rivals"></div>
-      <div class="warn" hidden></div><div class="message" aria-live="polite"></div>
-      <div class="pads">${[['left', 'links', '#45b2f2', '#04264a', 'Links'], ['right', 'rechts', '#45b2f2', '#04264a', 'Rechts'], ['ccw', 'drehL', '#ff5d9e', '#4a0424', 'Links herum drehen'], ['cw', 'drehR', '#ff5d9e', '#4a0424', 'Rechts herum drehen'], ['down', 'runter', '#1fb97a', '#04301c', 'Schneller'], ['drop', 'fallen', '#ffc71f', '#3b2500', 'Fallen lassen']].map(([id, icon, p, q, label]) => `<button class="pad ${id}" data-pad="${id}" tabindex="-1" aria-label="${label}" style="--p:${p};--q:${q}">${svg(icon, 26)}${id === 'drop' ? 'Fallen' : id === 'down' ? 'Runter' : ''}</button>`).join('')}</div>
-    </div><div class="ui"></div>`;
+  root.className = 'ds';
+  root.innerHTML = `<style>${CSS}</style><div class="ds-stage"></div>
+    <div class="ds-hud" hidden>
+      <span class="ds-cap hold">Halten</span><span class="ds-cap next">Nächste</span><button class="ds-holdbox" tabindex="-1" aria-label="Stein halten"></button>
+      <div class="ds-stats"></div><div class="ds-goal" hidden></div><div class="ds-tools"></div><div class="ds-rivals"></div>
+      <div class="ds-say" aria-live="polite"><div></div></div>
+      <div class="ds-pads">${PADS.map(([id, icon, label]) => `<button class="ds-pad ${id}" data-pad="${id}" tabindex="-1" aria-label="${label}">${icon ? svg(icon, 28) : label}</button>`).join('')}</div>
+    </div><div class="ds-ui"></div>`;
   container.appendChild(root);
   const $ = (q) => root.querySelector(q);
-  const hud = $('.hud');
-  const ui = $('.ui');
-  const el = { hold: $('.holdbox'), capHold: $('.cap.hold'), capNext: $('.cap.next'), stats: $('.stats'), goal: $('.goalbar'), tools: $('.tools'), rivals: $('.rivals'), warn: $('.warn'), message: $('.message'), pads: $('.pads') };
-  const pop = makePops(hud);
-  const view = createView($('.stage'));
-  const { figure } = view;
+  const hud = $('.ds-hud');
+  const ui = $('.ds-ui');
+  const el = { hold: $('.ds-holdbox'), capHold: $('.ds-cap.hold'), capNext: $('.ds-cap.next'), stats: $('.ds-stats'), goal: $('.ds-goal'), tools: $('.ds-tools'), rivals: $('.ds-rivals'), say: $('.ds-say'), message: $('.ds-say>div'), pads: $('.ds-pads') };
+  const view = createView($('.ds-stage'));
+  let L = null;
 
   let screen = 'start'; // start | map | settings | play | end
-  let mode = net ? 'online' : save.mode;
+  let mode = net ? 'online' : 'marathon';
+
   let phase = 'menu'; // menu | wait | count | playing | over
   let field = null;
   let level = null;
@@ -68,7 +68,6 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   let shown = {};
   let messageTimer = 0;
   let armed = 0;
-  let mood = '';
   let demoNext = 0;
   let demoGoal = null;
   let demoEvents = null;
@@ -81,6 +80,8 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   let ticker = null;
   let tickTimer = 0;
   let tickUrl = '';
+  let raf = 0;
+  let frameAt = 0;
 
   const timers = new Set();
   const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); if (!destroyed) fn(); }, ms); timers.add(t); };
@@ -89,72 +90,79 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   /* ---- Layout ---- */
 
   const padsOn = () => touch && set.pads;
+  const inPlay = () => screen === 'play' || (screen === 'end' && Boolean(vs));
   function layout() {
     if (destroyed || !root.clientWidth) return;
-    const w = root.clientWidth > root.clientHeight * 0.95;
-    const low = w && root.clientHeight < 480;
-    root.classList.toggle('wide', w);
-    root.classList.toggle('low', low);
-    const playing = screen === 'play' || (screen === 'end' && Boolean(vs));
-    const rivalN = rivalList().length;
-    if (playing) {
-      const pads = padsOn();
-      el.pads.style.display = pads ? '' : 'none';
-      const top = rivalN ? 84 : level ? 60 : 12;
-      const sideR = rivalN ? (rivalN > 3 && !low ? 230 : 124) : 0;
-      view.setView(w, w ? { l: Math.max(low && pads ? 168 : 16, sideR && !low ? 16 : 0), r: Math.max(low && pads ? 168 : 16, low ? 0 : sideR + 10), t: level ? (low ? 8 : 14) : 8, b: 8 } : { l: 3, r: 3, t: top, b: pads ? 130 : 14 }, 'play');
-    } else {
-      const panel = ui.querySelector('.panel');
-      const title = ui.querySelector('.title');
-      const top = title ? title.offsetTop + title.offsetHeight + 8 : 12;
-      const h = panel?.offsetHeight || 0;
-      const room = root.clientHeight - h - top - 14;
-      view.setView(w, w ? { l: 10, r: (panel?.offsetWidth || 0) + 40, t: top, b: 10 } : { l: 6, r: 6, t: room > 160 ? top : 8, b: room > 160 ? h + 22 : 40 }, 'start');
-    }
-    place();
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    const playing = inPlay();
+    root.classList.toggle('wide', w > h * 0.95);
+    root.classList.toggle('up', w <= h * 0.95);
+    root.classList.toggle('low', w > h * 0.95 && h < 480);
+    const panel = ui.querySelector('.ds-panel');
+    // Beside the end card the finished field stays where it was, if there is room.
+    L = arrange(w, h, playing || (screen === 'end' && w >= 1200 && !rivals.length) ? { pads: padsOn(), rivals: rivalList().length, goal: Boolean(level) } : { menu: { w: panel?.offsetWidth || 0, h: panel?.offsetHeight || 0 } });
+    view.setLayout(L);
+    el.pads.hidden = !padsOn() || screen !== 'play';
+    if (playing) place();
   }
+  const at = (node, css) => Object.assign(node.style, Object.fromEntries(Object.entries(css).map(([k, v]) => [k, typeof v === 'number' ? `${v}px` : v])));
   function place() {
     const f = view.frame();
-    const k = view.wide ? { x: 7.35, top: 17.6, cap: 19.35 } : { x: 6.62, top: 17.9, cap: 19.25 };
-    const at = (x, y) => view.project(x + 4.5, ROWS - 1 - y);
-    const [hx, hy] = at(-k.x, k.top);
-    const [, cy] = at(-k.x, k.cap);
-    const [nx] = at(k.x, k.top);
-    const half = Math.min(f.cell * (view.wide ? 1.75 : 1.3), 70);
-    Object.assign(el.capHold.style, { left: `${hx}px`, top: `${cy - 10}px` });
-    Object.assign(el.capNext.style, { left: `${nx}px`, top: `${cy - 10}px` });
-    Object.assign(el.hold.style, { left: `${hx}px`, top: `${hy - Math.max(24, half * 0.75)}px`, width: `${Math.max(48, half * 2)}px`, height: `${Math.max(48, half * 1.5)}px` });
-    Object.assign(el.stats.style, { left: `${hx}px`, top: `${hy + Math.max(24, half * 0.75) + 12}px` });
-    Object.assign(el.message.style, { left: `${(f.l + f.r) / 2}px`, top: `${f.t + (f.b - f.t) * 0.36}px` });
-    Object.assign(el.warn.style, { left: `${(f.l + f.r) / 2}px`, top: `${f.b - f.cell * 1.7}px` });
-    const wide = view.wide;
-    const low = root.classList.contains('low');
+    const { hold, next, stats, wide, low } = L;
+    at(el.hold, { left: hold.x, top: hold.y, width: hold.w, height: Math.max(44, hold.h + (wide ? next.head : 0)) });
     if (wide) {
-      Object.assign(el.rivals.style, { left: 'auto', right: low ? '8px' : '10px', top: low ? '4px' : '12px' });
-      Object.assign(el.goal.style, { left: `${low ? 84 : Math.max(120, (f.l - 5 * f.cell) / 2)}px`, top: low ? '6px' : '14px' });
-      Object.assign(el.tools.style, { left: 'auto', right: '8px', top: '8px' });
+      at(el.capHold, { left: 'auto', right: root.clientWidth - hold.x - hold.w, top: hold.y - 2 });
+      at(el.capNext, { left: next.x, top: next.y - 2 });
+      at(el.stats, { left: 'auto', right: root.clientWidth - stats.x - stats.w, top: stats.y, width: 'auto', maxWidth: 'none' });
     } else {
-      Object.assign(el.rivals.style, { left: '4px', right: '4px', top: '4px' });
-      Object.assign(el.goal.style, { left: level && !level.rise && !level.level ? 'calc(50% - 78px)' : '50%', top: '7px' });
-      Object.assign(el.tools.style, { left: 'auto', right: '6px', top: '6px' });
+      at(el.capHold, { right: 'auto', left: hold.x, top: hold.y - 15 });
+      at(el.capNext, { left: next.x + 6, top: next.y - 15 });
+      at(el.stats, { right: 'auto', left: stats.x, top: stats.y, width: stats.w, maxWidth: stats.w });
+    }
+    at(el.say, { left: (f.l + f.r) / 2, top: f.t + (f.b - f.t) * 0.3 });
+    if (L.rivals) at(el.rivals, { left: L.rivals.x, top: L.rivals.y, width: wide ? 'auto' : L.rivals.w, height: L.rivals.h });
+    if (level) {
+      if (wide) {
+        at(el.goal, { left: 'auto', right: root.clientWidth - f.l + (low ? 8 : 22), top: 'auto', bottom: root.clientHeight - f.b + (padsOn() && low ? 236 : 0) });
+        at(el.tools, { left: next.x - 6, right: 'auto', top: 'auto', bottom: root.clientHeight - f.b - 4 });
+        if (low) at(el.goal, { bottom: 'auto', right: 'auto', left: padsOn() ? 10 : 8, top: 8 });
+        if (low) at(el.tools, { left: 'auto', right: 8, top: 4, bottom: 'auto' });
+      } else {
+        at(el.goal, { left: 16, right: 'auto', top: 14, bottom: 'auto' });
+        at(el.tools, { left: 'auto', right: 8, top: 4, bottom: 'auto' });
+      }
     }
   }
 
-  /* ---- Sound: soft plastic clicks, rows climb the scale ---- */
+  /** Short line about the last clear: beside the field if there is room, else over its upper part. */
+  function callout(title, sub) {
+    hud.querySelector('.ds-call')?.remove();
+    const d = document.createElement('div');
+    d.className = 'ds-call';
+    d.innerHTML = `${title}${sub ? `<small>${sub}</small>` : ''}`;
+    const f = view.frame();
+    if (L.wide && !L.low) at(d, { right: root.clientWidth - L.hold.x - L.hold.w, top: f.t + (f.b - f.t) * 0.62 });
+    else { d.classList.add('mid'); at(d, { left: (f.l + f.r) / 2, top: f.t + (f.b - f.t) * 0.16 }); }
+    hud.appendChild(d);
+    later(1300, () => d.remove());
+  }
 
-  const note = (n) => 294 * 2 ** (([0, 2, 4, 7, 9][n % 5] + 12 * Math.floor(n / 5)) / 12);
-  const bell = (f, v = 0.07, d = 0.22) => { sound.tone(f, d, 'triangle', v); sound.tone(f * 2, d * 0.5, 'sine', v * 0.5); };
+  /* ---- Sound: dry and low, clears are a short chord that rises with the combo ---- */
 
+  const chord = (root0, list, v, d) => list.forEach((s, i) => { sound.tone(root0 * 2 ** (s / 12), d, 'triangle', v / (1 + i * 0.35)); });
   function hear(kind, data) {
-    if (kind === 'move') sound.tone(480, 0.022, 'triangle', 0.035, 420);
-    else if (kind === 'turn') sound.tone(620, 0.035, 'triangle', 0.05, 780);
-    else if (kind === 'hold') sound.card();
-    else if (kind === 'drop') { sound.tone(150, 0.08, 'triangle', 0.13, 80); sound.noise(0.035, 0.05, 700); }
+    if (kind === 'move') sound.tone(210, 0.018, 'triangle', 0.045, 170);
+    else if (kind === 'turn') sound.tone(300, 0.028, 'triangle', 0.05, 360);
+    else if (kind === 'hold') { sound.noise(0.04, 0.04, 1500); sound.tone(260, 0.05, 'triangle', 0.045, 190); }
+    else if (kind === 'drop') { sound.tone(105, 0.1, 'sine', 0.2, 46); sound.noise(0.03, 0.06, 480); }
     else if (kind === 'clear') {
-      if (!data.n) { sound.tone(230, 0.045, 'triangle', 0.07, 170); if (data.spin) bell(660); return; }
-      const base = Math.min(14, data.combo * 2 + data.n);
-      for (let i = 0; i <= data.n; i++) later(i * 55, () => bell(note(base + i), 0.06));
-      if (data.n === 4 || data.spin || data.empty) later(260, () => { bell(note(base + 7), 0.08, 0.4); sound.noise(0.2, 0.06, 4800); });
+      if (!data.n) { sound.tone(140, 0.045, 'triangle', 0.08, 95); if (data.spin) chord(330, [0, 7], 0.05, 0.16); return; }
+      const base = 147 * 2 ** (Math.min(12, data.combo) / 12);
+      sound.noise(0.16, 0.05, 2600);
+      chord(base, [[0, 12], [0, 7, 12], [0, 4, 7, 12], [0, 7, 12, 16, 19]][data.n - 1], 0.09, 0.2 + data.n * 0.07);
+      later(170, () => { sound.tone(78, 0.13, 'sine', 0.17, 42); });
+      if (data.n === 4 || data.spin || data.empty) later(90, () => chord(base * 2, [0, 7, 12], 0.05, 0.4));
     }
   }
 
@@ -167,12 +175,12 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     else if (kind === 'drop') view.dropped(data);
     else if (kind === 'lock') { view.locked(data); followTip(data); }
     else if (kind === 'clear') onClear(data);
-    else if (kind === 'garbage') { view.garbage(); sound.tone(95, 0.2, 'square', 0.07, 60); figure.pose('shock', 0.9); }
+    else if (kind === 'garbage') { view.garbage(data); sound.tone(70, 0.2, 'square', 0.06, 48); }
     else if (kind === 'attack') sendAttack(data);
     else if (kind === 'spawn') {
       if (level?.q) history.push(structuredClone(pickState()));
       if (vs) { if (reportNext) vs.report(); else vs.changed(); reportNext = false; }
-    } else if (kind === 'empty') { if (!outcome) finish(false, 'Alle Steine sind verbaut'); }
+    } else if (kind === 'empty') { if (!outcome) finish(false, 'Keine Steine mehr'); }
     else if (kind === 'over') onTopOut();
   }
 
@@ -180,21 +188,17 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     if (e.n) view.cleared(e);
     if (vs) reportNext = e.n > 0;
     if (e.spin === 2 && e.n >= (level?.goal.min || 1)) goodSpins++;
+    const size = ['', 'Single', 'Double', 'Triple', 'Quad'][e.n];
     const words = [];
-    if (e.empty) words.push('Alles leer!');
-    else if (e.spin) words.push(`${e.spin === 1 ? 'Kleiner ' : ''}T-Dreher${['', '', ' doppelt', ' dreifach'][e.n]}!`);
-    else if (e.n > 1) words.push(['', '', 'Doppelt!', 'Dreifach!', 'Vierfach!'][e.n]);
+    if (e.empty) words.push('Feld leer');
+    else if (e.spin) words.push(`${e.spin === 1 ? 'Mini-' : ''}Spin ${size}`.trim());
+    else if (e.n > 1) words.push(size);
     const sub = [];
-    if (e.combo > 0) sub.push(`Serie ×${e.combo}`);
-    if (e.b2b) sub.push('Hintereinander');
-    if (e.blocked) sub.push(`${e.blocked} abgewehrt`);
-    if (e.levelUp) sub.push(`Stufe ${field.level}`);
-    if (words.length || sub.length) {
-      const [x, y] = view.project(4.5, clamp((e.rows[0] ?? e.piece.y) - 1, HIDDEN_ROWS + 3, ROWS - 3));
-      pop(`${words[0] || sub.shift()}${sub.length ? `<small>${sub.join(', ')}</small>` : ''}`, x, y, e.n > 2 || e.spin || e.empty);
-    }
-    if (e.n) figure.pose('cheer', 0.5 + e.n * 0.25);
-    if (e.empty) view.party();
+    if (e.b2b) sub.push('Back-to-back');
+    if (e.combo > 0) sub.push(`Combo ${e.combo}`);
+    if (e.blocked) sub.push(`${e.blocked} geblockt`);
+    if (e.levelUp) sub.push(`Level ${field.level}`);
+    if (words.length || sub.length) callout(words[0] || sub.shift(), sub.join('<br>'));
     if (mode === 'sprint' && field.lines >= 40) finish(true);
     if (level && goalMet()) finish(true);
   }
@@ -204,12 +208,11 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       phase = 'over';
       releaseAll();
       sound.gameover();
-      figure.pose('sad');
       vs.report();
       drawHud();
       return;
     }
-    finish(false, 'Oben angestoßen');
+    finish(false, 'Game over');
   }
 
   /* ---- Tasks ---- */
@@ -218,12 +221,12 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   const cellsLeft = () => field.grid.reduce((s, row) => s + row.filter(Boolean).length, 0);
   function goalInfo() {
     const g = level.goal;
-    if (g.star) return ['stern', `${starsLeft()}`, 'Sternsteine'];
-    if (g.empty) return ['plan', `${cellsLeft()}`, 'Felder'];
-    if (g.quad) return ['reihe', `${Math.max(0, g.quad - field.quads)}`, g.quad - field.quads === 1 ? 'Vierfach' : 'mal vierfach'];
-    if (g.combo) return ['blitz', `${Math.max(0, field.combo)}/${g.combo}`, 'Serie'];
-    if (g.spin) return ['drehR', `${Math.max(0, g.spin - goodSpins)}`, 'T-Dreher doppelt'];
-    return ['reihe', `${Math.max(0, g.lines - field.lines)}`, 'Reihen'];
+    if (g.star) return [starsLeft(), starsLeft() === 1 ? 'Ziel übrig' : 'Ziele übrig'];
+    if (g.empty) return [cellsLeft(), 'Blöcke übrig'];
+    if (g.quad) return [Math.max(0, g.quad - field.quads), g.quad - field.quads === 1 ? 'Quad' : 'Quads'];
+    if (g.combo) return [`${Math.max(0, field.combo)}/${g.combo}`, 'Combo'];
+    if (g.spin) return [Math.max(0, g.spin - goodSpins), 'Spin Double'];
+    return [Math.max(0, g.lines - field.lines), 'Reihen'];
   }
   const goalMet = () => {
     const g = level.goal;
@@ -231,12 +234,12 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   };
   const taskText = (l) => {
     const g = l.goal;
-    if (g.star) return 'Räum alle Steine mit Stern ab';
+    if (g.star) return 'Räum alle markierten Blöcke ab';
     if (g.empty) return 'Räum das ganze Feld leer';
     if (g.quad) return g.quad === 1 ? 'Räum vier Reihen auf einmal' : 'Räum zweimal vier Reihen auf einmal';
     if (g.combo) return `Räum mit ${g.combo + 1} Steinen nacheinander Reihen ab`;
     if (g.spin) return 'Dreh das T unter den Überhang und räum zwei Reihen';
-    return `Räum ${g.lines} Reihen${l.rise ? ', von unten wächst Müll nach' : ''}${l.blind ? ' ohne Schatten' : ''}`;
+    return `Räum ${g.lines} Reihen${l.rise ? ', von unten kommen Müllreihen' : ''}${l.blind ? ', ohne Geistblock' : ''}`;
   };
   const STATE = ['grid', 'queue', 'active', 'hold', 'holdUsed', 'drawn', 'placed', 'score', 'lines', 'combo', 'b2b', 'stars', 'spins', 'quads', 'bestCombo'];
   const pickState = () => ({ ...Object.fromEntries(STATE.map((k) => [k, field[k]])), goodSpins, tipStep });
@@ -256,10 +259,10 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     undos--;
     outcome = null;
     phase = 'playing';
-    figure.pose('idle');
     view.reset();
     sound.card();
     if (screen !== 'play') show('play');
+    say('', 0);
     drawHud(true);
   }
 
@@ -287,6 +290,9 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
 
   function fresh(options) {
     releaseAll();
+    hud.querySelector('.ds-call')?.remove();
+    el.message.innerHTML = '';
+    messageTimer = 0;
     outcome = null;
     overTime = 0;
     acc = 0;
@@ -298,10 +304,8 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     hinted = false;
     rivals = [];
     riseTimer = 0;
-    mood = '';
     shown = {};
     view.reset();
-    figure.pose('idle');
     field = createField({ tune: tune(), ...options }, onField);
   }
 
@@ -321,7 +325,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       fresh({ startLevel: save.level });
       onScore(0);
       begin();
-      if (!touch) say(`<small>Pfeile schieben und drehen<br>Leertaste fällt, C hält</small>`, 3);
+      if (!touch) say('<small>Pfeile schieben und drehen<br>Leertaste ist Hard-Drop, C hält</small>', 2.6);
     } else if (next === 'sprint') {
       fresh({});
       begin(1.8);
@@ -330,8 +334,8 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       write();
       fresh({ versus: true, byTime: VS_LEVEL_SEC });
       const r = RIVALS[option];
-      const names = r.third ? ['Eins', 'Zwei', 'Drei'] : r.twin ? ['Kante', 'Ecke'] : [r.name];
-      rivals = names.map((name, i) => ({ name, style: r, color: r.color, alive: true, sent: 0, next: 0.6 + i * 0.3, field: createField({ versus: true, byTime: VS_LEVEL_SEC }) }));
+      const names = r.team || [r.name];
+      rivals = names.map((name, i) => ({ name, style: r, alive: true, sent: 0, next: 0.6 + i * 0.3, field: createField({ versus: true, byTime: VS_LEVEL_SEC }) }));
       rivals.forEach((x) => x.field.spawn());
       begin(1.8);
     } else if (next === 'aufgaben') {
@@ -348,7 +352,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     if (withTip) { tips = readSolution(level); hinted = true; }
     riseTimer = level.rise || 0;
     begin(level.q ? 0 : 1.8);
-    say(`${esc(level.n)}<small>${withTip ? 'Setz die Steine auf die weißen Felder. Das gibt höchstens einen Stern' : taskText(level)}</small>`, 2.8);
+    say(`${esc(level.n)}<small>${withTip ? 'Setz die Steine in den hellen Rahmen. Mit Tipp gibt es nur eine Marke' : taskText(level)}</small>`, 2.8);
   }
 
   const starsFor = () => {
@@ -367,10 +371,9 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     field.done = true;
     releaseAll();
     if (won) {
-      figure.pose('cheer');
-      view.party();
-      [0, 2, 4, 5, 7, 9].forEach((s, i) => later(250 + i * 90, () => bell(note(s + 3), 0.07)));
-    } else { figure.pose('sad'); sound.gameover(); }
+     
+      later(220, () => chord(196, [0, 7, 12, 16], 0.08, 0.5));
+    } else { sound.gameover(); }
     if (mode === 'marathon') {
       outcome.record = field.score > save.best;
       save.best = Math.max(save.best, field.score);
@@ -420,7 +423,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       if (r.field.done) {
         r.alive = false;
         sound.powerup();
-        pop(`${esc(r.name)} ist raus!`, ...view.project(4.5, 9), true);
+        callout(`${esc(r.name)} ist raus`);
         if (rivals.every((o) => !o.alive)) finish(true);
       }
       drawRivals();
@@ -443,15 +446,15 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     const arrive = () => { const node = to !== null && el.rivals.querySelector(`[data-id="${quoted(to)}"]`); if (node) { node.classList.remove('hit'); void node.offsetWidth; node.classList.add('hit'); } };
     if (calm()) { arrive(); return; }
     const d = document.createElement('div');
-    d.className = `shot${mine ? ' mine' : ''}`;
+    d.className = `ds-shot${mine ? ' mine' : ''}`;
     d.textContent = n;
     hud.appendChild(d);
     const mx = (x0 + x1) / 2;
-    const my = Math.min(y0, y1) - 60;
+    const my = Math.min(y0, y1) - 40;
     const run = d.animate([
       { transform: `translate(${x0}px,${y0}px) scale(.4)` },
-      { transform: `translate(${mx}px,${my}px) scale(${1 + Math.min(1, n * 0.1)}) rotate(160deg)`, offset: 0.5 },
-      { transform: `translate(${x1}px,${y1}px) scale(.8) rotate(360deg)` },
+      { transform: `translate(${mx}px,${my}px) scale(${1 + Math.min(1, n * 0.1)})`, offset: 0.5 },
+      { transform: `translate(${x1}px,${y1}px) scale(.8)` },
     ], { duration: 520, easing: 'ease-in-out' });
     run.onfinish = run.oncancel = () => { d.remove(); if (!destroyed) arrive(); };
   }
@@ -516,7 +519,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       resultTime = 0;
       phase = 'over';
       releaseAll();
-      if (match.winner === net.selfId) { sound.powerup(); figure.pose('cheer'); view.party(); }
+      if (match.winner === net.selfId) { sound.powerup(); }
     }
     drawHud(true);
     layout();
@@ -539,56 +542,75 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
 
   /* ---- Screens ---- */
 
-  const titleHtml = () => `<div class="title" aria-label="${TITLE}">${[...TITLE].map((ch, i) => `<i aria-hidden="true" style="--c:${CANDY[[5, 2, 3, 1, 4, 6, 7, 2, 3, 5][i]]}">${ch}</i>`).join('')}</div>`;
   const starTotal = () => LEVELS.reduce((s, _, i) => s + (save.stars[i] || 0), 0);
   const nextLevel = () => { const i = LEVELS.findIndex((_, k) => !save.stars[k]); return i < 0 ? 0 : i; };
   // Every chapter is open from its first task, inside a chapter one step ahead.
   const isOpen = (i) => i % 6 === 0 || Boolean(save.stars[i]) || Boolean(save.stars[i - 1]);
 
+  function startHtml() {
+    const next = nextLevel();
+    const modes = [
+      ['marathon', 'Marathon', save.best ? fmt(save.best) : ''],
+      ['sprint', '40 Reihen', save.sprint ? clockText(save.sprint) : ''],
+      ['duell', 'Duell', `${Math.min(save.beaten, RIVALS.length)} von ${RIVALS.length} besiegt`],
+      ['aufgaben', 'Aufgaben', `${LEVELS.filter((_, i) => save.stars[i]).length} von ${LEVELS.length}`],
+    ];
+    const extra = {
+      marathon: `<div class="ds-seg" role="group" aria-label="Startlevel"><span>Startlevel</span>${START_LEVELS.map((n) => `<button data-level="${n}" aria-pressed="${save.level === n}">${n}</button>`).join('')}</div>`,
+      duell: `<div class="ds-foes" role="group" aria-label="Gegner">${RIVALS.map((r, i) => `<button data-rival="${i}" aria-pressed="${save.rival === i}" ${i <= save.beaten ? '' : `disabled aria-label="${r.name}, gesperrt"`}>${i <= save.beaten ? r.name : svg('lock', 18)}</button>`).join('')}</div>`,
+      aufgaben: `<button class="ds-quiet" data-go="map">${svg('grid', 19)}Alle Aufgaben</button>`,
+    }[mode] || '';
+    const label = mode === 'aufgaben' ? `Aufgabe ${next + 1} spielen` : mode === 'duell' ? `Gegen ${RIVALS[save.rival].name}` : 'Spielen';
+    return `<div class="ds-panel start"><h1>Drop Stack</h1><button class="ds-main" ${mode === 'aufgaben' ? `data-go="level" data-i="${next}"` : `data-go="${mode}"`}>${label}</button>
+      <div class="ds-modes" role="group" aria-label="Modus">${modes.map(([k, n, t]) => `<button data-mode="${k}" aria-pressed="${mode === k}"><b>${n}</b><small>${t}</small></button>`).join('')}</div>
+      ${extra}<div class="ds-row"><button class="ds-quiet" data-go="settings">${svg('tune', 19)}Steuerung</button></div></div>`;
+  }
+  function settingsHtml() {
+    const range = (k, label, note, min, max, step) => `<label><span>${label}</span><b data-out="${k}">${set[k]} ms</b><small>${note}</small><input type="range" data-set="${k}" min="${min}" max="${max}" step="${step}" value="${set[k]}" aria-label="${label}"></label>`;
+    return `<div class="ds-panel full ds-sets"><header><button class="ds-quiet sq" data-go="start" aria-label="Zurück">${svg('back')}</button><h2>Steuerung</h2></header>
+      <div class="ds-scroll">${range('das', 'Verzögerung (DAS)', 'So lange halten, bis der Stein durchläuft', 60, 260, 5)}${range('arr', 'Wiederholrate (ARR)', 'Abstand je Feld, 0 springt sofort an den Rand', 0, 80, 4)}${range('soft', 'Soft-Drop', 'Zeit je Reihe', 8, 80, 4)}
+      <div class="ds-row"><button class="ds-quiet" data-flag="ghost" aria-pressed="${set.ghost}">Geistblock ${set.ghost ? 'an' : 'aus'}</button>${touch ? `<button class="ds-quiet" data-flag="pads" aria-pressed="${set.pads}">Tasten ${set.pads ? 'an' : 'aus'}</button>` : ''}</div>
+      <p>${touch ? 'Wischen: seitlich schieben, nach unten ziehen für Soft-Drop, schnell nach unten für Hard-Drop, nach oben halten. Tippen dreht.' : 'Pfeile schieben und drehen, Y dreht links herum, Leertaste ist Hard-Drop, C oder Shift hält.'}</p></div>
+      <button class="ds-main" data-go="start">Fertig</button></div>`;
+  }
+  const mapHtml = () => `<div class="ds-panel full"><header><button class="ds-quiet sq" data-go="start" aria-label="Zurück">${svg('back')}</button><h2>Aufgaben</h2><b class="num">${starTotal()}/${LEVELS.length * 3}</b></header>
+      <div class="ds-scroll">${CHAPTERS.map((c, k) => `<section class="ds-chapter"><h3>${c.name}</h3><p>${c.text}</p><div class="ds-levels">${c.levels.map((l, j) => { const i = k * 6 + j; const open = isOpen(i); return `<button data-go="level" data-i="${i}" ${open ? '' : 'disabled'} aria-label="Aufgabe ${i + 1}, ${l.n}${open ? '' : ', gesperrt'}">${open ? i + 1 : svg('lock', 18)}${open ? marks(save.stars[i] || 0, 11) : ''}</button>`; }).join('')}</div></section>`).join('')}</div></div>`;
+
   function show(next) {
     screen = next;
-    const inPlay = next === 'play' || (next === 'end' && Boolean(vs));
-    hud.hidden = !inPlay;
-    el.pads.hidden = next !== 'play';
-    if (next === 'start') {
-      const at = nextLevel();
-      const modes = [['marathon', 'Marathon', save.best ? `Rekord ${fmt(save.best)}` : 'Immer schneller'], ['sprint', '40 Reihen', save.sprint ? `Bestzeit ${clockText(save.sprint)}` : 'Auf Zeit'], ['aufgaben', 'Aufgaben', `${starTotal()} von ${LEVELS.length * 3} Sternen`], ['duell', 'Duell', `${Math.min(save.beaten, RIVALS.length)} von ${RIVALS.length} besiegt`]];
-      ui.innerHTML = `${titleHtml()}<div class="panel"><div class="two">${modes.map(([k, n, t]) => `<button class="mode" data-mode="${k}" aria-pressed="${mode === k}"><b>${n}</b><small>${t}</small></button>`).join('')}</div>
-        ${mode === 'marathon' ? `<div class="seg" role="group" aria-label="Startstufe">${START_LEVELS.map((n) => `<button data-level="${n}" aria-pressed="${save.level === n}">Stufe ${n}</button>`).join('')}</div>` : ''}
-        ${mode === 'duell' ? `<div class="vsrow">${RIVALS.map((r, i) => `<button data-rival="${i}" style="--c:${r.color === '#ffffff' ? '#8fa3cf' : r.color}" aria-pressed="${save.rival === i}" ${i <= save.beaten ? '' : 'disabled'}>${i <= save.beaten ? r.name.split(' ').slice(-1)[0] === 'Ecke' ? 'Kante, Ecke' : r.name.replace(/^(Die|Meister) /, '').split(' ')[0] : svg('schloss', 18).replace('<svg', '<svg style="margin:0 auto 3px"') + (i + 1)}</button>`).join('')}</div>` : ''}
-        ${mode === 'aufgaben' ? `<button class="main" data-go="level" data-i="${at}">Aufgabe ${at + 1} spielen</button>` : `<button class="main" data-go="${mode}">${mode === 'duell' ? `Gegen ${RIVALS[save.rival].name}` : 'Los'}</button>`}
-        <div class="row">${mode === 'aufgaben' ? `<button class="quiet" data-go="map">${svg('karte', 19)}Alle Aufgaben</button>` : ''}<button class="quiet" data-go="settings">${svg('zahnrad', 19)}Steuerung</button></div></div>`;
-      if (phase !== 'menu') startDemo();
-    } else if (next === 'settings') {
-      const range = (k, label, min, max, step, unit) => `<label><span>${label}</span><b data-out="${k}">${set[k]} ms</b><input type="range" data-set="${k}" min="${min}" max="${max}" step="${step}" value="${set[k]}" aria-label="${label}"></label>`;
-      ui.innerHTML = `<div class="panel sets"><header><button class="quiet sq" data-go="start" aria-label="Zurück">${svg('zurueck')}</button><h2>Steuerung</h2></header>
-        <div class="chapters">${range('das', 'Warten bis zum Durchlaufen', 60, 260, 5)}${range('arr', 'Abstand beim Durchlaufen', 0, 80, 4)}${range('soft', 'Schnelles Sinken je Reihe', 8, 80, 4)}
-        <div class="seg"><button data-flag="ghost" aria-pressed="${set.ghost}">Schatten ${set.ghost ? 'an' : 'aus'}</button><button data-flag="pads" aria-pressed="${set.pads}">Tasten ${set.pads ? 'an' : 'aus'}</button></div>
-        <p>${touch ? 'Ohne Tasten: ziehen schiebt, tippen dreht, schnell nach unten wischen lässt fallen, nach oben wischen hält.' : 'Pfeile schieben und drehen, Y dreht links herum, Leertaste lässt fallen, C hält.'}</p></div>
-        <button class="main" data-go="start">Fertig</button></div>`;
-    } else if (next === 'map') {
-      ui.innerHTML = `<div class="panel map"><header><button class="quiet sq" data-go="start" aria-label="Zurück">${svg('zurueck')}</button><h2>Aufgaben</h2><b>${starTotal()}/${LEVELS.length * 3}</b></header>
-        <div class="chapters">${CHAPTERS.map((c, k) => `<section class="chapter"><h3>${c.name}</h3><p>${c.text}</p><div class="levels">${c.levels.map((l, j) => { const i = k * 6 + j; const open = isOpen(i); return `<button class="lv" data-go="level" data-i="${i}" ${open ? '' : 'disabled'} aria-label="Aufgabe ${i + 1}, ${l.n}">${open ? i + 1 : svg('schloss', 18)}${open ? starRow(save.stars[i] || 0, 12) : ''}</button>`; }).join('')}</div></section>`).join('')}</div></div>`;
-      if (phase !== 'menu') startDemo();
-    } else if (next === 'end') ui.innerHTML = vs ? '' : endHtml();
+    hud.hidden = !inPlay();
+    if (next !== 'play') hud.querySelector('.ds-call')?.remove();
+    if (next === 'start') ui.innerHTML = startHtml();
+    else if (next === 'settings') ui.innerHTML = settingsHtml();
+    else if (next === 'map') ui.innerHTML = mapHtml();
+    else if (next === 'end') ui.innerHTML = vs ? '' : endHtml();
     else { ui.innerHTML = ''; drawHud(true); }
+    if ((next === 'start' || next === 'map') && phase !== 'menu') startDemo();
     layout();
+    if (next === 'play') drawHud(true);
   }
 
   function endHtml() {
     const o = outcome;
-    const again = (label = 'Nochmal') => `<button class="main" data-go="again">${label}</button>`;
-    const home = `<button class="quiet" data-go="start">Zum Start</button>`;
+    const facts = (list) => `<div class="ds-facts">${list.map(([n, v]) => `<span>${n}</span><b>${v}</b>`).join('')}</div>`;
+    const again = (label = 'Nochmal') => `<button class="ds-main" data-go="again">${label}</button>`;
+    const home = '<button class="ds-quiet" data-go="start">Menü</button>';
+    const wrap = (html) => `<div class="ds-panel end">${html}</div>`;
     if (level) {
       const last = levelIndex === LEVELS.length - 1;
-      return `<div class="panel end">${o.won ? `<h2>${level.n} geschafft</h2>${starRow(o.stars, 50)}<div class="facts"><span>Steine</span><b>${field.placed}</b><span>Zeit</span><b>${clockText(field.time)}</b>${o.stars < 3 && !hinted ? `<span>Drei Sterne</span><b>${starRule()}</b>` : ''}</div>
-        <button class="main" data-go="${last ? 'map' : 'level'}" data-i="${levelIndex + 1}">${last ? 'Alle Aufgaben' : 'Nächste Aufgabe'}</button><div class="row"><button class="quiet" data-go="again">${svg('nochmal', 19)}Nochmal</button><button class="quiet" data-go="map">${svg('karte', 19)}Übersicht</button></div>`
-        : `<h2>${o.why}</h2><p>${taskText(level)}.</p>${again()}<div class="row">${level.q && undos && history.length ? `<button class="quiet" data-go="undo">${svg('undo', 19)}Stein zurück</button>` : ''}${level.sol ? `<button class="quiet" data-go="tip">${svg('tipp', 19)}Tipp</button>` : ''}<button class="quiet sq" data-go="map" aria-label="Übersicht">${svg('karte', 19)}</button></div>`}</div>`;
+      if (o.won) {
+        return wrap(`<h2>${level.n} geschafft</h2>${marks(o.stars, 34)}${facts([['Steine', field.placed], ['Zeit', clockText(field.time)], ...(o.stars < 3 && !hinted ? [['Volle Wertung', starRule()]] : [])])}
+        <button class="ds-main" data-go="${last ? 'map' : 'level'}" data-i="${levelIndex + 1}">${last ? 'Alle Aufgaben' : 'Nächste Aufgabe'}</button><div class="ds-row"><button class="ds-quiet" data-go="again">${svg('again', 19)}Nochmal</button><button class="ds-quiet" data-go="map">${svg('grid', 19)}Übersicht</button></div>`);
+      }
+      return wrap(`<h2>${o.why}</h2><p>${taskText(level)}.</p>${again()}<div class="ds-row">${level.q && undos && history.length ? `<button class="ds-quiet" data-go="undo">${svg('undo', 19)}Stein zurück</button>` : ''}${level.sol ? `<button class="ds-quiet" data-go="tip">${svg('tip', 19)}Tipp</button>` : ''}<button class="ds-quiet" data-go="map">${svg('grid', 19)}Übersicht</button></div>`);
     }
-    if (mode === 'duell') return `<div class="panel end"><h2>${o.won ? `${RIVALS[save.rival].name} besiegt` : 'Diesmal verloren'}</h2><div class="facts"><span>Reihen geschickt</span><b>${field.attackTotal}</b><span>Reihen geräumt</span><b>${field.lines}</b><span>Zeit</span><b>${clockText(field.time)}</b></div>
-      ${o.won && save.rival < RIVALS.length - 1 ? `<button class="main" data-go="next">Gegen ${RIVALS[save.rival + 1].name}</button>` : again('Revanche')}<div class="row">${o.won ? `<button class="quiet" data-go="again">${svg('nochmal', 19)}Nochmal</button>` : ''}${home}</div></div>`;
-    if (mode === 'sprint') return `<div class="panel end"><h2>${o.won ? (o.record ? 'Neue Bestzeit' : '40 Reihen geschafft') : 'Oben angestoßen'}</h2><div class="num total">${o.won ? clockText(field.time) : `${field.lines} von 40`}</div><div class="facts"><span>Steine</span><b>${field.placed}</b><span>Steine je Sekunde</span><b>${(field.placed / Math.max(1, field.time)).toFixed(2).replace('.', ',')}</b>${save.sprint ? `<span>Bestzeit</span><b>${clockText(save.sprint)}</b>` : ''}</div>${again()}<div class="row">${home}</div></div>`;
-    return `<div class="panel end"><h2>${o.record ? 'Neuer Rekord' : 'Der Turm ist voll'}</h2><div class="num total">${fmt(field.score)}</div><div class="facts"><span>Stufe</span><b>${field.level}</b><span>Reihen</span><b>${field.lines}</b><span>Rekord</span><b>${fmt(save.best)}</b></div>${again()}<div class="row">${home}</div></div>`;
+    if (mode === 'duell') {
+      const more = o.won && save.rival < RIVALS.length - 1;
+      return wrap(`<h2>${o.won ? `Sieg gegen ${RIVALS[save.rival].name}` : 'Verloren'}</h2>${facts([['Reihen geschickt', field.attackTotal], ['Reihen geräumt', field.lines], ['Zeit', clockText(field.time)]])}
+      ${more ? `<button class="ds-main" data-go="next">Gegen ${RIVALS[save.rival + 1].name}</button>` : again('Revanche')}<div class="ds-row">${more ? `<button class="ds-quiet" data-go="again">${svg('again', 19)}Nochmal</button>` : ''}${home}</div>`);
+    }
+    if (mode === 'sprint') return wrap(`<h2>${o.won ? (o.record ? 'Neue Bestzeit' : '40 Reihen') : 'Game over'}</h2><div class="num ds-total">${o.won ? clockText(field.time) : `${field.lines}/40`}</div>${facts([['Steine', field.placed], ['Steine pro Sekunde', (field.placed / Math.max(1, field.time)).toFixed(2).replace('.', ',')], ...(save.sprint ? [['Bestzeit', clockText(save.sprint)]] : [])])}${again()}<div class="ds-row">${home}</div>`);
+    return wrap(`<h2>${o.record ? 'Neuer Highscore' : 'Game over'}</h2><div class="num ds-total">${fmt(field.score)}</div>${facts([['Level', field.level], ['Reihen', field.lines], ['Quads', field.quads], ['Beste Combo', Math.max(0, field.bestCombo)], ['Highscore', fmt(save.best)]])}${again()}<div class="ds-row">${home}</div>`);
   }
 
   function say(html, seconds) {
@@ -601,73 +623,66 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     if (hud.hidden || !field) return;
     if (force) shown = {};
     const stats = [];
-    if (mode === 'marathon' || vs) stats.push(['Punkte', fmt(field.score), 'bigger']);
-    if (mode === 'sprint' || (level && !level.q)) stats.push(['Zeit', `${Math.floor(field.time / 60)}:${String(Math.floor(field.time % 60)).padStart(2, '0')}`]);
-    if (mode === 'sprint') stats.push(['Noch', Math.max(0, 40 - field.lines)]);
-    else if (mode === 'marathon' || vs || mode === 'duell') stats.push(['Reihen', field.lines], ['Stufe', field.level]);
-    if (level && !level.q) stats.push(['Stufe', field.level]);
+    const clock = `${Math.floor(field.time / 60)}:${String(Math.floor(field.time % 60)).padStart(2, '0')}`;
+    if (level?.q) { const left = field.queue.length + (field.active ? 1 : 0) + (field.hold ? 1 : 0); stats.push([left === 1 ? 'Stein' : 'Steine', left]); }
+    else if (level) stats.push(['Zeit', clock], ['Level', field.level]);
+    else if (mode === 'sprint') stats.push(['Zeit', clock, 'big'], ['Noch', Math.max(0, 40 - field.lines)]);
+    else stats.push(...(mode === 'duell' ? [] : [['Punkte', fmt(field.score), 'big']]), ['Level', field.level], ['Reihen', field.lines]);
     put('stats', stats.map((s) => s.join()).join(';'), () => { el.stats.innerHTML = stats.map(([n, v, c]) => `<div class="${c || ''}"><span>${n}</span><b>${v}</b></div>`).join(''); });
     if (level) {
-      const [icon, n, label] = goalInfo();
-      const left = level.q ? field.queue.length + (field.active ? 1 : 0) + (field.hold ? 1 : 0) : 0;
-      put('goal', `${n}|${left}|${undos}|${history.length > 1}`, () => {
+      const [n, label] = goalInfo();
+      put('goal', `${n}|${undos}|${history.length > 1}`, () => {
         el.goal.hidden = false;
-        el.goal.innerHTML = `${svg(icon, 20)}<em>${n}</em>${label}`;
-        el.tools.innerHTML = level.q ? `<button class="tool" data-go="undo" aria-label="Stein zurück" ${undos && history.length > 1 ? '' : 'disabled'}>${svg('undo', 21)}</button><button class="tool" data-go="again" aria-label="Neu anfangen">${svg('nochmal', 21)}</button>` : '';
+        el.goal.innerHTML = `<b class="num">${n}</b>${label}`;
+        el.tools.innerHTML = level.q ? `<button data-go="undo" aria-label="Stein zurück, noch ${undos}" ${undos && history.length > 1 ? '' : 'disabled'}>${svg('undo', 22)}</button><button data-go="again" aria-label="Neu starten">${svg('again', 22)}</button>` : '';
       });
-      if (level.q) put('left', left, () => { el.stats.innerHTML = `<div><span>${left === 1 ? 'Stein' : 'Steine'}</span><b>${left}</b></div>`; });
     } else put('goal', '', () => { el.goal.hidden = true; el.tools.innerHTML = ''; });
     put('hold', field.holdUsed, (v) => { el.hold.setAttribute('aria-disabled', v); });
-    const rows = field.pending.reduce((s, e) => s + e.n, 0);
-    put('warn', phase === 'playing' ? rows : 0, (v) => { el.warn.hidden = !v; el.warn.innerHTML = `${svg('blitz', 17)}${v} ${v === 1 ? 'Reihe kommt' : 'Reihen kommen'}`; });
     drawRivals();
-    // Big words over the field
     if (vs) {
       const m = vs.match;
       let text = '';
-      if (!m) text = 'Verbinde …';
-      else if (m.phase === 'gather') text = 'Gleich geht es los<small>Warte auf alle Mitspieler</small>';
-      else if (phase === 'count') text = String(Math.max(1, Math.ceil(countdown)));
+      if (!m) text = '<small>Verbinde …</small>';
+      else if (m.phase === 'gather') text = '<small>Warte auf alle Mitspieler</small>';
+      else if (phase === 'count') text = `<span class="count num">${Math.max(1, Math.ceil(countdown))}</span>`;
       else if (m.phase === 'done') {
         const won = m.winner === net.selfId;
         const list = [...m.players].sort((a, b) => a.place - b.place);
-        text = `${won ? 'Gewonnen!' : `${esc(m.players.find((p) => p.id === m.winner)?.name ?? 'Niemand')} gewinnt`}<small>${list.map((p) => `${p.place}. ${esc(p.name)}`).join('<br>')}${resultTime >= 1 ? `<br>${net.isHost ? (touch ? 'Tippen für eine neue Runde' : 'Klick oder Enter für eine neue Runde') : 'Warte auf eine neue Runde'}` : ''}</small>`;
-      } else if (!vs.me()) text = '<small>Du bist in der nächsten Runde dabei</small>';
-      else if (phase === 'over') text = `Raus<small>Platz ${vs.me().place || ''}. Schau den anderen zu</small>`;
-      put('message', text, (v) => { el.message.innerHTML = v; });
-    } else if (phase === 'count') put('count', Math.ceil(countdown / 0.6), (v) => { if (!level || v < 2) { if (!level) el.message.textContent = v; } sound.tone(440, 0.07, 'sine', 0.06); });
+        text = `${won ? 'Sieg' : `${esc(m.players.find((p) => p.id === m.winner)?.name ?? 'Niemand')} gewinnt`}<small>${list.map((p) => `${p.place}. ${esc(p.name)}`).join('<br>')}${resultTime >= 1 ? `<br><br>${net.isHost ? (touch ? 'Tippen für die nächste Runde' : 'Enter für die nächste Runde') : 'Warte auf die nächste Runde'}` : ''}</small>`;
+      } else if (!vs.me()) text = '<small>In der nächsten Runde bist du dabei</small>';
+      else if (phase === 'over') text = `Raus<small>${vs.me().place ? `Platz ${vs.me().place}. ` : ''}Die anderen spielen noch</small>`;
+      put('message', text, (v) => { el.message.innerHTML = v; el.message.style.background = v.includes('count') ? 'none' : ''; });
+    } else if (phase === 'count') put('count', Math.ceil(countdown / 0.6), (v) => { if (!level) { el.message.style.background = 'none'; el.message.innerHTML = `<span class="count num">${v}</span>`; } sound.tone(220, 0.07, 'triangle', 0.08); });
+    else el.message.style.background = '';
   }
 
   function drawRivals() {
     const list = rivalList();
-    const key = list.map((r) => `${r.id}${r.name}`).join('|') + root.className;
+    if (!L?.rivals) { if (el.rivals.childElementCount) el.rivals.replaceChildren(); return; }
+    const cell = L.mini;
+    const key = `${list.map((r) => `${r.id}${r.name}`).join('|')}${cell}${L.wide}`;
     if (shown.rivalKey !== key) {
       shown.rivalKey = key;
-      const wide = view.wide;
-      const low = root.classList.contains('low');
-      const cell = wide && !low ? clamp(Math.floor(((root.clientHeight - 24) / Math.min(3, list.length) - 66) / 20), 4, list.length === 1 ? 11 : 9) : low ? 4 : 3.4;
-      el.rivals.style.flexWrap = list.length > 3 && wide ? 'wrap' : '';
-      el.rivals.style.maxHeight = wide ? `${root.clientHeight - 24}px` : '';
-      el.rivals.innerHTML = list.map((r) => `<div class="rival" data-id="${esc(r.id)}"><canvas width="${cell * COLS * 2}" height="${cell * 20 * 2}" style="width:${cell * COLS}px;height:${cell * 20}px"></canvas><span>${esc(r.name.length > 12 ? `${r.name.slice(0, 11)}…` : r.name)}<small></small></span></div>`).join('');
+      const k = Math.min(3, window.devicePixelRatio || 1);
+      el.rivals.innerHTML = list.map((r) => `<div class="ds-rival" data-id="${esc(r.id)}"><canvas width="${Math.round(cell * k) * COLS}" height="${Math.round(cell * k) * 20}" style="width:${cell * COLS}px;height:${cell * 20}px"></canvas><p><span>${esc(r.name.length > 10 ? `${r.name.slice(0, 9)}…` : r.name)}</span><small></small></p></div>`).join('');
       list.forEach((r) => { shown[`r${r.id}`] = null; });
     }
     [...el.rivals.children].forEach((node, i) => {
       const r = list[i];
       const text = vs ? r.board?.grid || '' : encodeGrid(r.field.grid);
-      const info = r.alive ? `${vs ? r.board?.lines || 0 : r.field.lines} Reihen` : vs && r.place ? `Platz ${r.place}` : 'Raus';
-      put(`r${r.id}`, text + info, () => {
+      const info = r.alive ? `${vs ? r.board?.lines || 0 : r.field.lines}` : vs && r.place ? `Platz ${r.place}` : 'Raus';
+      put(`r${r.id}`, `${text}${info}`, () => {
         node.classList.toggle('out', !r.alive);
         node.querySelector('small').textContent = info;
         const c = node.querySelector('canvas');
         const g = c.getContext('2d');
         const s = c.width / COLS;
+        const gap = s > 7 ? 1 : 0;
         g.clearRect(0, 0, c.width, c.height);
         for (let k = HIDDEN_ROWS * COLS; k < text.length; k++) {
           if (text[k] === '.') continue;
-          g.fillStyle = CANDY['IOTSZJLG'.indexOf(text[k]) + 1];
-          g.beginPath();
-          g.roundRect((k % COLS) * s + s * 0.05, (Math.floor(k / COLS) - HIDDEN_ROWS) * s + s * 0.05, s * 0.9, s * 0.9, s * 0.22);
-          g.fill();
+          g.fillStyle = PIGMENT['IOTSZJLG'.indexOf(text[k]) + 1];
+          g.fillRect((k % COLS) * s, (Math.floor(k / COLS) - HIDDEN_ROWS) * s, s - gap, s - gap);
         }
       });
     });
@@ -683,7 +698,6 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     field.spawn();
     for (let i = 0; i < 9; i++) playOne(field, { noise: 10 });
     view.reset();
-    figure.pose('push');
     demoNext = 0.5;
   }
   function demo(dt) {
@@ -705,7 +719,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       for (const [k, d] of demoEvents) {
         if (k === 'drop') view.dropped(d);
         else if (k === 'lock') view.locked(d);
-        else if (k === 'clear' && d.n) { view.cleared(d); figure.pose('cheer', 1); }
+        else if (k === 'clear' && d.n) { view.cleared(d); }
       }
       demoEvents = null;
       demoNext = 0.45;
@@ -726,9 +740,9 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       countdown -= dt;
       if (countdown <= 0) {
         phase = 'playing';
-        if (!level && !vs) say('Los!', 0.6);
-        sound.tone(880, 0.14, 'sine', 0.08);
-      } else if (vs && Math.ceil(countdown) < before) sound.tone(440, 0.09, 'sine', 0.07);
+        if (!level && !vs) say('', 0);
+        sound.tone(440, 0.14, 'triangle', 0.09);
+      } else if (vs && Math.ceil(countdown) < before) sound.tone(220, 0.07, 'triangle', 0.08);
     }
     if (phase !== 'playing' || !field) return;
     if (level?.rise && (riseTimer -= dt) <= 0) {
@@ -758,25 +772,19 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     }
   }
 
-  function frame(dt) {
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.1, (now - (frameAt || now)) / 1000);
+    frameAt = now;
     if (vs) advance();
-    else if (!paused) {
-      if (phase === 'menu') demo(dt);
-      else update(dt);
-    }
-    if (outcome && screen === 'play' && overTime > (outcome.won ? 1.3 : 1.1)) { armed = performance.now() + 350; show('end'); }
-    if (screen === 'play' || vs) {
-      drawHud();
-      if (phase === 'playing') {
-        const top = field.grid.findIndex((r) => r.some(Boolean));
-        const next = top >= 0 && top < HIDDEN_ROWS + 6 ? 'shock' : 'idle';
-        if (next !== mood) { mood = next; figure.pose(next); }
-        if (field.active) figure.look(0.35 + field.active.x * 0.05, 0.25 - (ROWS - field.active.y) * 0.035);
-      }
-    }
-    if (field) view.draw(field, dt, { ghost: phase !== 'menu' && set.ghost && !level?.blind, dim: phase === 'over' && !outcome?.won && field.dead, preview: phase === 'menu' ? 3 : 5, tip: tips?.[tipStep] && field.active?.type === tips[tipStep].type ? tips[tipStep] : null });
-    if (tips?.[tipStep] && field.active && field.active.type !== tips[tipStep].type && !field.holdUsed) put('tipHold', field.serial, () => say('<small>Tausch den Stein mit Halten</small>', 1.6));
-    return true;
+    else if (paused) { view.draw(field, 0, { menu: !inPlay(), ghost: set.ghost && !level?.blind }); return; }
+    else if (phase === 'menu') demo(dt);
+    else update(dt);
+    if (outcome && screen === 'play' && overTime > (outcome.won ? 0.8 : 1)) { armed = performance.now() + 350; show('end'); }
+    if (screen === 'play' || vs) drawHud();
+    const tip = tips?.[tipStep];
+    if (tip && field.active && field.active.type !== tip.type && !field.holdUsed) put('tipHold', field.serial, () => say('<small>Tausch den Stein mit Halten</small>', 1.6));
+    view.draw(field, dt, { menu: !inPlay(), ghost: phase !== 'menu' && set.ghost && !level?.blind, dim: (phase === 'over' && field.dead), count: 5, tip: tip && field.active?.type === tip.type ? tip : null });
   }
 
   /* ---- Controls. Held inputs are kept per source, so one release never cancels another. ---- */
@@ -809,7 +817,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     if (field) { field.dir = 0; field.soft = false; }
     shiftSolo = false;
     gesture = null;
-    root.querySelectorAll('.pad.held').forEach((p) => p.classList.remove('held'));
+    root.querySelectorAll('.ds-pad.held').forEach((p) => p.classList.remove('held'));
   }
   function act(action) {
     if (!active()) return;
@@ -849,7 +857,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   const local = (e) => { const r = root.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   function onPointerDown(e) {
     if (e.button > 0 || paused) return;
-    const pad = e.target.closest('.pad');
+    const pad = e.target.closest('.ds-pad');
     if (pad) {
       e.preventDefault();
       pad.classList.add('held');
@@ -859,8 +867,8 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       else act(id);
       return;
     }
-    if (e.target.closest('.holdbox')) { e.preventDefault(); act('hold'); return; }
-    if (e.target.closest('button, .panel')) return;
+    if (e.target.closest('.ds-holdbox')) { e.preventDefault(); act('hold'); return; }
+    if (e.target.closest('button, .ds-panel')) return;
     if (vs && canRematch()) { vs.newMatch(); return; }
     if (!active() || gesture) return;
     e.preventDefault();
@@ -902,7 +910,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
   }
   function onPointerMove(e) { if (gesture && e.pointerId === gesture.id) trackGesture(e); }
   function onPointerUp(e) {
-    e.target.closest?.('.pad')?.classList.remove('held');
+    e.target.closest?.('.ds-pad')?.classList.remove('held');
     release(`p:${e.pointerId}`);
     if (!gesture || e.pointerId !== gesture.id) return;
     if (e.type === 'pointercancel') { gesture = null; return; }
@@ -923,11 +931,11 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
 
   function onClick(e) {
     const b = e.target.closest('button');
-    if (!b || b.disabled || b.dataset.pad || b.classList.contains('holdbox')) return;
+    if (!b || b.disabled || b.dataset.pad || b.classList.contains('ds-holdbox')) return;
     const d = b.dataset;
     sound.click();
     const again = (q) => { write(); show(screen); ui.querySelector(q)?.focus({ preventScroll: true }); };
-    if (d.mode) { mode = save.mode = d.mode; again(`[data-mode="${mode}"]`); return; }
+    if (d.mode) { mode = d.mode; again(`[data-mode="${mode}"]`); return; }
     if (d.level) { save.level = Number(d.level); again(`[data-level="${d.level}"]`); return; }
     if (d.rival) { save.rival = Number(d.rival); again(`[data-rival="${d.rival}"]`); return; }
     if (d.flag) { set[d.flag] = !set[d.flag]; again(`[data-flag="${d.flag}"]`); return; }
@@ -937,7 +945,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     else if (d.go === 'next') startMode('duell', save.rival + 1);
     else if (d.go === 'undo') undo();
     else if (d.go === 'tip') startLevel(levelIndex, true);
-    else if (d.go === 'start' || d.go === 'map' || d.go === 'settings') { if (level) mode = save.mode = 'aufgaben'; show(d.go); }
+    else if (d.go === 'start' || d.go === 'map' || d.go === 'settings') { if (level) mode = 'aufgaben'; show(d.go); }
     else if (d.go) startMode(d.go, save.rival);
   }
   function onInput(e) {
@@ -973,7 +981,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     startTicker();
   } else show('start');
   if (!net) startDemo();
-  view.stage.onFrame(frame);
+  raf = requestAnimationFrame(frame);
 
   return {
     restart() {
@@ -986,11 +994,12 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       if (vs) return; // a match cannot be paused
       paused = Boolean(v);
       releaseAll();
-      view.stage.setPaused(paused);
+      frameAt = 0;
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      cancelAnimationFrame(raf);
       timers.forEach(clearTimeout);
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
