@@ -17,7 +17,7 @@ export function avatar(member, index) {
  *   container, game, group
  *   soloLabel
  *   inviteBlock()   element with code and share buttons (from group.js)
- *   onStart(net)    mount the game; net is undefined for races
+ *   onStart(net)    mount the game; races get net too, for a common seed and an immediate start
  *   onExit(action)  'close' | 'solo' | 'room' (invite for this game only)
  *   onChange()      re-read started, isHost, otherCount
  *   notify(text)    message that survives closing the player
@@ -289,7 +289,7 @@ export function createTable({ container, game, group, soloLabel, inviteBlock, sh
     if (race) {
       bar = createRaceBar({ container, net, round: playing, canRestart: () => group.isLeader, onRestart: again });
     }
-    onStart(race ? undefined : net);
+    onStart(net);
     updateNotice();
     onChange();
   }

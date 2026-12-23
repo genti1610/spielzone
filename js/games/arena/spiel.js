@@ -467,7 +467,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
     }
     const me = sim.me;
     const names = mode !== 'demo';
-    sim.snakes.forEach((s, i) => {
+    sim.figures.forEach((s, i) => {
       let t = tags[i];
       if (!t) {
         const d = document.createElement('div');

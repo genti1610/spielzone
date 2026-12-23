@@ -173,7 +173,7 @@ background-color:var(--tisch);color:var(--tinte);font:500 15px/1.35 "Figtree",sy
 .wa-pair{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
 .wa-err{background:#ffe0b0;border-radius:9px;padding:7px 11px;font-weight:650;font-size:14px}
 .wa-msg{background:rgba(255,246,228,.94);border-radius:10px;padding:9px 12px;font-weight:600;text-align:center}
-.wa-keycard{display:grid;grid-template-columns:74px minmax(0,1fr);gap:12px;align-items:center;width:100%;text-align:left;background:var(--tinte);color:#ffe9c9;border-radius:12px;padding:9px 12px 11px;min-height:66px;box-shadow:inset 0 -4px 0 #1f0905}
+.wa .wa-keycard{display:grid;grid-template-columns:74px minmax(0,1fr);gap:12px;align-items:center;width:100%;text-align:left;background:var(--tinte);color:#ffe9c9;border-radius:12px;padding:9px 12px 11px;min-height:66px;box-shadow:inset 0 -4px 0 #1f0905}
 .wa-keycard b{display:block;font-size:16px}
 .wa-keycard small{font-size:13.5px;display:block;line-height:1.25}
 .wa-kflip{position:relative;height:62px;perspective:400px}
@@ -245,7 +245,7 @@ background-color:var(--tisch);color:var(--tinte);font:500 15px/1.35 "Figtree",sy
 .wa.is-tall .wa-play{padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));gap:8px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"head" "slip" "map" "act"}
 .wa.is-tall .wa-map{padding:9px 8px 11px;margin-top:17px}
 .wa.is-tall .wa-map::before{top:-17px;height:18px}.wa.is-tall .wa-tab{top:-16px}
-.wa.is-tall .wa-board{gap:7px 6px;grid-template-rows:repeat(var(--rows),minmax(0,92px))}
+.wa.is-tall .wa-board{gap:7px 6px;grid-template-rows:repeat(var(--rows),minmax(0,106px))}
 .wa.is-tall .wa-face{padding:0 3px;border-radius:7px}
 .wa.is-tall .wa-front{box-shadow:inset 0 0 0 2px var(--karton),inset 0 0 0 3px #b58d70,0 3px 0 var(--kante),0 5px 7px rgba(70,25,0,.3)}
 .wa.is-tall .wa-card.is-key .wa-front{box-shadow:inset 0 0 0 3px var(--t),0 3px 0 var(--tt)}

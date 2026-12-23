@@ -33,7 +33,7 @@ export function roomUrl(gameId, code) {
  *   game        registry entry: { id, title, online: { min, max, mode: 'game' | 'race' } }
  *   code        room code from the link, or null to create a room
  *   onCode(code)    a room was created: put roomUrl() into the address bar
- *   onStart(net)    mount the game now; net is undefined for 'race' games
+ *   onStart(net)    mount the game now; races get net too, for a common seed and an immediate start
  *   onRound(round)  race only: the host started another round, restart the running game
  *   onEnd(reason)   the room is gone: destroy the running game (the lobby shows why)
  *   onExit(action)  'close' = close the player, 'solo' = drop the lobby and play offline
@@ -274,7 +274,7 @@ export function createLobby({
         onRestart: () => session?.start(),
       });
     }
-    onStart?.(mode === 'race' ? undefined : session.net);
+    onStart?.(session.net);
     onChange?.();
   }
 
