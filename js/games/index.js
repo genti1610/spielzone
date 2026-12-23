@@ -18,8 +18,8 @@ export const games = [
   {
     id: 'kistenkampf',
     cover: 'assets/covers/kistenkampf.webp',
-    title: 'Kistenkampf 3D',
-    subtitle: '3D Arena Shooter',
+    title: 'Kistenkampf',
+    subtitle: 'Farbschlacht im Spielzeugland',
     category: 'action',
     featured: 'lead',
     players: '1–8P',
@@ -27,7 +27,6 @@ export const games = [
     online: { min: 2, max: 8, mode: 'game' },
     load: () => import('./kistenkampf.js').then((m) => m.mountKistenkampf),
     coverSvg: covers.kistenkampf,
-    preview: 'assets/previews/kistenkampf.mp4',
   },
   {
     id: 'chess-royal',
@@ -168,6 +167,19 @@ export const games = [
     load: () => import('./kartensturm.js').then((m) => m.mountKartensturm),
     coverSvg: covers.kartensturm,
     preview: 'assets/previews/kartensturm.mp4',
+  },
+  {
+    id: 'mietkoenig',
+    cover: 'assets/covers/mietkoenig.webp',
+    title: 'Mietkönig',
+    subtitle: 'Straßen kaufen, bauen, Miete kassieren',
+    category: 'board',
+    featured: false,
+    players: '1–6P',
+    tags: 'monopoly brettspiel straßen hotel',
+    controls: 'Alles per Klick oder Tippen · Leertaste: Hauptaktion oder Animation überspringen',
+    online: { min: 2, max: 6, mode: 'game' },
+    load: () => import('./mietkoenig/index.js').then((m) => m.mountMietkoenig),
   },
   {
     id: 'schiffe-versenken',
