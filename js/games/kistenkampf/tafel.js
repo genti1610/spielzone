@@ -9,7 +9,7 @@ const CSS = `
 .kk-tile{position:absolute;background:var(--cream);border-radius:12px;box-shadow:0 4px 0 var(--edge)}
 /* menu */
 .kk-menu{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:20px;padding:clamp(14px,4cqh,40px) clamp(14px,4cqw,48px)}
-.kk-title{align-self:start;margin:0;font-size:clamp(44px,9.4cqw,122px);color:var(--cream);text-shadow:0 .035em 0 var(--orange),0 .07em 0 var(--orange),0 .1em 0 #8f3303;transform:rotate(-3deg);transform-origin:0 0;white-space:nowrap;grid-column:1/-1}
+.kk-title{align-self:start;margin:0;font-size:clamp(40px,calc((100cqw - 520px) / 6.4),122px);color:var(--cream);text-shadow:0 .035em 0 var(--orange),0 .07em 0 var(--orange),0 .1em 0 #8f3303;transform:rotate(-3deg);transform-origin:0 0;white-space:nowrap;grid-column:1/-1}
 .kk-title i{font-style:normal;display:inline-block}.kk-title i:nth-child(odd){transform:rotate(-4deg)}.kk-title i:nth-child(3n){transform:rotate(5deg) translateY(.05em)}
 .kk-title i:nth-child(4n+2){color:var(--yellow)}.kk-title i:nth-child(5n){color:#8fe0dc}
 .kk-board{pointer-events:auto;grid-column:2;width:min(430px,92cqw);max-height:calc(100cqh - 30px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--cream);border-radius:18px;box-shadow:0 7px 0 var(--edge);padding:16px 16px 18px;display:flex;flex-direction:column;gap:12px}
