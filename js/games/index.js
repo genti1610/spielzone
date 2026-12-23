@@ -129,6 +129,7 @@ export const games = [
     controlsEn: 'Arrows move and rotate · Z rotates left · ↓ soft drop · Space hard drop · C or Shift holds · Touch: buttons or swipe',
     online: { min: 2, max: 6, mode: 'game' },
     load: () => import('./stapelwerk.js').then((m) => m.mountStapelwerk),
+    preview: 'assets/previews/stapelwerk.mp4',
   },
   {
     id: 'schlangenrevier',
@@ -143,6 +144,7 @@ export const games = [
     controlsEn: 'Mouse or A/D to steer · Hold click/space to boost · Touch: drag thumb, button to boost',
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./schlangenrevier.js').then((m) => m.mountSchlangenrevier),
+    preview: 'assets/previews/schlangenrevier.mp4',
   },
   {
     id: 'snake',
@@ -157,6 +159,7 @@ export const games = [
     controlsEn: 'Arrow keys or WASD to steer · Two players: WASD vs arrows · M menu · Touch: swipe or buttons',
     online: { min: 2, max: 8, mode: 'game' },
     load: () => import('./snake.js').then((m) => m.mountSnake),
+    preview: 'assets/previews/snake.mp4',
   },
   {
     id: 'zellkampf',
@@ -171,6 +174,7 @@ export const games = [
     controlsEn: 'Mouse or WASD/arrows to steer · Click/space to split · Right click/E to eject mass · Touch: drag thumb, two buttons',
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./zellkampf.js').then((m) => m.mountZellkampf),
+    preview: 'assets/previews/zellkampf.mp4',
   },
   {
     id: 'kartensturm',
@@ -202,6 +206,7 @@ export const games = [
     controlsEn: 'Tap or click · Drag to move, wheel or pinch to zoom · Space: main action',
     online: { min: 2, max: 6, mode: 'game' },
     load: () => import('./mietkoenig/index.js').then((m) => m.mountMietkoenig),
+    preview: 'assets/previews/mietkoenig.mp4',
   },
   {
     id: 'schiffe-versenken',
@@ -248,6 +253,7 @@ export const games = [
     controlsEn: 'Space, ↑ or click to jump, hold to jump higher · Touch: tap',
     online: RACE,
     load: () => import('./wuestensprint.js').then((m) => m.mountWuestensprint),
+    preview: 'assets/previews/wuestensprint.mp4',
   },
   {
     id: 'gravity-flip',
@@ -262,6 +268,7 @@ export const games = [
     controlsEn: 'Tap, click, Space or ↑ ↓: flip gravity',
     online: RACE,
     load: () => import('./gravity-flip.js').then((m) => m.mountGravityFlip),
+    preview: 'assets/previews/gravity-flip.mp4',
   },
   {
     id: 'neon-drift',
@@ -277,6 +284,7 @@ export const games = [
     controlsEn: '← → or A D: lane · Space or ↑: dash · Touch: swipe or buttons',
     online: RACE,
     load: () => import('./neon-drift.js').then((m) => m.mountNeonDrift),
+    preview: 'assets/previews/neon-drift.mp4',
   },
   {
     id: 'prism-break',
@@ -291,6 +299,7 @@ export const games = [
     controlsEn: 'Mouse, drag or ← → · Click, tap or Space launches the ball',
     online: RACE,
     load: () => import('./prism-break.js').then((m) => m.mountPrismBreak),
+    preview: 'assets/previews/prism-break.mp4',
   },
   {
     id: 'cyber-duel',
@@ -306,6 +315,7 @@ export const games = [
     controlsEn: 'Mouse, drag or W S · Click, tap or Space: smash · Second player: ↑ ↓ and Enter',
     online: { min: 2, max: 12, mode: 'game' },
     load: () => import('./cyber-duel.js').then((m) => m.mountCyberDuel),
+    preview: 'assets/previews/cyber-duel.mp4',
   },
   {
     id: 'signalfolge',
@@ -320,21 +330,20 @@ export const games = [
     controlsEn: 'Tap or click the pads · Keys 1–9',
     online: RACE,
     load: () => import('./signalfolge.js').then((m) => m.mountSignalfolge),
+    preview: 'assets/previews/signalfolge.mp4',
   },
-  // Ready to switch on as soon as ./meme-runde.js exists:
-  // {
-  //   id: 'meme-runde',
-  //   cover: 'assets/covers/meme-runde.webp',
-  //   title: 'Caption Clash',
-  //   subtitle: 'Ein Bild, viele Sprüche, eine Abstimmung',
-  //   subtitleEn: 'One picture, many captions, one vote',
-  //   tone: ['#3d2a4a', '#ffb3a1'],
-  //   category: 'party',
-  //   players: '3–12P',
-  //   controls: 'Spruch tippen, Enter sendet · Lieblingsspruch antippen',
-  //   controlsEn: 'Type a caption, Enter sends it · Tap your favourite',
-  //   online: { min: 3, max: 12, mode: 'game' },
-  //   load: () => import('./meme-runde.js').then((m) => m.mountMemeRunde),
-  //   preview: 'assets/previews/meme-runde.mp4',
-  // },
+  {
+    id: 'meme-runde',
+    cover: 'assets/covers/meme-runde.webp',
+    title: 'Caption Clash',
+    subtitle: 'Ein Bild, viele Sprüche, eine Abstimmung',
+    subtitleEn: 'One picture, many captions, one vote',
+    tone: ['#3d2a4a', '#ffb3a1'],
+    category: 'party',
+    players: '2–12P',
+    controls: 'Spruch tippen, Enter sendet · Text ziehen · Bewertung antippen',
+    controlsEn: 'Type a caption, Enter sends it · Drag the text · Tap a rating',
+    online: { min: 2, max: 12, mode: 'game' },
+    load: () => import('./meme-runde.js').then((m) => m.mountMemeRunde),
+  },
 ];

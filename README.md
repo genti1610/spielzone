@@ -3,12 +3,12 @@
 Werbefreie Browser-Spieleplattform: sofort spielbar, ohne Tracking, Popups oder Build-Step.
 Reines HTML, CSS und ES-Module ohne Build. Einzige Bibliothek ist Three.js, gebündelt in `js/vendor/`.
 
-## Enthaltene Spiele (20)
+## Enthaltene Spiele (21)
 
 | Kategorie | Spiele |
 | --- | --- |
 | Action & 3D | Kistenkampf |
-| Party & Online | Wortagenten, Kritzelraten, Stadt Land Fluss |
+| Party & Online | Caption Clash, Wortagenten, Kritzelraten, Stadt Land Fluss |
 | Arena .io | Serpent Ring, Snake, Cell Rush |
 | Puzzle | Rasterbau, Drop Stack, Echo Pads |
 | Brett & Karten | Schach, Kartensturm, Skyline Tycoon, Schiffe versenken, Ludo |

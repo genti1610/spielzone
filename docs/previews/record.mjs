@@ -18,7 +18,7 @@ fs.mkdirSync(work, { recursive: true });
 async function record(browser, id) {
   const c = { size: [1120, 700], seconds: 4.6, fade: 0.4, crf: 25, fps: 30, ...clips[id] };
   const [width, height] = c.size, FPS = c.fps, t0 = Date.now();
-  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'de-DE' });
   await ctx.addInitScript({ path: path.join(here, 'clock.js') });
   if (c.store) await ctx.addInitScript((s) => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }, c.store);
   const page = await ctx.newPage();
@@ -44,7 +44,8 @@ async function record(browser, id) {
   await page.goto(`http://localhost:8787/dev?m=${c.m}&fn=${c.fn}&seed=${c.seed || 7}${c.query || ''}`);
   await page.waitForFunction('window.__game', null, { timeout: 20000 });
   await page.evaluate(() => document.fonts.ready); await h.real(c.settle ?? 900);
-  await page.evaluate(() => { window.__clock.stop(); window.__clock.reseed(11); });
+  // Loading takes a different time every time: go on to the same moment, so that the runs differ less.
+  await page.evaluate(() => { const c = window.__clock; c.stop(); const n = performance.now(); c.advance(Math.ceil((n + 1) / 6000) * 6000 - n, 1000 / 60); c.reseed(11); });
   if (c.css) await h.hide(c.css);
   await c.play?.(h);
   const cdp = await ctx.newCDPSession(page);

@@ -1,15 +1,14 @@
 // What each hover preview shows. See record.mjs for the helpers in `h`.
-import fs from 'node:fs';
 
-// Both arena games: the computer steers our own figure through an endless run. Always the same run, so `ms` picks the scene.
-// ARENA_LOG=1 lists when something happens in the first 60 s.
-async function arena(h, ms) {
-  await h.js(() => { window.__clock.reseed(5); window.__arena.settings.skill = 'normal'; window.__arena.endless(); });
-  if (process.env.ARENA_LOG) for (let t = 0, old = ''; t < 60000; t += 250) {
-    const now = await h.js(() => { const s = window.__arena.sim, a = (s.figures || s.snakes); return JSON.stringify([s.me.alive, s.count.eaten ?? s.count.kills, s.count.splits, a.filter((f) => !f.alive && s.t - f.diedAt < 0.3 && Math.hypot(f.x - s.me.x, f.y - s.me.y) < 14).length ? 'platzt' : '', a.filter((f) => f.alive && Math.hypot(f.x - s.me.x, f.y - s.me.y) < 12).length]) + ' ' + Math.round(s.me.mass); });
-    if (now.split(' ')[0] !== old) console.log(t, now); old = now.split(' ')[0]; await h.wait(250);
+// Both arena games: the computer steers our own figure, which starts grown up. Runs still differ a little:
+// look at the sheet (--draft) and record again if the moment is dull. FIND=1 lists what happens in the first 60 s.
+async function arena(h, mass, ms) {
+  await h.js((m) => { while (window.__arena.sim.tick < 420) window.__clock.advance(1000 / 60, 1000 / 60); window.__clock.reseed(5); const a = window.__arena, { sim } = a; a.play(); const { me } = sim; sim.setAlive(me, me.x, me.y, me.a, m, 0.7); sim.persona(me); me.shield = 0; }, mass);
+  if (process.env.FIND) for (let t = 0, old = ''; t < 60000; t += 250) {
+    const now = await h.js(() => { const { sim } = window.__arena, { me } = sim, near = sim.all.filter((o) => o !== me && o.alive && sim.touches(o, me.x, me.y, 30)); return `${me.alive} kills ${me.kills} cells ${me.cells?.length ?? '-'} near ${near.length} mass ${Math.round(me.mass)}`; });
+    if (now.split(' mass')[0] !== old) console.log(t, now); old = now.split(' mass')[0]; await h.wait(250);
   }
-  await h.wait(ms);
+  else await h.wait(ms);
 }
 
 export const clips = {
@@ -133,7 +132,7 @@ export const clips = {
   },
   'stapelwerk': {
     m: 'stapelwerk.js', fn: 'mountStapelwerk',
-    css: '.sw > .ui, .sw > :not(.stage):not(.ui)', crop: [800, 500, 200, 200],
+    css: '.ds > :not(.ds-stage)', crop: [1040, 650, 60, 30],
     async play(h) {
       await h.js(async () => {
         const d = window.__game.debug, { choose } = await import('/js/games/stapelwerk/bot.js'), { createField } = await import('/js/games/stapelwerk/sim.js');
@@ -162,22 +161,29 @@ export const clips = {
   },
   'schlangenrevier': {
     m: 'schlangenrevier.js', fn: 'mountSchlangenrevier',
-    css: '.ar > :not(.ar-stage)', crop: [920, 575, 100, 62], arenaT: 5000,
-    patch: { 'arena/spiel.js': [["me.bot = online && (document.hidden || screen !== 'play');", 'me.bot = true;'], ['if (window.__arenaDebug)', 'if (true)']], 'schlangenrevier.js': [["name: 'Du', look: s.look, mass: START", "name: 'Du', look: s.look, persona: 'sammler', skill: 'hard', mass: 330"], ['R: 50,', 'R: 28,'], ['mass: START + ((i * 37) % 110)', 'mass: 90 + ((i * 37) % 140)']] },
-    async play(h) { await arena(h, this.arenaT); },
+    css: '.ar > :not(.ar-stage)', at: 33400,
+    patch: { 'arena/spiel.js': [['me.bot = online && auto;', 'me.bot = true;'], ['if (window.__arenaDebug)', 'if (true)']] },
+    async play(h) { await arena(h, 900, this.at); },
   },
   'snake': {
     m: 'snake.js', fn: 'mountSnake',
-    css: '.snk > :not(canvas)', crop: [1040, 650, 40, 45],
-    store: { spielzone_snake_settings: { bots: 5, vspeed: 'fast' } },
-    patch: { 'snake.js': [["name: 'Du', ai: null", "name: 'Du', ai: 'hard'"]] },
-    async play(h) { await h.js(() => { window.__game.act('match'); }); await h.wait(5200); },
+    css: '.snk > :not(.snk-canvas)', crop: [1040, 650, 40, 25],
+    store: { spielzone_snake_settings: { who: '3', vspeed: 'fast', skill: 'hard', kind: 'harvest', arena: 'blocks', vsize: 'm' } },
+    async play(h) { await h.js(() => { const g = window.__game; Object.assign(g.inspect().settings, { who: '3', vspeed: 'fast', skill: 'hard', kind: 'harvest', arena: 'blocks', vsize: 'm' }); g.act('match'); g.inspect().sim.snakes[0].ai = 'hard'; }); await h.wait(16000); },
   },
   'zellkampf': {
     m: 'zellkampf.js', fn: 'mountZellkampf',
-    css: '.ar > :not(.ar-stage)', crop: [880, 550, 120, 75], arenaT: 7600,
-    patch: { 'arena/spiel.js': [["me.bot = online && (document.hidden || screen !== 'play');", 'me.bot = true;'], ['if (window.__arenaDebug)', 'if (true)']], 'zellkampf.js': [["name: 'Du', look: s.look, mass: START", "name: 'Du', look: s.look, persona: 'teiler', skill: 'brutal', mass: 260"], ['R: 46,', 'R: 25,'], ['mass: START + ((i * 29) % 80)', 'mass: 40 + ((i * 29) % 110)']] },
-    async play(h) { await arena(h, this.arenaT); },
+    css: '.ar > :not(.ar-stage)', crop: [800, 500, 160, 100],
+    patch: { 'arena/spiel.js': [['me.bot = online && auto;', 'me.bot = true;'], ['if (window.__arenaDebug)', 'if (true)']] },
+    async play(h) {
+      await arena(h, 620, 3000);
+      // Company within reach: smaller cells to jump at, and one bigger than us
+      await h.js(() => { const { sim } = window.__arena, { me } = sim, others = sim.all.filter((o) => o !== me && o.alive).slice(-9);
+        [[0.3, 17, 130], [0.9, 30, 90], [-0.5, 30, 150], [-1.2, 26, 70], [1.7, 34, 110], [2.5, 28, 60], [3.4, 40, 170], [0.1, 44, 60], [-2.2, 62, 2300]].forEach(([a, d, m], i) => { const o = others[i]; sim.setAlive(o, me.x + Math.cos(me.a + a) * d, me.y + Math.sin(me.a + a) * d, me.a + a, m); sim.persona(o); o.hot = true; o.shield = 0; });
+        me.bold = 1; me.splitT = 0.5; me.care = 0.5; });
+      await h.wait(200);
+    },
+    async frame(h, i) { if (i === 60) await h.js(() => { window.__arena.sim.me.want = 1; }); },
   },
   'kartensturm': {
     m: 'kartensturm.js', fn: 'mountKartensturm',
@@ -187,25 +193,26 @@ export const clips = {
   },
   'mietkoenig': {
     m: 'mietkoenig/index.js', fn: 'mountMietkoenig',
-    fps: 24, seconds: 4.4, soft: '1.5:1.5:5:5',
+    crop: [1040, 650, 40, 25], fps: 24, soft: '1.5:1.5:5:5', speed: 1.25,
     async play(h) {
       await h.js(async () => {
         window.__game.destroy(); const host = document.getElementById('m');
         const [B, E, Bot, D] = await Promise.all(['board3d', 'engine', 'bot', 'data'].map((n) => import(`/js/games/mietkoenig/${n}.js`)));
-        const board = B.createBoard(host, {}); let s = E.createGame({ seed: 7, players: [0, 1, 2, 3].map((i) => ({ id: 'p' + i, name: 'S' + i, color: D.COLORS[i], token: D.TOKENS[i].id, bot: 'mittel' })) });
-        // Late in the game: every street has an owner, many houses and hotels
-        Object.values(D.GROUPS).forEach((g, k) => g.spaces.forEach((i) => { s.props[i] = { owner: 'p' + (k % 4), houses: 0, mortgaged: false }; }));
-        [[1, 5], [3, 5], [6, 3], [8, 4], [9, 5], [11, 4], [13, 4], [14, 5], [16, 3], [18, 3], [19, 4], [21, 3], [23, 3], [24, 5], [26, 2], [27, 3], [29, 4], [31, 2], [32, 4], [34, 3], [37, 5], [39, 5]].forEach(([i, n]) => { if (s.props[i]) s.props[i].houses = n; });
-        [13, 24, 6, 37].forEach((pos, i) => { s.players['p' + i].pos = pos; s.players['p' + i].money = 2500; }); s.current = 'p0';
-        // Building and trading happen before the clip, it starts with the dice
+        const board = B.createBoard(host, {}); const start = (seed) => E.createGame({ seed, first: 'p0', players: [0, 1, 2, 3].map((i) => ({ id: 'p' + i, name: 'S' + i, color: D.COLORS[i], token: D.TOKENS[i].id, bot: 'mittel' })) }); let s;
+        // Late in the game: every street has an owner, many houses and skyscrapers
+        const fill = () => { Object.values(D.GROUPS).forEach((g, k) => g.spaces.forEach((i, n) => { s.props[i] = { owner: 'p' + (k % 4), houses: D.SPACES[i].type !== 'street' ? 0 : g === D.GROUPS.atelier ? 3 : g === D.GROUPS.campus ? 5 : [5, 4, 5, 3][(n + k) % 4], mortgaged: false }; }));
+        [16, 24, 6, 31].forEach((pos, i) => { s.players['p' + i].pos = pos; s.players['p' + i].money = 2500; }); };
         const next = () => { const pid = E.waitingFor(s)[0]; return E.act(s, pid, Bot.chooseAction(s, pid)); };
-        let r = next(); while (!r.events.some((e) => e.t === 'dice')) { s = r.state; r = next(); }
-        board.sync(s); board.setCamera('folgen');
-        window.__go = async () => { for (;; r = next()) { for (const e of r.events) await board.play(e, r.state); s = r.state; board.sync(s); await new Promise((f) => setTimeout(f, 120)); } };
+        for (let seed = 1; seed < 99; seed++) { // a throw worth watching
+          s = start(seed); fill(); let r = next(); while (!r.events.some((e) => e.t === 'dice')) { s = r.state; r = next(); }
+          const d = r.events.find((e) => e.t === 'dice').dice; if (d[0] + d[1] === 7) break;
+        }
+        board.sync(s); board.setCamera('ganz');
+        window.__go = async () => { for (;;) { const r = next(); for (const e of r.events) { if (e.t === 'build') board.setCamera('feld', 28); await board.play(e, r.state); } s = r.state; board.sync(s); } };
       });
-      await h.wait(1500);
+      await h.wait(2500);
     },
-    async frame(h, i) { if (i === 4) await h.js(() => { window.__go(); }); },
+    async frame(h, i) { if (i === 1) await h.js(() => { window.__go(); }); },
   },
   'schiffe-versenken': {
     m: 'schiffe-versenken.js', fn: 'mountSchiffeVersenken',
@@ -245,55 +252,113 @@ export const clips = {
   },
   'wuestensprint': {
     m: 'wuestensprint.js', fn: 'mountWuestensprint',
-    css: '.wsp > :not(.wsp-stage)', fps: 24, seconds: 4.2, soft: '1.5:1.5:5:5', crop: [880, 550, 0, 70],
+    css: '.sl > :not(.sl-stage)', crop: [800, 500, 0, 160],
     async play(h) {
-      await h.page.addScriptTag({ type: 'module', content: fs.readFileSync(new URL('./wuestensprint-bot.js', import.meta.url), 'utf8') });
-      await h.page.waitForFunction('window.__auto');
-      await h.js(() => { const d = window.__game.debug; d.set({ kind: 'reise', open: 17, index: 7, level: 'mittel' }); d.begin(); window.__auto(); });
-      await h.wait(9000);
+      await h.js(async () => {
+        const { step, DT } = await import('/js/games/wuestensprint/sim.js'), d = window.__game.debug; d.begin(); d.jump(2500);
+        const HOLD = [0.03, 0.1, 0.17, 0.24, 0.31, 0.4, 0.5], ticks = (r, n, inp) => { for (let i = 0; i < n && !r.dead; i++) step(r, inp, null); return !r.dead; };
+        const jump = (r, hold) => { const i = { press: true, held: true }; step(r, i, null); let n = Math.round(hold / DT); while (!r.ground && !r.dead) { if (n-- <= 0) i.held = false; step(r, i, null); } return !r.dead; };
+        // Tries out when and how long to press so that the next leaps work out as well
+        const plan = (r, depth) => {
+          if (!depth || ticks({ ...r }, 100, { held: false })) return { wait: 1 };
+          for (let w = 0; w < 100; w += 4) {
+            const a = { ...r }; if (!ticks(a, w, { held: false })) return null;
+            for (const hold of HOLD) { const b = { ...a }; if (jump(b, hold) && plan(b, depth - 1)) return { wait: w, hold }; }
+          }
+          return null;
+        };
+        let till = 0;
+        window.__pilot = () => { const { run, inp } = d; if (run.dead) return console.error('dead ' + run.x); if (run.held >= till) inp.held = false; if (!run.ground) return; const p = plan(run, 3); if (p && p.wait === 0) { inp.press = inp.held = true; till = p.hold; run.held = 0; } };
+      });
+      for (let t = 0; t < 2600; t += 33) { await h.js(() => window.__pilot()); await h.wait(1000 / 30); }
     },
+    async frame(h) { await h.js(() => window.__pilot()); },
   },
   'gravity-flip': {
     m: 'gravity-flip.js', fn: 'mountGravityFlip',
-    css: '.gf > :not(.gf-stage)', crop: [840, 525, 0, 88],
+    css: '.gf > :not(.gf-stage)', crop: [880, 550, 0, 75],
     async play(h) { await h.js(() => { const d = window.__game.debug; d.play(20); d.auto(); }); await h.wait(9000); },
   },
   'neon-drift': {
     m: 'neon-drift.js', fn: 'mountNeonDrift',
-    css: '.nd > :not(.nd-stage)', fps: 24, seconds: 4, soft: '1.5:1.5:5:5',
-    patch: { 'neon-drift.js': [
-      ['sim.step(readInput())', 'sim.step((window.__driver ??= makeBot({ delay: 0.05, noise: 0.1, stage: 3 }))(sim))'],
-      ['  function drive() {', '  window.__peek = { save, drive, get sim() { return sim; } };\n  function drive() {'],
-    ] },
+    css: '.nd > :not(canvas)', crop: [1000, 625, 60, 75],
     async play(h) {
-      await h.js(() => { const p = window.__peek; Object.assign(p.save, { track: 2, open: 14, level: 2, driver: 2 }); p.drive(); }); await h.wait(9000);
-      await h.until(() => window.__peek.sim.car.drift && window.__peek.sim.car.stage >= 1, 30000, 50);
+      await h.tap('.nd-go');
+      await h.js(() => {
+        // Looks ahead over the next rows: stays free with as few lane changes as possible, takes coins and pads, and rams a block whenever the dash is ready
+        window.__pilot = () => {
+          const { run } = window.__game.debug, { s } = run; if (!s || s.dead) return;
+          const v = s.speed, solid = s.items.filter((o) => !o.gone && (o.kind === 'wall' || o.kind === 'mover') && o.s + o.depth > s.pos - 30), hit = (l, a, b) => solid.some((o) => (o.lane === l || o.from === l) && o.s - 45 < b && o.s + o.depth + 30 > a);
+          const first = solid.find((o) => o.lane === s.lane && o.s > s.pos);
+          // Worth the dash: a single block with a clear lane behind it
+          const ram = s.cool <= 0 && first && first.kind === 'wall' && first.depth < 200 && !solid.some((o) => o !== first && (o.lane === s.lane || o.from === s.lane) && o.s > first.s && o.s < first.s + v * 1.3);
+          for (const o of [...solid]) if (s.ram > 0.1 ? o.s < s.pos + v * 0.2 : ram && o === first) solid.splice(solid.indexOf(o), 1);
+          if (ram && (first.s - s.pos) / v < 0.2) return run.dash();
+          const slot = v * 0.13, N = 14, memo = new Map();
+          const worth = (l, a, b) => s.items.reduce((n, o) => n + (!o.gone && o.lane === l && o.s >= a && o.s < b ? (o.kind === 'pad' ? 3 : o.kind === 'coin' ? 1 : o.kind === 'shield' ? 2 : 0) : 0), 0);
+          const go = (k, l) => {
+            if (k === N) return 0; const key = k * 3 + l; if (memo.has(key)) return memo.get(key);
+            const a = s.pos + k * slot, b = a + slot; let best = -1e6 + k * 1000;
+            for (const d of [0, -1, 1]) { const to = l + d; if (Math.abs(to) > 1 || hit(to, a, b) || (d && hit(l, a, b))) continue; const w = go(k + 1, to) + worth(to, a, b) - (d ? 0.9 : 0); if (w > best) best = w; }
+            memo.set(key, best); return best;
+          };
+          let pick = 0, top = -Infinity;
+          for (const d of [0, -1, 1]) { const to = s.lane + d; if (Math.abs(to) > 1) continue; const w = (hit(to, s.pos, s.pos + slot) && !(s.ram > 0.1) ? -1e7 : 0) + go(1, to) - (d ? 0.9 : 0); if (w > top) { top = w; pick = d; } }
+          if (pick) run.shift(pick);
+        };
+        window.__skip = (tau) => { const { run } = window.__game.debug; let n = 0; while (run.s.tau < tau && !run.s.dead) { if (n++ % 4 === 0) window.__pilot(); run.step(); } return [run.s.tau, run.s.dead, run.s.combo]; };
+      });
+      const at = await h.js(() => window.__skip(62)); if (at[1]) console.log('neon-drift crashed at', at[0]);
+      for (let t = 0; t < 2600; t += 33) { await h.js(() => window.__pilot()); await h.wait(1000 / 30); } // until the name of the zone has gone
     },
+    async frame(h) { await h.js(() => window.__pilot()); },
   },
   'prism-break': {
     m: 'prism-break.js', fn: 'mountPrismBreak',
-    css: '.pb > :not(.pb-stage)',
-    async play(h) { await h.js(() => { const d = window.__game.debug; d.play(0); d.bot(); }); await h.wait(700); },
+    css: '.pb > :not(canvas)', crop: [1040, 650, 40, 50],
+    async play(h) {
+      await h.js(() => {
+        const d = window.__game.debug;
+        // Keeps the paddle under the ball that comes down next, catches what falls and fires
+        window.__pilot = () => {
+          const { core } = d, { s } = core; if (!s.launched) return core.action();
+          const eta = (b) => (b.vy > 0 ? (s.PY - b.y) / b.vy : 9);
+          const next = [...s.balls].sort((a, b) => eta(a) - eta(b))[0]; if (!next) return;
+          let x = next.x; if (next.vy > 0) { const L = s.L + s.BR, R = s.R - s.BR, w = R - L; let u = (next.x + next.vx * eta(next) - L) % (2 * w); if (u < 0) u += 2 * w; x = L + (u > w ? 2 * w - u : u); }
+          const drop = s.drops.filter((o) => o.y > s.H * 0.45)[0];
+          if (drop && eta(next) > 0.55) x = drop.x;
+          s.paddle.target = x + Math.sin(s.t * 1.7) * s.paddle.w * 0.3; if (s.laserT > 0) core.action();
+        };
+        // The same seed always gives the same game: play it out once without pictures, afterwards up to the best moment
+        window.__run = (level, seed, frames) => { window.__clock.reseed(seed); d.begin(level); const log = []; for (let i = 0; i < frames; i++) { const { s } = d.core; if (s.over || (i && s.level !== window.__lv)) break; window.__lv = s.level; window.__pilot(); for (let k = 0; k < 4; k++) d.core.step(); log.push([s.bricks.length, s.balls.length, s.lives]); } return log; };
+      });
+      if (process.env.FIND) console.log(await h.js(() => { const out = []; for (const lv of [1, 4, 6, 9, 11, 14, 17, 20, 21, 25, 34, 36]) for (let seed = 1; seed <= 12; seed++) { const g = window.__run(lv, seed, 1500); for (let i = 0; i + 150 < g.length; i += 10) { if (g[i][2] !== g[i + 149][2] || g[i + 149][0] < 5) continue; let n = 0; for (let k = 0; k < 150; k += 10) n += g[i + k][1]; out.push([g[i][0] - g[i + 149][0] + n * 0.7, lv, seed, i, g[i][0], g[i + 149][0], n / 15]); } } return out.sort((a, b) => b[0] - a[0]).slice(0, 25).map((x) => x.join(' ')).join('\n'); }));
+      await h.js((at) => window.__run(...at), this.at);
+    },
+    at: [6, 12, 325],
+    async frame(h) { await h.js(() => window.__pilot()); },
   },
   'cyber-duel': {
     m: 'cyber-duel.js', fn: 'mountCyberDuel',
-    css: '.cd > :not(.cd-stage)',
+    css: '.cd > :not(canvas)', crop: [1040, 650, 40, 32], speed: 1.35,
     async play(h) {
-      await h.js(() => { const d = window.__game.debug; d.rival(5); d.auto(); }); await h.wait(1500);
-      await h.js(() => window.__game.debug.view.setMode({ yaw: -0.3, pitch: 0.72, zoom: 1.12, inset: { l: 0, r: 0, t: 30, b: 0 } })); await h.wait(2500);
+      await h.tap('.cd button::Schwer'); await h.tap('.cd-go');
+      await h.js(() => { const { s } = window.__game.debug; s.pads[0].ai = 2; // the computer plays both sides, with a smash now and then
+        window.__pilot = () => s.balls.forEach((b) => { const i = b.vx < 0 ? 0 : 1, p = s.pads[i]; if (p.cool <= 0 && s.rally % 2 === 1 && Math.abs(b.x - (i ? 660 : 20)) < 60) { p.smash = 0.24; p.cool = 0.75; } }); });
+      // Until two pucks are on the table, one of them after a smash
+      for (let t = 0; t < 4000; t++) if (await h.js(() => { const { s } = window.__game.debug; s.pads.forEach((p) => { if (p.score > 5) p.score = 3; }); window.__pilot(); window.__clock.advance(45, 22.5); return s.balls.length > 1 && s.balls.some((b) => b.power) && s.balls.every((b) => Math.abs(b.x - 340) < 200); })) break;
     },
+    async frame(h) { await h.js(() => window.__pilot()); },
   },
   'signalfolge': {
     m: 'signalfolge.js', fn: 'mountSignalfolge',
-    css: '.sf > .ui, .sf > :not(.stage):not(.ui)', crop: [720, 450, 205, 115],
-    async play(h) { await h.js(() => window.__game.debug.start(25)); await h.until(() => window.__game.debug.s.phase === 'swap', 30000, 50); },
-    async frame(h, i) {
-      await h.js((n) => {
-        const d = window.__game.debug, s = d.s; if (s.phase !== 'input') return;
-        window.__in ??= n; const k = (n - window.__in) % 12;
-        if (k === 5) [...s.seq[s.order[s.at]].p].forEach((p) => d.press(p));
-        if (k === 10) d.view.release();
-      }, i);
+    css: '.ep > :not(.ep-stage)', crop: [864, 540, 128, 130],
+    async play(h) {
+      await h.js(() => { const d = window.__game.debug; d.begin('nine'); let last = 0;
+        window.__pilot = () => { const { s } = d; if (s.phase === 'input' && performance.now() - last > 170) { last = performance.now(); d.press(d.target()); d.view.release(); } }; });
+      for (let t = 0; t < 90000 && !(await h.js(() => window.__game.debug.s.round === 5)); t += 50) { await h.js(() => window.__pilot()); await h.wait(50); }
+      await h.wait(250);
     },
+    async frame(h) { await h.js(() => window.__pilot()); },
   },
 };
