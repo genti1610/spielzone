@@ -1,1099 +1,497 @@
-// Falling-block game: 7-bag, SRS wall kicks, ghost, hold, DAS/ARR, lock delay, T-spins and an online versus mode.
-import {
-  createHiDPICanvas,
-  pointerToCanvas,
-  drawBevelBlock,
-  drawOverlayCard,
-  isPortrait,
-  isTouch,
-} from './engine.js';
+// Stapelwerk: screens, controls, sound, tasks, duels and the online match. Rules in stapelwerk/sim.js, online protocol in stapelwerk/versus.js,
+// rivals in stapelwerk/bot.js, tasks in stapelwerk/levels.js, picture in stapelwerk/view.js.
+import { createField, decodeGrid, encodeGrid, parseField, seededRandom, whole, BAG, COLS, ROWS, HIDDEN_ROWS, STAR, PIECES } from './stapelwerk/sim.js';
+import { createVersus, validGarbage, VS_COUNT_SEC, VS_LEVEL_SEC } from './stapelwerk/versus.js';
+import { choose, playOne, RIVALS } from './stapelwerk/bot.js';
+import { CHAPTERS, LEVELS } from './stapelwerk/levels.js';
+import { createView, CANDY } from './stapelwerk/view.js';
+import { CSS } from './stapelwerk/style.js';
+import { svg, starRow, loadSave, fmt, esc, clamp, makePops, menuKey, calm } from './spielzeug/kit.js';
 
-const COLS = 10;
-const VISIBLE_ROWS = 20;
-const HIDDEN_ROWS = 3;
-const ROWS = VISIBLE_ROWS + HIDDEN_ROWS; // 23 total rows; rows 3..22 are visible
-
-const PIECES = {
-  I: {
-    color: '#e8705f',
-    states: [
-      [[0,1],[1,1],[2,1],[3,1]],
-      [[2,0],[2,1],[2,2],[2,3]],
-      [[0,2],[1,2],[2,2],[3,2]],
-      [[1,0],[1,1],[1,2],[1,3]],
-    ],
-  },
-  O: {
-    color: '#8272e6',
-    states: [
-      [[1,0],[2,0],[1,1],[2,1]],
-      [[1,0],[2,0],[1,1],[2,1]],
-      [[1,0],[2,0],[1,1],[2,1]],
-      [[1,0],[2,0],[1,1],[2,1]],
-    ],
-  },
-  T: {
-    color: '#2fb8a6',
-    states: [
-      [[1,0],[0,1],[1,1],[2,1]],
-      [[1,0],[1,1],[2,1],[1,2]],
-      [[0,1],[1,1],[2,1],[1,2]],
-      [[1,0],[0,1],[1,1],[1,2]],
-    ],
-  },
-  S: {
-    color: '#e6a532',
-    states: [
-      [[1,0],[2,0],[0,1],[1,1]],
-      [[1,0],[1,1],[2,1],[2,2]],
-      [[1,1],[2,1],[0,2],[1,2]],
-      [[0,0],[0,1],[1,1],[1,2]],
-    ],
-  },
-  Z: {
-    color: '#4a86e0',
-    states: [
-      [[0,0],[1,0],[1,1],[2,1]],
-      [[2,0],[1,1],[2,1],[1,2]],
-      [[0,1],[1,1],[1,2],[2,2]],
-      [[1,0],[0,1],[1,1],[0,2]],
-    ],
-  },
-  J: {
-    color: '#4cbb77',
-    states: [
-      [[0,0],[0,1],[1,1],[2,1]],
-      [[1,0],[2,0],[1,1],[1,2]],
-      [[0,1],[1,1],[2,1],[2,2]],
-      [[1,0],[1,1],[0,2],[1,2]],
-    ],
-  },
-  L: {
-    color: '#d9679a',
-    states: [
-      [[2,0],[0,1],[1,1],[2,1]],
-      [[1,0],[1,1],[1,2],[2,2]],
-      [[0,1],[1,1],[2,1],[0,2]],
-      [[0,0],[1,0],[1,1],[1,2]],
-    ],
-  },
+const TITLE = 'Stapelwerk';
+const STEP = 1 / 120;
+const START_LEVELS = [1, 4, 8, 12];
+const KEY_ACTIONS = {
+  ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ArrowDown: 'down', s: 'down',
+  ArrowUp: 'cw', x: 'cw', w: 'cw', z: 'ccw', y: 'ccw', Control: 'ccw', c: 'hold', ' ': 'drop',
 };
+const clockText = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(t < 600 ? 1 : 0).padStart(t < 600 ? 4 : 2, '0').replace('.', ',')}`;
 
-// SRS wall kick tables (converted to screen +y downwards)
-const JLSTZ_KICKS = {
-  '0>1': [[0,0], [-1,0], [-1,-1], [0,2], [-1,2]],
-  '1>0': [[0,0], [1,0], [1,1], [0,-2], [1,-2]],
-  '1>2': [[0,0], [1,0], [1,1], [0,-2], [1,-2]],
-  '2>1': [[0,0], [-1,0], [-1,-1], [0,2], [-1,2]],
-  '2>3': [[0,0], [1,0], [1,-1], [0,2], [1,2]],
-  '3>2': [[0,0], [-1,0], [-1,1], [0,-2], [-1,-2]],
-  '3>0': [[0,0], [-1,0], [-1,1], [0,-2], [-1,-2]],
-  '0>3': [[0,0], [1,0], [1,-1], [0,2], [1,2]],
-};
+export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
+  const { data: save, write } = loadSave('spielzone_stapelwerk_v1', {
+    mode: 'marathon', level: 1, best: 0, sprint: 0, stars: {}, beaten: 0, rival: 0, set: {},
+  });
+  const set = { das: 135, arr: 28, soft: 36, ghost: true, pads: true, ...save.set };
+  save.set = set;
+  const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
-const I_KICKS = {
-  '0>1': [[0,0], [-2,0], [1,0], [-2,1], [1,-2]],
-  '1>0': [[0,0], [2,0], [-1,0], [2,-1], [-1,2]],
-  '1>2': [[0,0], [-1,0], [2,0], [-1,-2], [2,1]],
-  '2>1': [[0,0], [1,0], [-2,0], [1,2], [-2,-1]],
-  '2>3': [[0,0], [2,0], [-1,0], [2,-1], [-1,2]],
-  '3>2': [[0,0], [-2,0], [1,0], [-2,1], [1,-2]],
-  '3>0': [[0,0], [1,0], [-2,0], [1,2], [-2,-1]],
-  '0>3': [[0,0], [-1,0], [2,0], [-1,-2], [2,1]],
-};
+  const root = document.createElement('div');
+  root.className = 'sw';
+  root.innerHTML = `<style>${CSS}</style><div class="stage"></div>
+    <div class="hud" hidden>
+      <button class="holdbox" aria-label="Stein halten"></button><span class="cap hold">Halten</span><span class="cap next">Gleich</span>
+      <div class="stats"></div><div class="goalbar" hidden></div><div class="tools"></div><div class="rivals"></div>
+      <div class="warn" hidden></div><div class="message" aria-live="polite"></div>
+      <div class="pads">${[['left', 'links', '#45b2f2', '#04264a', 'Links'], ['right', 'rechts', '#45b2f2', '#04264a', 'Rechts'], ['ccw', 'drehL', '#ff5d9e', '#4a0424', 'Links herum drehen'], ['cw', 'drehR', '#ff5d9e', '#4a0424', 'Rechts herum drehen'], ['down', 'runter', '#1fb97a', '#04301c', 'Schneller'], ['drop', 'fallen', '#ffc71f', '#3b2500', 'Fallen lassen']].map(([id, icon, p, q, label]) => `<button class="pad ${id}" data-pad="${id}" tabindex="-1" aria-label="${label}" style="--p:${p};--q:${q}">${svg(icon, 26)}${id === 'drop' ? 'Fallen' : id === 'down' ? 'Runter' : ''}</button>`).join('')}</div>
+    </div><div class="ui"></div>`;
+  container.appendChild(root);
+  const $ = (q) => root.querySelector(q);
+  const hud = $('.hud');
+  const ui = $('.ui');
+  const el = { hold: $('.holdbox'), capHold: $('.cap.hold'), capNext: $('.cap.next'), stats: $('.stats'), goal: $('.goalbar'), tools: $('.tools'), rivals: $('.rivals'), warn: $('.warn'), message: $('.message'), pads: $('.pads') };
+  const pop = makePops(hud);
+  const view = createView($('.stage'));
+  const { figure } = view;
 
-const BAG_KEYS = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
-
-const DAS_SEC = 0.135;
-const ARR_SEC = 0.028;
-// Slower repeat for thumbs on the on-screen arrows, so a long tap does not overshoot.
-const TOUCH_DAS_SEC = 0.19;
-const TOUCH_ARR_SEC = 0.055;
-const LOCK_DELAY_SEC = 0.5;
-const MAX_LOCK_RESETS = 15;
-const SPAWN_X = 3;
-const RESTART_GUARD_SEC = 0.6;
-const FLASH_SEC = 0.24;
-const COLLAPSE_DELAY_SEC = 0.08;
-const COLLAPSE_SEC = 0.14;
-
-const UI_FONT = 'system-ui, -apple-system, sans-serif';
-const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, monospace';
-
-// Exponential gravity: seconds per row across levels 1..20
-function gravityIntervalForLevel(lvl) {
-  const clamped = Math.max(1, Math.min(20, lvl));
-  if (clamped >= 20) return 0.008;
-  return Math.max(0.012, Math.pow(0.8 - (clamped - 1) * 0.007, clamped - 1) * 0.85);
-}
-
-// ---- Online versus ----------------------------------------------------------
-// Every player simulates their own board. The host owns the match: seed, countdown,
-// eliminations, winner and where garbage goes. Attack totals and garbage are numbered,
-// so messages lost during a short disconnect are made up afterwards.
-
-const VS = { SYNC: 'tv.sync', STATE: 'tv.state', SNAP: 'tv.snap', GARBAGE: 'tv.garbage' };
-const VS_MAX = 6;
-const VS_COUNT_SEC = 3;
-const VS_GATHER_SEC = 6; // longest wait for everyone to load before the countdown
-const VS_AWAY_SEC = 10; // disconnected this long: out
-const VS_SILENT_SEC = 15; // no board update this long: out
-const VS_LEVEL_SEC = 30; // gravity rises with time, so a match always ends
-const VS_REFRESH_SEC = 2; // host repeats state and unconfirmed garbage in case something was dropped
-const VS_MAX_GARBAGE_PER_LOCK = 8;
-const GARBAGE_COLOR = '#566072';
-const CELL_CODES = 'IOTSZJLG';
-const CELL_COLORS = [...BAG_KEYS.map((k) => PIECES[k].color), GARBAGE_COLOR];
-const COMBO_ATTACK = [0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5];
-
-function seededRandom(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const encodeGrid = (grid) => grid.map((row) => row.map((v) => (v ? CELL_CODES[CELL_COLORS.indexOf(v)] || 'G' : '.')).join('')).join('');
-
-function decodeGrid(text) {
-  if (typeof text !== 'string' || text.length !== ROWS * COLS || !/^[IOTSZJLG.]*$/.test(text)) return null;
-  return Array.from({ length: ROWS }, (_, r) =>
-    Array.from({ length: COLS }, (_, c) => CELL_COLORS[CELL_CODES.indexOf(text[r * COLS + c])] || null));
-}
-
-const whole = (v, max) => (Number.isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0);
-const validGarbage = (n, hole) => Number.isInteger(n) && n > 0 && n <= 40 && Number.isInteger(hole) && hole >= 0 && hole < COLS;
-
-/**
- * Match bookkeeping on top of `net`. hooks: onMatch(restoreSnapshot|null) a new match began,
- * onPhase() match state changed, onGarbage(entry), snapshot() of the local board.
- */
-function createVersus(net, hooks) {
-  let match = null; // { m, seed, phase: 'gather'|'count'|'playing'|'done', players, winner }
-  const boards = new Map(); // id -> { grid, lines }
-  const recs = new Map(); // host only: per-player bookkeeping
-  const connected = new Map();
-  let phaseTime = 0;
-  let syncWait = 0;
-  let sinceSend = 0;
-  let dirty = false;
-  let refreshWait = 0;
-  for (const p of net.players()) connected.set(p.id, p.connected);
-
-  const hostId = () => net.players().find((p) => p.isHost)?.id;
-  const player = (id) => match?.players.find((p) => p.id === id);
-  const me = () => player(net.selfId);
-
-  // A state addressed to one player always carries `you`: their last known board, or null.
-  function publish(toId) {
-    net.send(VS.STATE, toId ? { ...match, you: recs.get(toId)?.snap ?? null } : match, toId);
-  }
-
-  const freshRecord = () => ({ atk: 0, seq: 0, log: [], turn: 0, silent: 0, away: 0, ready: false, snap: null });
-
-  function roster() {
-    return net.players().filter((p) => p.connected).slice(0, VS_MAX)
-      .map((p) => ({ id: p.id, name: String(p.name).slice(0, 16), alive: true, place: 0 }));
-  }
-
-  function newMatch() {
-    if (!net.isHost) return;
-    const [m, seed] = crypto.getRandomValues(new Uint32Array(2));
-    match = { m, seed, phase: 'gather', winner: null, players: roster() };
-    phaseTime = 0;
-    boards.clear();
-    recs.clear();
-    for (const p of match.players) recs.set(p.id, freshRecord());
-    publish();
-    hooks.onMatch(null);
-  }
-
-  function setPhase(phase) {
-    match.phase = phase;
-    phaseTime = 0;
-    publish();
-    hooks.onPhase();
-  }
-
-  function eliminate(id) {
-    const p = player(id);
-    if (!p?.alive || match.phase === 'done') return;
-    p.alive = false;
-    const left = match.players.filter((q) => q.alive);
-    p.place = left.length + 1;
-    if (left.length <= 1) {
-      match.winner = left[0]?.id ?? id;
-      (left[0] ?? p).place = 1;
-      setPhase('done');
-    } else {
-      publish();
-      hooks.onPhase();
-    }
-  }
-
-  function deliver(toId, entry) {
-    if (toId === net.selfId) hooks.onGarbage(entry);
-    else net.send(VS.GARBAGE, entry, toId);
-  }
-
-  function sendGarbage(fromId, n) {
-    const rivals = match.players.filter((p) => p.alive && p.id !== fromId);
-    const rec = recs.get(fromId);
-    if (!rivals.length) return;
-    const target = rivals[rec.turn++ % rivals.length].id;
-    const other = recs.get(target);
-    const entry = { m: match.m, seq: ++other.seq, n, hole: Math.floor(Math.random() * COLS), from: fromId };
-    other.log.push(entry);
-    deliver(target, entry);
-  }
-
-  function hostReport(id, snap) {
-    const rec = recs.get(id);
-    if (!rec || snap.m !== match.m) return;
-    rec.silent = 0;
-    rec.ready = true;
-    rec.snap = snap;
-    const total = whole(snap.atk, 100000);
-    if (total > rec.atk) {
-      const n = Math.min(30, total - rec.atk);
-      rec.atk = total;
-      if (match.phase === 'playing' && player(id)?.alive) sendGarbage(id, n);
-    }
-    if (snap.dead && (match.phase === 'playing' || match.phase === 'count')) eliminate(id);
-  }
-
-  function resend(id) {
-    const rec = recs.get(id);
-    if (!rec) return;
-    const seen = whole(rec.snap?.gseq, 1e9);
-    for (const entry of rec.log) if (entry.seq > seen) net.send(VS.GARBAGE, entry, id);
-  }
-
-  function report() {
-    if (!match || !me()) return;
-    const snap = { ...hooks.snapshot(), m: match.m };
-    sinceSend = 0;
-    dirty = false;
-    net.send(VS.SNAP, snap);
-    if (net.isHost) hostReport(net.selfId, snap);
-  }
-
-  const offs = [
-    net.on(VS.SYNC, (data, from) => {
-      if (!net.isHost || !match) return;
-      const rec = recs.get(from);
-      if (data?.m === match.m && !data.fresh) {
-        if (rec) rec.ready = true;
-        return;
-      }
-      publish(from);
-      for (const [id, board] of boards) net.send(VS.SNAP, { m: match.m, relay: id, ...board }, from);
-    }),
-    net.on(VS.STATE, (data, from) => {
-      if (net.isHost || from !== hostId() || !data || !Array.isArray(data.players)) return;
-      const { you, ...state } = data;
-      // After a reload, wait for the addressed answer so the old board is not thrown away.
-      if (!match && state.phase !== 'gather' && !('you' in data)) return;
-      state.players = state.players.slice(0, VS_MAX).map((p) => ({
-        id: String(p?.id), name: String(p?.name).slice(0, 16), alive: Boolean(p?.alive), place: whole(p?.place, VS_MAX),
-      }));
-      const isNew = match?.m !== state.m;
-      match = state;
-      if (isNew) {
-        boards.clear();
-        hooks.onMatch(you && you.m === state.m ? you : null);
-        net.send(VS.SYNC, { m: state.m }); // loaded and ready
-      } else {
-        hooks.onPhase();
-      }
-    }),
-    net.on(VS.SNAP, (data, from) => {
-      if (!match || data?.m !== match.m) return;
-      // The host may pass on the last board of another player to someone who just (re)joined.
-      const id = data.relay && from === hostId() ? data.relay : from;
-      if (!player(id) || id === net.selfId) return;
-      if (decodeGrid(data.grid)) boards.set(id, { grid: data.grid, lines: whole(data.lines, 99999) });
-      if (net.isHost) hostReport(from, data);
-    }),
-    net.on(VS.GARBAGE, (data, from) => {
-      if (from === hostId() && match && data?.m === match.m) hooks.onGarbage(data);
-    }),
-    net.onPlayers((list) => {
-      for (const p of list) {
-        const was = connected.get(p.id);
-        connected.set(p.id, p.connected);
-        // Someone is back: give them the current state and whatever garbage they missed.
-        if (net.isHost && match && p.connected && was === false) {
-          publish(p.id);
-          resend(p.id);
-        }
-      }
-    }),
-  ];
-
-  function step(dt) {
-    if (!match) {
-      syncWait -= dt;
-      if (!net.isHost && syncWait <= 0) {
-        syncWait = 1;
-        net.send(VS.SYNC, { fresh: true });
-      }
-      return;
-    }
-    sinceSend += dt;
-    if (me() && ((dirty && sinceSend > 0.15) || sinceSend > 1.5)) report();
-    if (!net.isHost) return;
-
-    phaseTime += dt;
-    refreshWait += dt;
-    if (refreshWait >= VS_REFRESH_SEC) {
-      refreshWait = 0;
-      publish();
-      for (const p of match.players) if (p.id !== net.selfId) resend(p.id);
-    }
-    if (match.phase === 'gather') {
-      // Keep the line-up current until the countdown starts.
-      const next = roster();
-      if (next.map((p) => p.id).join() !== match.players.map((p) => p.id).join()) {
-        match.players = next;
-        for (const p of next) if (!recs.has(p.id)) recs.set(p.id, freshRecord());
-        publish();
-        hooks.onPhase();
-      }
-      const ready = next.every((p) => p.id === net.selfId || recs.get(p.id).ready);
-      if (next.length >= 2 && (ready || phaseTime > VS_GATHER_SEC)) setPhase('count');
-    } else if (match.phase === 'count') {
-      if (phaseTime >= VS_COUNT_SEC) setPhase('playing');
-    } else if (match.phase === 'playing') {
-      const present = new Map(net.players().map((p) => [p.id, p.connected]));
-      for (const p of match.players) {
-        if (!p.alive || p.id === net.selfId) continue;
-        const rec = recs.get(p.id);
-        rec.silent += dt;
-        rec.away = present.get(p.id) ? 0 : rec.away + dt;
-        if (!present.has(p.id) || rec.away > VS_AWAY_SEC || rec.silent > VS_SILENT_SEC) eliminate(p.id);
-      }
-    }
-  }
-
-  return {
-    get match() {
-      return match;
-    },
-    boards,
-    me,
-    newMatch,
-    report,
-    step,
-    changed() {
-      dirty = true;
-    },
-    destroy() {
-      for (const off of offs) off();
-    },
-  };
-}
-
-function buildLandscapeLayout() {
-  return {
-    portrait: false,
-    cell: 25,
-    wellX: 215,
-    wellY: 30,
-    hold: { x: 30, y: 30, w: 162, h: 122 },
-    pads: [
-      { id: 'ccw', x: 486, y: 398, w: 52, h: 38 },
-      { id: 'cw', x: 544, y: 398, w: 52, h: 38 },
-      { id: 'hold', x: 602, y: 398, w: 54, h: 38 },
-      { id: 'left', x: 486, y: 442, w: 52, h: 38 },
-      { id: 'down', x: 544, y: 442, w: 52, h: 38 },
-      { id: 'right', x: 602, y: 442, w: 54, h: 38 },
-      { id: 'drop', x: 486, y: 488, w: 170, h: 40 },
-    ],
-  };
-}
-
-// Phone: well in the middle, hold/stats left, preview right, two rows of thumb keys below.
-// `strip` reserves room above the well for the opponents' boards.
-function buildPortraitLayout(W, H, strip = 0) {
-  const bh = H >= 620 ? 56 : 50;
-  const gap = 6;
-  const padTop = H - (bh * 2 + gap) - 6;
-  const cell = Math.floor(Math.min((padTop - strip - 14) / VISIBLE_ROWS, 25));
-  const wellW = cell * COLS;
-  const wellX = Math.round((W - wellW) / 2);
-  const wellY = strip + Math.round((padTop - strip - cell * VISIBLE_ROWS) / 2);
-  const side = wellX - 9;
-  const quarter = (W - gap * 5) / 4;
-  const half = (W - gap * 3) / 2;
-  const row2 = padTop + bh + gap;
-  return {
-    portrait: true,
-    cell,
-    wellX,
-    wellY,
-    side,
-    hold: { x: 3, y: wellY - 4, w: side, h: 72 },
-    pads: [
-      { id: 'left', x: gap, y: padTop, w: quarter, h: bh },
-      { id: 'right', x: gap * 2 + quarter, y: padTop, w: quarter, h: bh },
-      { id: 'ccw', x: gap * 3 + quarter * 2, y: padTop, w: quarter, h: bh },
-      { id: 'cw', x: gap * 4 + quarter * 3, y: padTop, w: quarter, h: bh },
-      { id: 'down', x: gap, y: row2, w: half, h: bh },
-      { id: 'drop', x: gap * 2 + half, y: row2, w: half, h: bh },
-    ],
-  };
-}
-
-export function mountStapelwerk(container, { onScore = () => {}, getBest = () => 0, sound, net }) {
-  let canvas = null;
-  let ctx = null;
-  let W = 0;
-  let H = 0;
-  let L = null;
-  const touch = isTouch();
-
-  let grid = [];
-  let queue = [];
-  let active = null;
-  let pieceSerial = 0;
-  let holdType = null;
-  let holdUsed = false;
-
-  let score = 0;
-  let lines = 0;
-  let level = 1;
-  let combo = -1;
-  let b2b = false;
-
-  let phase = 'ready'; // 'ready' | 'playing' | 'over'; online also 'wait' | 'count'
+  let screen = 'start'; // start | map | settings | play | end
+  let mode = net ? 'online' : save.mode;
+  let phase = 'menu'; // menu | wait | count | playing | over
+  let field = null;
+  let level = null;
+  let levelIndex = -1;
+  let rivals = []; // duel: { name, color, field, style, next, sent }
+  let turn = 0;
+  let countdown = 0;
   let overTime = 0;
-  let clock = 0;
-  let gravAcc = 0;
-
-  // Held inputs, keyed by source (physical key or pointer) so one release never cancels another.
-  const held = { left: new Set(), right: new Set(), down: new Set() };
-  let horizDir = 0; // -1, 0, 1
-  let horizTouch = false;
-  let dasTimer = 0;
-  let arrTimer = 0;
-  let shiftSolo = false;
-  const padPointers = new Map(); // pointerId -> pad id
-  let gesture = null;
-
+  let outcome = null;
+  let riseTimer = 0;
+  let history = [];
+  let undos = 3;
+  let tips = null; // targets of the stored solution
+  let tipStep = 0;
+  let hinted = false;
+  let goodSpins = 0;
   let paused = false;
   let destroyed = false;
-
-  // Juice effects
-  let beamFlashes = [];
-  let particles = [];
-  let callout = null; // { text, sub, color, life }
-  let clearFx = null; // { rows, shift, t }
-  let shakeY = 0;
-  let hoverPad = null;
-
-  let rafId = 0;
+  let acc = 0;
   let lastTime = 0;
+  let shown = {};
+  let messageTimer = 0;
+  let armed = 0;
+  let mood = '';
+  let demoNext = 0;
+  let demoGoal = null;
+  let demoEvents = null;
 
-  // Online versus (all unused offline)
+  // Online
   let vs = null;
-  let random = Math.random;
-  let drawn = 0; // pieces taken from the shared sequence
-  let pending = []; // incoming garbage: { n, hole }
-  let garbageSeq = 0;
-  let attackTotal = 0;
-  let dead = false;
-  let countdown = 0;
-  let matchTime = 0;
-  let resultTime = 0;
   let resultShown = false;
+  let resultTime = 0;
+  let reportNext = false;
   let ticker = null;
   let tickTimer = 0;
   let tickUrl = '';
 
-  function takePiece() {
-    drawn++;
-    return queue.shift();
-  }
+  const timers = new Set();
+  const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); if (!destroyed) fn(); }, ms); timers.add(t); };
+  const tune = () => ({ das: set.das / 1000, arr: set.arr / 1000, soft: set.soft / 1000 });
 
-  function refillBag() {
-    while (queue.length < 7) {
-      const bag = [...BAG_KEYS];
-      for (let i = bag.length - 1; i > 0; i--) {
-        const j = Math.floor(random() * (i + 1));
-        [bag[i], bag[j]] = [bag[j], bag[i]];
-      }
-      queue.push(...bag);
+  /* ---- Layout ---- */
+
+  const padsOn = () => touch && set.pads;
+  function layout() {
+    if (destroyed || !root.clientWidth) return;
+    const w = root.clientWidth > root.clientHeight * 0.95;
+    const low = w && root.clientHeight < 480;
+    root.classList.toggle('wide', w);
+    root.classList.toggle('low', low);
+    const playing = screen === 'play' || (screen === 'end' && Boolean(vs));
+    const rivalN = rivalList().length;
+    if (playing) {
+      const pads = padsOn();
+      el.pads.style.display = pads ? '' : 'none';
+      const top = rivalN ? 84 : level ? 60 : 12;
+      const sideR = rivalN ? (rivalN > 3 && !low ? 230 : 124) : 0;
+      view.setView(w, w ? { l: Math.max(low && pads ? 168 : 16, sideR && !low ? 16 : 0), r: Math.max(low && pads ? 168 : 16, low ? 0 : sideR + 10), t: level ? (low ? 8 : 14) : 8, b: 8 } : { l: 3, r: 3, t: top, b: pads ? 130 : 14 }, 'play');
+    } else {
+      const panel = ui.querySelector('.panel');
+      const title = ui.querySelector('.title');
+      const top = title ? title.offsetTop + title.offsetHeight + 8 : 12;
+      const h = panel?.offsetHeight || 0;
+      const room = root.clientHeight - h - top - 14;
+      view.setView(w, w ? { l: 10, r: (panel?.offsetWidth || 0) + 40, t: top, b: 10 } : { l: 6, r: 6, t: room > 160 ? top : 8, b: room > 160 ? h + 22 : 40 }, 'start');
+    }
+    place();
+  }
+  function place() {
+    const f = view.frame();
+    const k = view.wide ? { x: 7.35, top: 17.6, cap: 19.35 } : { x: 6.62, top: 17.9, cap: 19.25 };
+    const at = (x, y) => view.project(x + 4.5, ROWS - 1 - y);
+    const [hx, hy] = at(-k.x, k.top);
+    const [, cy] = at(-k.x, k.cap);
+    const [nx] = at(k.x, k.top);
+    const half = Math.min(f.cell * (view.wide ? 1.75 : 1.3), 70);
+    Object.assign(el.capHold.style, { left: `${hx}px`, top: `${cy - 10}px` });
+    Object.assign(el.capNext.style, { left: `${nx}px`, top: `${cy - 10}px` });
+    Object.assign(el.hold.style, { left: `${hx}px`, top: `${hy - Math.max(24, half * 0.75)}px`, width: `${Math.max(48, half * 2)}px`, height: `${Math.max(48, half * 1.5)}px` });
+    Object.assign(el.stats.style, { left: `${hx}px`, top: `${hy + Math.max(24, half * 0.75) + 12}px` });
+    Object.assign(el.message.style, { left: `${(f.l + f.r) / 2}px`, top: `${f.t + (f.b - f.t) * 0.36}px` });
+    Object.assign(el.warn.style, { left: `${(f.l + f.r) / 2}px`, top: `${f.b - f.cell * 1.7}px` });
+    const wide = view.wide;
+    const low = root.classList.contains('low');
+    if (wide) {
+      Object.assign(el.rivals.style, { left: 'auto', right: low ? '8px' : '10px', top: low ? '4px' : '12px' });
+      Object.assign(el.goal.style, { left: `${low ? 84 : Math.max(120, (f.l - 5 * f.cell) / 2)}px`, top: low ? '6px' : '14px' });
+      Object.assign(el.tools.style, { left: 'auto', right: '8px', top: '8px' });
+    } else {
+      Object.assign(el.rivals.style, { left: '4px', right: '4px', top: '4px' });
+      Object.assign(el.goal.style, { left: level && !level.rise && !level.level ? 'calc(50% - 78px)' : '50%', top: '7px' });
+      Object.assign(el.tools.style, { left: 'auto', right: '6px', top: '6px' });
     }
   }
 
-  function collides(type, rot, px, py) {
-    const cells = PIECES[type].states[rot];
-    for (let i = 0; i < 4; i++) {
-      const cx = px + cells[i][0];
-      const cy = py + cells[i][1];
-      if (cx < 0 || cx >= COLS || cy >= ROWS) return true;
-      if (cy >= 0 && grid[cy][cx]) return true;
+  /* ---- Sound: soft plastic clicks, rows climb the scale ---- */
+
+  const note = (n) => 294 * 2 ** (([0, 2, 4, 7, 9][n % 5] + 12 * Math.floor(n / 5)) / 12);
+  const bell = (f, v = 0.07, d = 0.22) => { sound.tone(f, d, 'triangle', v); sound.tone(f * 2, d * 0.5, 'sine', v * 0.5); };
+
+  function hear(kind, data) {
+    if (kind === 'move') sound.tone(480, 0.022, 'triangle', 0.035, 420);
+    else if (kind === 'turn') sound.tone(620, 0.035, 'triangle', 0.05, 780);
+    else if (kind === 'hold') sound.card();
+    else if (kind === 'drop') { sound.tone(150, 0.08, 'triangle', 0.13, 80); sound.noise(0.035, 0.05, 700); }
+    else if (kind === 'clear') {
+      if (!data.n) { sound.tone(230, 0.045, 'triangle', 0.07, 170); if (data.spin) bell(660); return; }
+      const base = Math.min(14, data.combo * 2 + data.n);
+      for (let i = 0; i <= data.n; i++) later(i * 55, () => bell(note(base + i), 0.06));
+      if (data.n === 4 || data.spin || data.empty) later(260, () => { bell(note(base + 7), 0.08, 0.4); sound.noise(0.2, 0.06, 4800); });
     }
-    return false;
   }
 
-  function isGrounded() {
-    return collides(active.type, active.rot, active.x, active.y + 1);
+  /* ---- Field events ---- */
+
+  function onField(kind, data) {
+    if (screen !== 'play' || !field) return;
+    hear(kind, data);
+    if (kind === 'score' && (mode === 'marathon' || vs)) onScore(field.score);
+    else if (kind === 'drop') view.dropped(data);
+    else if (kind === 'lock') { view.locked(data); followTip(data); }
+    else if (kind === 'clear') onClear(data);
+    else if (kind === 'garbage') { view.garbage(); sound.tone(95, 0.2, 'square', 0.07, 60); figure.pose('shock', 0.9); }
+    else if (kind === 'attack') sendAttack(data);
+    else if (kind === 'spawn') {
+      if (level?.q) history.push(structuredClone(pickState()));
+      if (vs) { if (reportNext) vs.report(); else vs.changed(); reportNext = false; }
+    } else if (kind === 'empty') { if (!outcome) finish(false, 'Alle Steine sind verbaut'); }
+    else if (kind === 'over') onTopOut();
   }
 
-  function endGame() {
+  function onClear(e) {
+    if (e.n) view.cleared(e);
+    if (vs) reportNext = e.n > 0;
+    if (e.spin === 2 && e.n >= (level?.goal.min || 1)) goodSpins++;
+    const words = [];
+    if (e.empty) words.push('Alles leer!');
+    else if (e.spin) words.push(`${e.spin === 1 ? 'Kleiner ' : ''}T-Dreher${['', '', ' doppelt', ' dreifach'][e.n]}!`);
+    else if (e.n > 1) words.push(['', '', 'Doppelt!', 'Dreifach!', 'Vierfach!'][e.n]);
+    const sub = [];
+    if (e.combo > 0) sub.push(`Serie ×${e.combo}`);
+    if (e.b2b) sub.push('Hintereinander');
+    if (e.blocked) sub.push(`${e.blocked} abgewehrt`);
+    if (e.levelUp) sub.push(`Stufe ${field.level}`);
+    if (words.length || sub.length) {
+      const [x, y] = view.project(4.5, clamp((e.rows[0] ?? e.piece.y) - 1, HIDDEN_ROWS + 3, ROWS - 3));
+      pop(`${words[0] || sub.shift()}${sub.length ? `<small>${sub.join(', ')}</small>` : ''}`, x, y, e.n > 2 || e.spin || e.empty);
+    }
+    if (e.n) figure.pose('cheer', 0.5 + e.n * 0.25);
+    if (e.empty) view.party();
+    if (mode === 'sprint' && field.lines >= 40) finish(true);
+    if (level && goalMet()) finish(true);
+  }
+
+  function onTopOut() {
+    if (vs) {
+      phase = 'over';
+      releaseAll();
+      sound.gameover();
+      figure.pose('sad');
+      vs.report();
+      drawHud();
+      return;
+    }
+    finish(false, 'Oben angestoßen');
+  }
+
+  /* ---- Tasks ---- */
+
+  const starsLeft = () => field.grid.reduce((s, row) => s + row.filter((v) => v & STAR).length, 0);
+  const cellsLeft = () => field.grid.reduce((s, row) => s + row.filter(Boolean).length, 0);
+  function goalInfo() {
+    const g = level.goal;
+    if (g.star) return ['stern', `${starsLeft()}`, 'Sternsteine'];
+    if (g.empty) return ['plan', `${cellsLeft()}`, 'Felder'];
+    if (g.quad) return ['reihe', `${Math.max(0, g.quad - field.quads)}`, g.quad - field.quads === 1 ? 'Vierfach' : 'mal vierfach'];
+    if (g.combo) return ['blitz', `${Math.max(0, field.combo)}/${g.combo}`, 'Serie'];
+    if (g.spin) return ['drehR', `${Math.max(0, g.spin - goodSpins)}`, 'T-Dreher doppelt'];
+    return ['reihe', `${Math.max(0, g.lines - field.lines)}`, 'Reihen'];
+  }
+  const goalMet = () => {
+    const g = level.goal;
+    return g.star ? !starsLeft() : g.empty ? !cellsLeft() : g.quad ? field.quads >= g.quad : g.combo ? field.bestCombo >= g.combo : g.spin ? goodSpins >= g.spin : field.lines >= g.lines;
+  };
+  const taskText = (l) => {
+    const g = l.goal;
+    if (g.star) return 'Räum alle Steine mit Stern ab';
+    if (g.empty) return 'Räum das ganze Feld leer';
+    if (g.quad) return g.quad === 1 ? 'Räum vier Reihen auf einmal' : 'Räum zweimal vier Reihen auf einmal';
+    if (g.combo) return `Räum mit ${g.combo + 1} Steinen nacheinander Reihen ab`;
+    if (g.spin) return 'Dreh das T unter den Überhang und räum zwei Reihen';
+    return `Räum ${g.lines} Reihen${l.rise ? ', von unten wächst Müll nach' : ''}${l.blind ? ' ohne Schatten' : ''}`;
+  };
+  const STATE = ['grid', 'queue', 'active', 'hold', 'holdUsed', 'drawn', 'placed', 'score', 'lines', 'combo', 'b2b', 'stars', 'spins', 'quads', 'bestCombo'];
+  const pickState = () => ({ ...Object.fromEntries(STATE.map((k) => [k, field[k]])), goodSpins, tipStep });
+
+  function undo() {
+    if (!level?.q || undos <= 0) return;
+    // The last snapshot belongs to the piece in play, unless the pieces ran out.
+    if (field.active && history.length < 2) return;
+    if (field.active) history.pop();
+    const h = structuredClone(history.at(-1));
+    if (!h) return;
+    goodSpins = h.goodSpins;
+    tipStep = h.tipStep;
+    delete h.goodSpins;
+    delete h.tipStep;
+    Object.assign(field, h, { done: false, dead: false, serial: field.serial + 1 });
+    undos--;
+    outcome = null;
+    phase = 'playing';
+    figure.pose('idle');
+    view.reset();
+    sound.card();
+    if (screen !== 'play') show('play');
+    drawHud(true);
+  }
+
+  // The stored solution as landing places, played on a hidden field.
+  function readSolution(l) {
+    const out = [];
+    let landed = null;
+    const f = createField({ queue: [...l.q] }, (k, d) => { if (k === 'lock') landed = d; });
+    f.grid = parseField(l.f);
+    f.spawn();
+    for (const word of l.sol.split(' ')) {
+      for (const ch of word) ({ l: () => f.shift(-1), r: () => f.shift(1), c: () => f.turn(1), z: () => f.turn(-1), d: () => f.step1(), h: () => f.swap(), D: () => f.drop() })[ch]();
+      out.push(landed);
+    }
+    return out;
+  }
+  const spotKey = (p) => PIECES[p.type].states[p.rot].map(([x, y]) => (p.y + y) * COLS + p.x + x).sort((a, b) => a - b).join();
+  function followTip(p) {
+    if (!tips) return;
+    if (tips[tipStep] && tips[tipStep].type === p.type && spotKey(tips[tipStep]) === spotKey(p)) tipStep++;
+    else tips = null;
+  }
+
+  /* ---- Starting and ending ---- */
+
+  function fresh(options) {
+    releaseAll();
+    outcome = null;
+    overTime = 0;
+    acc = 0;
+    goodSpins = 0;
+    history = [];
+    undos = 3;
+    tips = null;
+    tipStep = 0;
+    hinted = false;
+    rivals = [];
+    riseTimer = 0;
+    mood = '';
+    shown = {};
+    view.reset();
+    figure.pose('idle');
+    field = createField({ tune: tune(), ...options }, onField);
+  }
+
+  function begin(wait = 0) {
+    show('play');
+    field.spawn();
+    phase = wait ? 'count' : 'playing';
+    countdown = wait;
+    if (!wait) say('', 0);
+  }
+
+  function startMode(next, option) {
+    level = null;
+    levelIndex = -1;
+    mode = next;
+    if (next === 'marathon') {
+      fresh({ startLevel: save.level });
+      onScore(0);
+      begin();
+      if (!touch) say(`<small>Pfeile schieben und drehen<br>Leertaste fällt, C hält</small>`, 3);
+    } else if (next === 'sprint') {
+      fresh({});
+      begin(1.8);
+    } else if (next === 'duell') {
+      save.rival = option;
+      write();
+      fresh({ versus: true, byTime: VS_LEVEL_SEC });
+      const r = RIVALS[option];
+      const names = r.third ? ['Eins', 'Zwei', 'Drei'] : r.twin ? ['Kante', 'Ecke'] : [r.name];
+      rivals = names.map((name, i) => ({ name, style: r, color: r.color, alive: true, sent: 0, next: 0.6 + i * 0.3, field: createField({ versus: true, byTime: VS_LEVEL_SEC }) }));
+      rivals.forEach((x) => x.field.spawn());
+      begin(1.8);
+    } else if (next === 'aufgaben') {
+      startLevel(option);
+    }
+  }
+
+  function startLevel(i, withTip = false) {
+    mode = 'aufgaben';
+    levelIndex = i;
+    level = LEVELS[i];
+    fresh({ queue: level.q ? [...level.q] : null, startLevel: level.level || 1, versus: Boolean(level.rise) });
+    if (level.f) field.grid = parseField(level.f);
+    if (withTip) { tips = readSolution(level); hinted = true; }
+    riseTimer = level.rise || 0;
+    begin(level.q ? 0 : 1.8);
+    say(`${esc(level.n)}<small>${withTip ? 'Setz die Steine auf die weißen Felder. Das gibt höchstens einen Stern' : taskText(level)}</small>`, 2.8);
+  }
+
+  const starsFor = () => {
+    if (hinted) return 1;
+    if (!level.q) return field.placed <= level.goal.lines * 2.7 ? 3 : field.placed <= level.goal.lines * 3.4 ? 2 : 1;
+    if (level.q.length === level.best) return undos === 3 && field.time < level.best * 9 ? 3 : undos >= 2 || field.time < level.best * 20 ? 2 : 1;
+    return field.placed <= level.best ? 3 : field.placed <= level.best + 1 ? 2 : 1;
+  };
+  const starRule = () => (!level.q ? `höchstens ${Math.floor(level.goal.lines * 2.7)} Steine` : level.q.length === level.best ? `unter ${level.best * 9} Sekunden, ohne Zurück` : `höchstens ${level.best} Steine`);
+
+  function finish(won, why = '') {
+    if (outcome) return;
+    outcome = { won, why };
     phase = 'over';
     overTime = 0;
+    field.done = true;
     releaseAll();
-    sound.gameover();
-    if (vs) {
-      dead = true;
-      vs.report();
+    if (won) {
+      figure.pose('cheer');
+      view.party();
+      [0, 2, 4, 5, 7, 9].forEach((s, i) => later(250 + i * 90, () => bell(note(s + 3), 0.07)));
+    } else { figure.pose('sad'); sound.gameover(); }
+    if (mode === 'marathon') {
+      outcome.record = field.score > save.best;
+      save.best = Math.max(save.best, field.score);
+    } else if (mode === 'sprint' && won) {
+      outcome.record = !save.sprint || field.time < save.sprint;
+      if (outcome.record) save.sprint = field.time;
+    } else if (mode === 'duell' && won) save.beaten = Math.max(save.beaten, save.rival + 1);
+    else if (level && won) {
+      outcome.stars = starsFor();
+      save.stars[levelIndex] = Math.max(save.stars[levelIndex] || 0, outcome.stars);
     }
+    write();
+    drawHud(true);
   }
 
-  function spawnPiece(fromType = null) {
-    refillBag();
-    const type = fromType || takePiece();
-    refillBag();
-    pieceSerial++;
-    // Spawn fully inside the visible well; move up only if the stack is in the way, else block out.
-    const top = type === 'I' ? HIDDEN_ROWS - 1 : HIDDEN_ROWS;
-    const spawnY = [top, top - 1, top - 2].find((row) => !collides(type, 0, SPAWN_X, row));
-    const y = spawnY ?? top;
-    active = {
-      type,
-      rot: 0,
-      x: SPAWN_X,
-      y,
-      lowestY: y,
-      lockTimer: 0,
-      lockResets: 0,
-      touched: false,
-      lastWasRot: false,
-      lastKickIdx: 0,
+  /* ---- Duel against the machine ---- */
+
+  function sendAttack(n) {
+    if (vs) {
+      const alive = rivalList().filter((r) => r.alive);
+      shot(null, alive.length === 1 ? alive[0].id : 'all', n, true);
+      return;
+    }
+    if (!rivals.length) return;
+    const list = rivals.filter((r) => r.alive);
+    if (!list.length) return;
+    const t = list[turn++ % list.length];
+    t.field.pending.push({ n, hole: Math.floor(Math.random() * COLS) });
+    shot(null, rivals.indexOf(t), n, true);
+  }
+  function stepRivals(dt) {
+    rivals.forEach((r, i) => {
+      if (!r.alive || r.field.done) return;
+      r.field.time += dt;
+      r.next -= dt;
+      if (r.next > 0) return;
+      r.next += (1 / r.style.pace) * (0.75 + Math.random() * 0.5);
+      playOne(r.field, r.style);
+      if (r.field.attackTotal > r.sent) {
+        const n = r.field.attackTotal - r.sent;
+        r.sent = r.field.attackTotal;
+        const targets = [field, ...rivals.filter((o) => o !== r && o.alive).map((o) => o.field)];
+        const target = targets[turn++ % targets.length];
+        target.pending.push({ n, hole: Math.floor(Math.random() * COLS) });
+        if (target === field) { shot(i, null, n, false); sound.tone(220, 0.16, 'square', 0.05, 150); } else shot(i, rivals.findIndex((o) => o.field === target), n, false);
+      }
+      if (r.field.done) {
+        r.alive = false;
+        sound.powerup();
+        pop(`${esc(r.name)} ist raus!`, ...view.project(4.5, 9), true);
+        if (rivals.every((o) => !o.alive)) finish(true);
+      }
+      drawRivals();
+    });
+  }
+
+  const quoted = (v) => String(v).replace(/["\\]/g, '\\$&');
+  /** A block with a number flies from one field to the other, so everybody sees who hit whom. null is the own field. */
+  function shot(from, to, n, mine) {
+    const own = () => { const f = view.frame(); return [(f.l + f.r) / 2, f.b - (f.b - f.t) * 0.3]; };
+    const box = root.getBoundingClientRect();
+    const spot = (id) => {
+      const node = id === 'all' ? el.rivals : el.rivals.querySelector(`[data-id="${quoted(id)}"]`);
+      if (id === null || !node) return own();
+      const r = node.getBoundingClientRect();
+      return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
     };
-    gravAcc = 0;
-    if (spawnY === undefined) endGame();
+    const [x0, y0] = spot(from);
+    const [x1, y1] = spot(to);
+    const arrive = () => { const node = to !== null && el.rivals.querySelector(`[data-id="${quoted(to)}"]`); if (node) { node.classList.remove('hit'); void node.offsetWidth; node.classList.add('hit'); } };
+    if (calm()) { arrive(); return; }
+    const d = document.createElement('div');
+    d.className = `shot${mine ? ' mine' : ''}`;
+    d.textContent = n;
+    hud.appendChild(d);
+    const mx = (x0 + x1) / 2;
+    const my = Math.min(y0, y1) - 60;
+    const run = d.animate([
+      { transform: `translate(${x0}px,${y0}px) scale(.4)` },
+      { transform: `translate(${mx}px,${my}px) scale(${1 + Math.min(1, n * 0.1)}) rotate(160deg)`, offset: 0.5 },
+      { transform: `translate(${x1}px,${y1}px) scale(.8) rotate(360deg)` },
+    ], { duration: 520, easing: 'ease-in-out' });
+    run.onfinish = run.oncancel = () => { d.remove(); if (!destroyed) arrive(); };
   }
 
-  function getGhostY() {
-    if (!active) return 0;
-    let gy = active.y;
-    while (!collides(active.type, active.rot, active.x, gy + 1)) gy++;
-    return gy;
-  }
+  /* ---- Online ---- */
 
-  // Extended placement: a move or turn after touchdown restarts the lock delay, 15 times at most.
-  function registerMove() {
-    if (!active.touched) return;
-    active.lockResets++;
-    if (active.lockResets <= MAX_LOCK_RESETS) active.lockTimer = 0;
-  }
-
-  function registerNewDepth() {
-    if (active.y <= active.lowestY) return false;
-    active.lowestY = active.y;
-    active.lockResets = 0;
-    active.lockTimer = 0;
-    active.touched = false;
-    return true;
-  }
-
-  const canAct = () => active && !paused && phase === 'playing';
-
-  function moveHoriz(dx) {
-    if (!canAct()) return false;
-    if (collides(active.type, active.rot, active.x + dx, active.y)) return false;
-    active.x += dx;
-    active.lastWasRot = false;
-    registerMove();
-    sound.tone(520, 0.022, 'triangle', 0.035, 460);
-    return true;
-  }
-
-  function rotate(dir) {
-    if (!canAct()) return false;
-    const oldRot = active.rot;
-    const newRot = (oldRot + dir + 4) % 4;
-    if (active.type === 'O') {
-      sound.click();
-      return true;
-    }
-    const key = `${oldRot}>${newRot}`;
-    const kicks = active.type === 'I' ? I_KICKS[key] : JLSTZ_KICKS[key];
-    for (let i = 0; i < kicks.length; i++) {
-      const [kx, ky] = kicks[i];
-      if (!collides(active.type, newRot, active.x + kx, active.y + ky)) {
-        active.x += kx;
-        active.y += ky;
-        active.rot = newRot;
-        active.lastWasRot = true;
-        active.lastKickIdx = i;
-        if (!registerNewDepth()) registerMove();
-        sound.click();
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function triggerHold() {
-    if (!canAct() || holdUsed) return;
-    const curr = active.type;
-    holdUsed = true;
-    sound.card();
-    const prev = holdType;
-    holdType = curr;
-    spawnPiece(prev);
-    vs?.changed();
-  }
-
-  function detectTSpin() {
-    if (!active || active.type !== 'T' || !active.lastWasRot) return { tspin: false, mini: false };
-    const cx = active.x + 1;
-    const cy = active.y + 1;
-    const corners = [
-      [cx - 1, cy - 1], // TL (0)
-      [cx + 1, cy - 1], // TR (1)
-      [cx + 1, cy + 1], // BR (2)
-      [cx - 1, cy + 1], // BL (3)
-    ];
-    const filled = corners.map(([x, y]) => x < 0 || x >= COLS || y >= ROWS || (y >= 0 && Boolean(grid[y][x])));
-    if (filled.filter(Boolean).length < 3) return { tspin: false, mini: false };
-
-    // Front 2 corners for rotation states 0(up), 1(right), 2(down), 3(left)
-    const frontPairs = [[0, 1], [1, 2], [2, 3], [3, 0]];
-    const [fA, fB] = frontPairs[active.rot];
-    const isFull = (filled[fA] && filled[fB]) || active.lastKickIdx === 4;
-    return { tspin: isFull, mini: !isFull };
-  }
-
-  function spawnRowParticles(rowIdx) {
-    const { cell, wellX, wellY } = L;
-    const py = wellY + (rowIdx - HIDDEN_ROWS) * cell + cell / 2;
-    if (py < wellY) return;
-    for (let c = 0; c < COLS; c++) {
-      const col = grid[rowIdx][c] || '#56c2f0';
-      const px = wellX + c * cell + cell / 2;
-      for (let k = 0; k < 2; k++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 50 + Math.random() * 130;
-        particles.push({
-          x: px,
-          y: py,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 45,
-          size: 3 + Math.random() * 3,
-          color: col,
-          life: 0.35 + Math.random() * 0.25,
-          maxLife: 0.6,
-        });
-      }
-    }
-  }
-
-  function addScore(pts) {
-    if (pts <= 0) return;
-    score += pts;
-    onScore(score);
-  }
-
-  function lockActivePiece() {
-    if (!active) return;
-    const { tspin, mini } = detectTSpin();
-    const cells = PIECES[active.type].states[active.rot];
-    const color = PIECES[active.type].color;
-
-    let allAboveTop = true;
-    for (let i = 0; i < 4; i++) {
-      const cx = active.x + cells[i][0];
-      const cy = active.y + cells[i][1];
-      if (cy >= HIDDEN_ROWS) allAboveTop = false;
-      if (cy >= 0 && cy < ROWS && cx >= 0 && cx < COLS) grid[cy][cx] = color;
-    }
-    clearFx = null;
-
-    if (allAboveTop) {
-      endGame();
-      return;
-    }
-
-    const clearedRows = [];
-    for (let r = 0; r < ROWS; r++) {
-      if (grid[r].every(Boolean)) clearedRows.push(r);
-    }
-
-    const n = clearedRows.length;
-    const scoreLevel = level; // points use the level the lines were cleared on
-    let pts = 0;
-    let label = '';
-    const subs = [];
-    let difficult = false;
-    let attack = 0;
-    let sent = '';
-
-    if (n > 0) {
-      for (const r of clearedRows) spawnRowParticles(r);
-
-      // How far each surviving row drops, for the collapse animation.
-      const shift = Array(ROWS).fill(0);
-      for (let old = 0; old < ROWS; old++) {
-        if (clearedRows.includes(old)) continue;
-        const drop = clearedRows.filter((r) => r > old).length;
-        if (old + drop < ROWS) shift[old + drop] = drop;
-      }
-      clearFx = { rows: clearedRows, shift, t: 0 };
-
-      for (const r of clearedRows) {
-        grid.splice(r, 1);
-        grid.unshift(Array(COLS).fill(null));
-      }
-
-      combo++;
-      lines += n;
-      level = levelFor();
-      attack = (tspin ? [0, 2, 4, 6] : mini ? [0, 0, 1] : [0, 0, 1, 2, 4])[n] || 0;
-
-      if (tspin) {
-        pts = ([400, 800, 1200, 1600][n] || 1600) * scoreLevel;
-        label = ['', 'T-DREHER EINFACH', 'T-DREHER DOPPEL', 'T-DREHER DREIFACH'][n];
-        difficult = true;
-      } else if (mini) {
-        pts = ([100, 200, 400][n] || 400) * scoreLevel;
-        label = n === 2 ? 'KLEINER T-DREHER DOPPEL' : 'KLEINER T-DREHER';
-        difficult = true;
-      } else {
-        pts = ([0, 100, 300, 500, 800][n] || 800) * scoreLevel;
-        label = ['', 'REIHE', 'DOPPEL', 'DREIFACH', 'VIERFACH'][n];
-        difficult = n === 4;
-      }
-
-      const wasB2b = difficult && b2b;
-      attack += COMBO_ATTACK[Math.min(combo, COMBO_ATTACK.length - 1)];
-      if (wasB2b) {
-        attack += 1;
-        pts = Math.round(pts * 1.5);
-        subs.push('BACK-TO-BACK');
-      }
-      b2b = difficult;
-
-      if (combo > 0) {
-        pts += 50 * combo * scoreLevel;
-        subs.push(`SERIE ×${combo}`);
-      }
-
-      if (grid.every((row) => row.every((v) => !v))) {
-        pts += (wasB2b && n === 4 ? 3200 : [0, 800, 1200, 1800, 2000][n] || 2000) * scoreLevel;
-        label = 'ALLES GERÄUMT';
-        attack += 6;
-        sound.powerup();
-      } else {
-        sound.clearLine(Math.max(1, combo + n));
-      }
-      if (level > scoreLevel) {
-        subs.push(`STUFE ${level}`);
-        sound.powerup();
-      }
-    } else {
-      combo = -1;
-      if (tspin) {
-        pts = 400 * scoreLevel;
-        label = 'T-DREHER';
-        sound.score();
-      } else if (mini) {
-        pts = 100 * scoreLevel;
-        label = 'KLEINER T-DREHER';
-        sound.score();
-      } else {
-        sound.place();
-      }
-    }
-
-    addScore(pts);
-    if (vs) {
-      // Own attack first cancels what is incoming; the rest goes to a rival.
-      while (attack > 0 && pending.length) {
-        const used = Math.min(attack, pending[0].n);
-        attack -= used;
-        pending[0].n -= used;
-        if (!pending[0].n) pending.shift();
-      }
-      if (attack > 0) {
-        attackTotal += attack;
-        sent = `${attack} ${attack === 1 ? 'REIHE' : 'REIHEN'} GESENDET`;
-      }
-    }
-    if (label) {
-      callout = {
-        text: label,
-        sub: [`+${pts.toLocaleString('de-DE')}`, ...subs].join(' · '),
-        color: difficult ? '#c084fc' : '#56c2f0',
-        sent,
-        life: 1.35,
-      };
-    }
-
-    holdUsed = false;
-    if (vs && n === 0 && !raiseGarbage()) {
-      endGame();
-      return;
-    }
-    spawnPiece();
-    if (vs && phase !== 'over') {
-      if (n > 0) vs.report();
-      else vs.changed();
-    }
-  }
-
-  // Pushes waiting garbage rows in from below. False if the stack left the field.
-  function raiseGarbage() {
-    let room = VS_MAX_GARBAGE_PER_LOCK;
-    let fits = true;
-    while (room > 0 && pending.length) {
-      const next = pending[0];
-      const rows = Math.min(room, next.n);
-      for (let i = 0; i < rows; i++) {
-        if (grid.shift().some(Boolean)) fits = false;
-        grid.push(Array.from({ length: COLS }, (_, c) => (c === next.hole ? null : GARBAGE_COLOR)));
-      }
-      room -= rows;
-      next.n -= rows;
-      if (!next.n) pending.shift();
-    }
-    if (room < VS_MAX_GARBAGE_PER_LOCK) {
-      clearFx = null;
-      shakeY = 4;
-    }
-    return fits;
-  }
-
-  function levelFor() {
-    const byLines = Math.floor(lines / 10) + 1;
-    const byTime = vs ? Math.floor(matchTime / VS_LEVEL_SEC) + 1 : 1;
-    return Math.min(20, Math.max(byLines, byTime));
-  }
-
-  function hardDrop() {
-    if (!canAct()) return;
-    const { cell, wellX, wellY } = L;
-    const gy = getGhostY();
-    const dist = Math.max(0, gy - active.y);
-
-    const cells = PIECES[active.type].states[active.rot];
-    const xs = cells.map(([x]) => active.x + x);
-    const minC = Math.min(...xs);
-    const maxC = Math.max(...xs);
-    const minR = Math.min(...cells.map(([, y]) => active.y + y));
-    const maxR = Math.max(...cells.map(([, y]) => gy + y));
-    const beamTop = Math.max(wellY, wellY + (minR - HIDDEN_ROWS) * cell);
-    const beamBot = Math.min(wellY + VISIBLE_ROWS * cell, wellY + (maxR - HIDDEN_ROWS + 1) * cell);
-    if (beamBot > beamTop) {
-      beamFlashes.push({
-        x: wellX + minC * cell,
-        topY: beamTop,
-        botY: beamBot,
-        w: (maxC - minC + 1) * cell,
-        color: PIECES[active.type].color,
-        life: 0.18,
-      });
-    }
-
-    active.y = gy;
-    if (dist > 0) {
-      active.lastWasRot = false; // falling is a move, so no T-spin credit
-      addScore(dist * 2);
-    }
-    shakeY = 2.5;
-    lockActivePiece();
-  }
-
-  function stepDown(isSoft) {
-    if (!active || isGrounded()) return false;
-    active.y++;
-    active.lastWasRot = false;
-    registerNewDepth();
-    if (isSoft) addScore(1);
-    return true;
-  }
-
-  // ---- Held inputs -------------------------------------------------------
-
-  function press(dir, source, fromTouch = false) {
-    if (held[dir].has(source)) return;
-    held[dir].add(source);
-    if (dir === 'down') {
-      if (canAct()) {
-        gravAcc = 0;
-        stepDown(true);
-      }
-      return;
-    }
-    horizDir = dir === 'left' ? -1 : 1;
-    horizTouch = fromTouch;
-    dasTimer = 0;
-    arrTimer = 0;
-    moveHoriz(horizDir);
-  }
-
-  function release(source) {
-    held.left.delete(source);
-    held.right.delete(source);
-    held.down.delete(source);
-    const still = (horizDir === -1 && held.left.size) || (horizDir === 1 && held.right.size);
-    if (!still) {
-      const next = held.left.size ? -1 : held.right.size ? 1 : 0;
-      if (next !== horizDir) {
-        horizDir = next;
-        dasTimer = 0;
-        arrTimer = 0;
-      }
-    }
-  }
-
-  function releaseAll() {
-    held.left.clear();
-    held.right.clear();
-    held.down.clear();
-    horizDir = 0;
-    dasTimer = 0;
-    arrTimer = 0;
-    shiftSolo = false;
-    padPointers.clear();
-    gesture = null;
-  }
-
-  function start() {
-    if (phase !== 'ready') return;
-    phase = 'playing';
-    gravAcc = 0;
-    sound.click();
-  }
-
-  function setupCanvas() {
-    const portrait = isPortrait(container);
-    const nextW = portrait ? 360 : net ? 880 : 680;
-    const nextH = portrait
-      ? Math.max(560, Math.min(780, Math.round((360 * container.clientHeight) / Math.max(1, container.clientWidth))))
-      : 560;
-    const oppCell = nextH >= 700 ? 4 : 3;
-    const strip = net && portrait ? oppCell * VISIBLE_ROWS + 22 : 0;
-    const layout = portrait ? { ...buildPortraitLayout(nextW, nextH, strip), oppCell } : buildLandscapeLayout();
-    if (canvas && nextW === W && nextH === H) {
-      L = layout;
-      return;
-    }
-    removeCanvas();
-    W = nextW;
-    H = nextH;
-    L = layout;
-    ({ canvas, ctx } = createHiDPICanvas(container, W, H));
-    canvas.style.touchAction = 'none';
-    canvas.style.webkitUserSelect = 'none';
-    canvas.style.userSelect = 'none';
-    canvas.style.webkitTouchCallout = 'none';
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerCancel);
-    canvas.addEventListener('contextmenu', onContextMenu);
-  }
-
-  function removeCanvas() {
-    if (!canvas) return;
-    canvas.removeEventListener('pointerdown', onPointerDown);
-    canvas.removeEventListener('pointermove', onPointerMove);
-    canvas.removeEventListener('pointerup', onPointerUp);
-    canvas.removeEventListener('pointercancel', onPointerCancel);
-    canvas.removeEventListener('contextmenu', onContextMenu);
-    canvas.remove();
-    canvas = null;
-  }
-
-  function restart() {
-    if (vs) {
-      vs.newMatch(); // only does something for the host
-      return;
-    }
-    resetBoard();
-    phase = 'ready';
-    spawnPiece();
-  }
-
-  function resetBoard() {
-    setupCanvas();
-    releaseAll();
-    grid = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
-    queue = [];
-    holdType = null;
-    holdUsed = false;
-    score = 0;
-    lines = 0;
-    level = 1;
-    combo = -1;
-    b2b = false;
-    gravAcc = 0;
-    beamFlashes = [];
-    particles = [];
-    callout = null;
-    clearFx = null;
-    shakeY = 0;
-    paused = false;
-    active = null;
-    drawn = 0;
-    pending = [];
-    garbageSeq = 0;
-    attackTotal = 0;
-    dead = false;
-    countdown = 0;
-    matchTime = 0;
-    resultTime = 0;
-    resultShown = false;
-    onScore(0);
-  }
-
-  // ---- Versus hooks --------------------------------------------------------
+  const rivalList = () => (vs
+    ? (vs.match?.players || []).filter((p) => p.id !== net.selfId).map((p) => ({ id: p.id, name: p.name, alive: p.alive, place: p.place, board: vs.boards.get(p.id) }))
+    : rivals.map((r, i) => ({ id: i, name: r.name, alive: r.alive, field: r.field })));
 
   function onMatch(saved) {
-    resetBoard();
-    random = seededRandom(vs.match.seed);
-    refillBag();
+    fresh({ random: seededRandom(vs.match.seed), versus: true, byTime: VS_LEVEL_SEC });
+    resultShown = false;
+    resultTime = 0;
+    reportNext = false;
+    onScore(0);
+    show('play');
     if (!vs.me()) {
       phase = 'over'; // spectator until the next match
       onPhase();
       return;
     }
     phase = 'wait';
-    const savedGrid = saved && decodeGrid(saved.grid);
-    if (savedGrid) {
+    const grid = saved && decodeGrid(saved.grid);
+    if (grid) {
       // Reload in mid-match: put the board back and fast-forward the piece sequence.
-      grid = savedGrid;
+      field.grid = grid;
       const skip = whole(saved.n, 100000);
-      for (let i = 0; i < skip; i++) {
-        refillBag();
-        takePiece();
-      }
-      holdType = BAG_KEYS.includes(saved.hold) ? saved.hold : null;
-      score = whole(saved.score, 1e9);
-      lines = whole(saved.lines, 99999);
-      attackTotal = whole(saved.atk, 100000);
-      garbageSeq = whole(saved.gseq, 1e9);
-      pending = (Array.isArray(saved.pend) ? saved.pend : [])
-        .filter((e) => Array.isArray(e) && validGarbage(e[0], e[1]))
-        .map(([n, hole]) => ({ n, hole }));
-      level = levelFor();
-      onScore(score);
-      if (saved.dead) {
-        dead = true;
-        phase = 'over';
-      }
+      for (let i = 0; i < skip; i++) field.take();
+      field.hold = BAG.includes(saved.hold) ? saved.hold : null;
+      field.score = whole(saved.score, 1e9);
+      field.lines = whole(saved.lines, 99999);
+      field.attackTotal = whole(saved.atk, 100000);
+      field.garbageSeq = whole(saved.gseq, 1e9);
+      field.pending = (Array.isArray(saved.pend) ? saved.pend : []).filter((e) => Array.isArray(e) && validGarbage(e[0], e[1])).map(([n, hole]) => ({ n, hole }));
+      field.level = field.levelNow();
+      onScore(field.score);
+      if (saved.dead) { field.dead = field.done = true; phase = 'over'; }
     }
-    if (phase !== 'over') spawnPiece();
+    if (phase !== 'over') field.spawn();
     onPhase();
   }
 
@@ -1103,7 +501,7 @@ export function mountStapelwerk(container, { onScore = () => {}, getBest = () =>
     const self = vs.me();
     if (self && !self.alive && phase !== 'over') {
       phase = 'over';
-      dead = true;
+      field.dead = field.done = true;
       releaseAll();
       sound.gameover();
     }
@@ -1118,633 +516,228 @@ export function mountStapelwerk(container, { onScore = () => {}, getBest = () =>
       resultTime = 0;
       phase = 'over';
       releaseAll();
-      if (match.winner === net.selfId) sound.powerup();
+      if (match.winner === net.selfId) { sound.powerup(); figure.pose('cheer'); view.party(); }
     }
+    drawHud(true);
+    layout();
   }
 
   function onGarbage(entry) {
     // Strictly in order: after a gap the host sends the missing ones again.
-    if (!validGarbage(entry.n, entry.hole) || entry.seq !== garbageSeq + 1 || dead) return;
-    garbageSeq = entry.seq;
-    pending.push({ n: entry.n, hole: entry.hole });
-    sound.hit();
+    if (!field || !validGarbage(entry.n, entry.hole) || entry.seq !== field.garbageSeq + 1 || field.dead) return;
+    field.garbageSeq = entry.seq;
+    field.pending.push({ n: entry.n, hole: entry.hole });
+    sound.tone(220, 0.16, 'square', 0.05, 150);
+    if (entry.from) shot(entry.from, null, entry.n, false);
   }
 
-  function snapshot() {
-    return {
-      grid: encodeGrid(grid),
-      n: drawn - (active ? 1 : 0),
-      hold: holdType,
-      score,
-      lines,
-      atk: attackTotal,
-      gseq: garbageSeq,
-      pend: pending.map((e) => [e.n, e.hole]),
-      dead,
-    };
+  const snapshot = () => ({
+    grid: encodeGrid(field.grid), n: field.drawn - (field.active ? 1 : 0), hold: field.hold, score: field.score, lines: field.lines,
+    atk: field.attackTotal, gseq: field.garbageSeq, pend: field.pending.map((e) => [e.n, e.hole]), dead: field.dead,
+  });
+  const canRematch = () => net.isHost && vs.match?.phase === 'done' && resultTime >= 1;
+
+  /* ---- Screens ---- */
+
+  const titleHtml = () => `<div class="title" aria-label="${TITLE}">${[...TITLE].map((ch, i) => `<i aria-hidden="true" style="--c:${CANDY[[5, 2, 3, 1, 4, 6, 7, 2, 3, 5][i]]}">${ch}</i>`).join('')}</div>`;
+  const starTotal = () => LEVELS.reduce((s, _, i) => s + (save.stars[i] || 0), 0);
+  const nextLevel = () => { const i = LEVELS.findIndex((_, k) => !save.stars[k]); return i < 0 ? 0 : i; };
+  // Every chapter is open from its first task, inside a chapter one step ahead.
+  const isOpen = (i) => i % 6 === 0 || Boolean(save.stars[i]) || Boolean(save.stars[i - 1]);
+
+  function show(next) {
+    screen = next;
+    const inPlay = next === 'play' || (next === 'end' && Boolean(vs));
+    hud.hidden = !inPlay;
+    el.pads.hidden = next !== 'play';
+    if (next === 'start') {
+      const at = nextLevel();
+      const modes = [['marathon', 'Marathon', save.best ? `Rekord ${fmt(save.best)}` : 'Immer schneller'], ['sprint', '40 Reihen', save.sprint ? `Bestzeit ${clockText(save.sprint)}` : 'Auf Zeit'], ['aufgaben', 'Aufgaben', `${starTotal()} von ${LEVELS.length * 3} Sternen`], ['duell', 'Duell', `${Math.min(save.beaten, RIVALS.length)} von ${RIVALS.length} besiegt`]];
+      ui.innerHTML = `${titleHtml()}<div class="panel"><div class="two">${modes.map(([k, n, t]) => `<button class="mode" data-mode="${k}" aria-pressed="${mode === k}"><b>${n}</b><small>${t}</small></button>`).join('')}</div>
+        ${mode === 'marathon' ? `<div class="seg" role="group" aria-label="Startstufe">${START_LEVELS.map((n) => `<button data-level="${n}" aria-pressed="${save.level === n}">Stufe ${n}</button>`).join('')}</div>` : ''}
+        ${mode === 'duell' ? `<div class="vsrow">${RIVALS.map((r, i) => `<button data-rival="${i}" style="--c:${r.color === '#ffffff' ? '#8fa3cf' : r.color}" aria-pressed="${save.rival === i}" ${i <= save.beaten ? '' : 'disabled'}>${i <= save.beaten ? r.name.split(' ').slice(-1)[0] === 'Ecke' ? 'Kante, Ecke' : r.name.replace(/^(Die|Meister) /, '').split(' ')[0] : svg('schloss', 18).replace('<svg', '<svg style="margin:0 auto 3px"') + (i + 1)}</button>`).join('')}</div>` : ''}
+        ${mode === 'aufgaben' ? `<button class="main" data-go="level" data-i="${at}">Aufgabe ${at + 1} spielen</button>` : `<button class="main" data-go="${mode}">${mode === 'duell' ? `Gegen ${RIVALS[save.rival].name}` : 'Los'}</button>`}
+        <div class="row">${mode === 'aufgaben' ? `<button class="quiet" data-go="map">${svg('karte', 19)}Alle Aufgaben</button>` : ''}<button class="quiet" data-go="settings">${svg('zahnrad', 19)}Steuerung</button></div></div>`;
+      if (phase !== 'menu') startDemo();
+    } else if (next === 'settings') {
+      const range = (k, label, min, max, step, unit) => `<label><span>${label}</span><b data-out="${k}">${set[k]} ms</b><input type="range" data-set="${k}" min="${min}" max="${max}" step="${step}" value="${set[k]}" aria-label="${label}"></label>`;
+      ui.innerHTML = `<div class="panel sets"><header><button class="quiet sq" data-go="start" aria-label="Zurück">${svg('zurueck')}</button><h2>Steuerung</h2></header>
+        <div class="chapters">${range('das', 'Warten bis zum Durchlaufen', 60, 260, 5)}${range('arr', 'Abstand beim Durchlaufen', 0, 80, 4)}${range('soft', 'Schnelles Sinken je Reihe', 8, 80, 4)}
+        <div class="seg"><button data-flag="ghost" aria-pressed="${set.ghost}">Schatten ${set.ghost ? 'an' : 'aus'}</button><button data-flag="pads" aria-pressed="${set.pads}">Tasten ${set.pads ? 'an' : 'aus'}</button></div>
+        <p>${touch ? 'Ohne Tasten: ziehen schiebt, tippen dreht, schnell nach unten wischen lässt fallen, nach oben wischen hält.' : 'Pfeile schieben und drehen, Y dreht links herum, Leertaste lässt fallen, C hält.'}</p></div>
+        <button class="main" data-go="start">Fertig</button></div>`;
+    } else if (next === 'map') {
+      ui.innerHTML = `<div class="panel map"><header><button class="quiet sq" data-go="start" aria-label="Zurück">${svg('zurueck')}</button><h2>Aufgaben</h2><b>${starTotal()}/${LEVELS.length * 3}</b></header>
+        <div class="chapters">${CHAPTERS.map((c, k) => `<section class="chapter"><h3>${c.name}</h3><p>${c.text}</p><div class="levels">${c.levels.map((l, j) => { const i = k * 6 + j; const open = isOpen(i); return `<button class="lv" data-go="level" data-i="${i}" ${open ? '' : 'disabled'} aria-label="Aufgabe ${i + 1}, ${l.n}">${open ? i + 1 : svg('schloss', 18)}${open ? starRow(save.stars[i] || 0, 12) : ''}</button>`; }).join('')}</div></section>`).join('')}</div></div>`;
+      if (phase !== 'menu') startDemo();
+    } else if (next === 'end') ui.innerHTML = vs ? '' : endHtml();
+    else { ui.innerHTML = ''; drawHud(true); }
+    layout();
   }
 
-  function canRematch() {
-    return net.isHost && vs.match?.phase === 'done' && resultTime >= 1;
-  }
-
-  // ---- Drawing -----------------------------------------------------------
-
-  function panel(x, y, w, h, r = 12) {
-    drawBevelBlock(ctx, x, y, w, h, '#141923', r, 3);
-  }
-
-  function inset(x, y, w, h, r = 8) {
-    ctx.fillStyle = '#0d1118';
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    ctx.fill();
-  }
-
-  function drawMiniPiece(type, boxX, boxY, boxW, boxH, s, dimmed = false) {
-    if (!type) return;
-    const cells = PIECES[type].states[0];
-    const xs = cells.map((c) => c[0]);
-    const ys = cells.map((c) => c[1]);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
-    const pw = (Math.max(...xs) - minX + 1) * s;
-    const ph = (Math.max(...ys) - minY + 1) * s;
-    const ox = boxX + (boxW - pw) / 2 - minX * s;
-    const oy = boxY + (boxH - ph) / 2 - minY * s;
-    const col = dimmed ? '#475569' : PIECES[type].color;
-    for (const [cx, cy] of cells) {
-      drawBevelBlock(ctx, ox + cx * s + 0.5, oy + cy * s + 0.5, s - 1.5, s - 1.5, col, s > 14 ? 4 : 2, s > 14 ? 2 : 1);
+  function endHtml() {
+    const o = outcome;
+    const again = (label = 'Nochmal') => `<button class="main" data-go="again">${label}</button>`;
+    const home = `<button class="quiet" data-go="start">Zum Start</button>`;
+    if (level) {
+      const last = levelIndex === LEVELS.length - 1;
+      return `<div class="panel end">${o.won ? `<h2>${level.n} geschafft</h2>${starRow(o.stars, 50)}<div class="facts"><span>Steine</span><b>${field.placed}</b><span>Zeit</span><b>${clockText(field.time)}</b>${o.stars < 3 && !hinted ? `<span>Drei Sterne</span><b>${starRule()}</b>` : ''}</div>
+        <button class="main" data-go="${last ? 'map' : 'level'}" data-i="${levelIndex + 1}">${last ? 'Alle Aufgaben' : 'Nächste Aufgabe'}</button><div class="row"><button class="quiet" data-go="again">${svg('nochmal', 19)}Nochmal</button><button class="quiet" data-go="map">${svg('karte', 19)}Übersicht</button></div>`
+        : `<h2>${o.why}</h2><p>${taskText(level)}.</p>${again()}<div class="row">${level.q && undos && history.length ? `<button class="quiet" data-go="undo">${svg('undo', 19)}Stein zurück</button>` : ''}${level.sol ? `<button class="quiet" data-go="tip">${svg('tipp', 19)}Tipp</button>` : ''}<button class="quiet sq" data-go="map" aria-label="Übersicht">${svg('karte', 19)}</button></div>`}</div>`;
     }
+    if (mode === 'duell') return `<div class="panel end"><h2>${o.won ? `${RIVALS[save.rival].name} besiegt` : 'Diesmal verloren'}</h2><div class="facts"><span>Reihen geschickt</span><b>${field.attackTotal}</b><span>Reihen geräumt</span><b>${field.lines}</b><span>Zeit</span><b>${clockText(field.time)}</b></div>
+      ${o.won && save.rival < RIVALS.length - 1 ? `<button class="main" data-go="next">Gegen ${RIVALS[save.rival + 1].name}</button>` : again('Revanche')}<div class="row">${o.won ? `<button class="quiet" data-go="again">${svg('nochmal', 19)}Nochmal</button>` : ''}${home}</div></div>`;
+    if (mode === 'sprint') return `<div class="panel end"><h2>${o.won ? (o.record ? 'Neue Bestzeit' : '40 Reihen geschafft') : 'Oben angestoßen'}</h2><div class="num total">${o.won ? clockText(field.time) : `${field.lines} von 40`}</div><div class="facts"><span>Steine</span><b>${field.placed}</b><span>Steine je Sekunde</span><b>${(field.placed / Math.max(1, field.time)).toFixed(2).replace('.', ',')}</b>${save.sprint ? `<span>Bestzeit</span><b>${clockText(save.sprint)}</b>` : ''}</div>${again()}<div class="row">${home}</div></div>`;
+    return `<div class="panel end"><h2>${o.record ? 'Neuer Rekord' : 'Der Turm ist voll'}</h2><div class="num total">${fmt(field.score)}</div><div class="facts"><span>Stufe</span><b>${field.level}</b><span>Reihen</span><b>${field.lines}</b><span>Rekord</span><b>${fmt(save.best)}</b></div>${again()}<div class="row">${home}</div></div>`;
   }
 
-  // Text that shrinks instead of leaving its column.
-  function fitText(text, x, y, maxW, size, color, weight = 700) {
-    ctx.fillStyle = color;
-    let px = size;
-    ctx.font = `${weight} ${px}px ${MONO_FONT}`;
-    while (px > 9 && ctx.measureText(text).width > maxW) {
-      px -= 0.5;
-      ctx.font = `${weight} ${px}px ${MONO_FONT}`;
-    }
-    ctx.fillText(text, x, y);
+  function say(html, seconds) {
+    el.message.innerHTML = html;
+    messageTimer = seconds;
   }
 
-  function drawSideLandscape() {
-    const { hold } = L;
-    panel(hold.x, hold.y, hold.w, hold.h);
-    inset(hold.x + 10, hold.y + 30, hold.w - 20, hold.h - 40);
-    ctx.textAlign = 'left';
-    fitText(touch ? 'HALTEN' : 'HALTEN [C]', hold.x + 12, hold.y + 21, hold.w - 24, 11, '#8b95a7');
-    drawMiniPiece(holdType, hold.x + 10, hold.y + 30, hold.w - 20, hold.h - 40, 20, holdUsed);
-
-    const stats = { x: 30, y: 168, w: 162, h: 362 };
-    panel(stats.x, stats.y, stats.w, stats.h);
-    const item = (label, value, yOff, accent) => {
-      fitText(label, stats.x + 14, stats.y + yOff, stats.w - 28, 11, '#7b869a');
-      fitText(value, stats.x + 14, stats.y + yOff + 24, stats.w - 28, 21, accent);
-    };
-    item('PUNKTE', score.toLocaleString('de-DE'), 26, '#f8fafc');
-    item('STUFE', String(level), 86, '#fbbf24');
-    drawLevelBar(stats.x + 14, stats.y + 120, stats.w - 28);
-    item('LINIEN', String(lines), 150, '#e2e8f0');
-    item('SERIE', combo > 0 ? `×${combo}` : '—', 210, combo > 0 ? '#56c2f0' : '#4b5563');
-    if (b2b) {
-      ctx.textAlign = 'center';
-      fitText('B2B AKTIV ×1,5', stats.x + stats.w / 2, stats.y + 272, stats.w - 24, 11, '#d8b4fe');
-      ctx.textAlign = 'left';
-    }
-
-    const next = { x: 486, y: 30, w: 170, h: 350 };
-    panel(next.x, next.y, next.w, next.h);
-    fitText('NÄCHSTE', next.x + 14, next.y + 22, next.w - 28, 11, '#8b95a7');
-    for (let i = 0; i < 3; i++) {
-      const slotY = next.y + 32 + i * 102;
-      inset(next.x + 12, slotY, next.w - 24, 92);
-      drawMiniPiece(queue[i], next.x + 12, slotY, next.w - 24, 92, 20);
-    }
-  }
-
-  function drawSidePortrait() {
-    const { hold, side, wellY, cell } = L;
-    const mid = hold.x + side / 2;
-    ctx.textAlign = 'center';
-
-    panel(hold.x, hold.y, hold.w, hold.h, 8);
-    fitText('HALTEN', mid, hold.y + 16, side - 4, 12, '#8b95a7');
-    inset(hold.x + 4, hold.y + 23, hold.w - 8, hold.h - 27, 6);
-    drawMiniPiece(holdType, hold.x + 4, hold.y + 23, hold.w - 8, hold.h - 27, 11, holdUsed);
-
-    let y = hold.y + hold.h + 26;
-    const item = (label, value, accent) => {
-      fitText(label, mid, y, side - 2, 12, '#7b869a');
-      fitText(value, mid, y + 18, side - 2, 15, accent);
-      y += 46;
-    };
-    item('PUNKTE', score.toLocaleString('de-DE'), '#f8fafc');
-    item('STUFE', String(level), '#fbbf24');
-    drawLevelBar(hold.x + 8, y - 20, side - 16);
-    y += 4;
-    item('LINIEN', String(lines), '#e2e8f0');
-    if (combo > 0) item('SERIE', `×${combo}`, '#56c2f0');
-    if (b2b) fitText('B2B', mid, y, side - 2, 13, '#d8b4fe');
-
-    const nx = L.wellX + cell * COLS + 6;
-    const nw = W - nx - 3;
-    const nmid = nx + nw / 2;
-    panel(nx, wellY - 4, nw, 190, 8);
-    fitText('NÄCHSTE', nmid, wellY + 12, nw - 2, 12, '#8b95a7');
-    for (let i = 0; i < 3; i++) {
-      const slotY = wellY + 20 + i * 54;
-      inset(nx + 4, slotY, nw - 8, 50, 6);
-      drawMiniPiece(queue[i], nx + 4, slotY, nw - 8, 50, i === 0 ? 11.5 : 10);
-    }
+  const put = (key, value, fn) => { if (shown[key] !== value) { shown[key] = value; fn(value); } };
+  function drawHud(force = false) {
+    if (hud.hidden || !field) return;
+    if (force) shown = {};
+    const stats = [];
+    if (mode === 'marathon' || vs) stats.push(['Punkte', fmt(field.score), 'bigger']);
+    if (mode === 'sprint' || (level && !level.q)) stats.push(['Zeit', `${Math.floor(field.time / 60)}:${String(Math.floor(field.time % 60)).padStart(2, '0')}`]);
+    if (mode === 'sprint') stats.push(['Noch', Math.max(0, 40 - field.lines)]);
+    else if (mode === 'marathon' || vs || mode === 'duell') stats.push(['Reihen', field.lines], ['Stufe', field.level]);
+    if (level && !level.q) stats.push(['Stufe', field.level]);
+    put('stats', stats.map((s) => s.join()).join(';'), () => { el.stats.innerHTML = stats.map(([n, v, c]) => `<div class="${c || ''}"><span>${n}</span><b>${v}</b></div>`).join(''); });
+    if (level) {
+      const [icon, n, label] = goalInfo();
+      const left = level.q ? field.queue.length + (field.active ? 1 : 0) + (field.hold ? 1 : 0) : 0;
+      put('goal', `${n}|${left}|${undos}|${history.length > 1}`, () => {
+        el.goal.hidden = false;
+        el.goal.innerHTML = `${svg(icon, 20)}<em>${n}</em>${label}`;
+        el.tools.innerHTML = level.q ? `<button class="tool" data-go="undo" aria-label="Stein zurück" ${undos && history.length > 1 ? '' : 'disabled'}>${svg('undo', 21)}</button><button class="tool" data-go="again" aria-label="Neu anfangen">${svg('nochmal', 21)}</button>` : '';
+      });
+      if (level.q) put('left', left, () => { el.stats.innerHTML = `<div><span>${left === 1 ? 'Stein' : 'Steine'}</span><b>${left}</b></div>`; });
+    } else put('goal', '', () => { el.goal.hidden = true; el.tools.innerHTML = ''; });
+    put('hold', field.holdUsed, (v) => { el.hold.setAttribute('aria-disabled', v); });
+    const rows = field.pending.reduce((s, e) => s + e.n, 0);
+    put('warn', phase === 'playing' ? rows : 0, (v) => { el.warn.hidden = !v; el.warn.innerHTML = `${svg('blitz', 17)}${v} ${v === 1 ? 'Reihe kommt' : 'Reihen kommen'}`; });
+    drawRivals();
+    // Big words over the field
     if (vs) {
-      const players = vs.match?.players ?? [];
-      fitText('ÜBRIG', nmid, wellY + 214, nw - 2, 12, '#7b869a');
-      fitText(`${players.filter((p) => p.alive).length}/${players.length}`, nmid, wellY + 232, nw - 2, 15, '#56c2f0');
-    } else {
-    }
-    ctx.textAlign = 'left';
-  }
-
-  function drawLevelBar(x, y, w) {
-    const prog = level >= 20 ? 1 : (lines % 10) / 10;
-    ctx.fillStyle = '#0c1017';
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, 5, 2.5);
-    ctx.fill();
-    if (prog <= 0) return;
-    ctx.fillStyle = '#fbbf24';
-    ctx.beginPath();
-    ctx.roundRect(x, y, w * prog, 5, 2.5);
-    ctx.fill();
-  }
-
-  function drawWell() {
-    const { cell, wellX, wellY, portrait } = L;
-    const wellW = COLS * cell;
-    const wellH = VISIBLE_ROWS * cell;
-    const rim = portrait ? 4 : 10;
-    drawBevelBlock(ctx, wellX - rim, wellY - rim, wellW + rim * 2, wellH + rim * 2, '#1a2130', portrait ? 7 : 12, portrait ? 2 : 5);
-    ctx.fillStyle = '#090c12';
-    ctx.fillRect(wellX, wellY, wellW, wellH);
-
-    // Quiet warning when the stack reaches the top 5 rows
-    const danger = phase === 'playing' && grid.slice(HIDDEN_ROWS, HIDDEN_ROWS + 5).some((row) => row.some(Boolean));
-    if (danger) {
-      ctx.fillStyle = `rgba(244, 63, 94, ${0.07 + 0.04 * Math.sin(clock * 6)})`;
-      ctx.fillRect(wellX, wellY, wellW, cell * 5);
-    }
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.038)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let c = 1; c < COLS; c++) {
-      ctx.moveTo(wellX + c * cell + 0.5, wellY);
-      ctx.lineTo(wellX + c * cell + 0.5, wellY + wellH);
-    }
-    for (let r = 1; r < VISIBLE_ROWS; r++) {
-      ctx.moveTo(wellX, wellY + r * cell + 0.5);
-      ctx.lineTo(wellX + wellW, wellY + r * cell + 0.5);
-    }
-    ctx.stroke();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(wellX, wellY - rim, wellW, wellH + rim);
-    ctx.clip();
-
-    for (const b of beamFlashes) {
-      const bg = ctx.createLinearGradient(0, b.topY, 0, b.botY);
-      bg.addColorStop(0, 'rgba(255,255,255,0)');
-      bg.addColorStop(1, b.color);
-      ctx.globalAlpha = Math.max(0, b.life / 0.18) * 0.3;
-      ctx.fillStyle = bg;
-      ctx.fillRect(b.x, b.topY, b.w, b.botY - b.topY);
-      ctx.globalAlpha = 1;
-    }
-
-    // Locked blocks (rows above a cleared line slide down)
-    const fall = clearFx ? 1 - Math.min(1, Math.max(0, (clearFx.t - COLLAPSE_DELAY_SEC) / COLLAPSE_SEC)) ** 2 : 0;
-    for (let r = HIDDEN_ROWS - 1; r < ROWS; r++) {
-      const offset = clearFx ? clearFx.shift[r] * cell * fall : 0;
-      for (let c = 0; c < COLS; c++) {
-        const col = grid[r][c];
-        if (!col) continue;
-        const px = wellX + c * cell;
-        const py = wellY + (r - HIDDEN_ROWS) * cell - offset;
-        drawBevelBlock(ctx, px + 1, py + 1, cell - 2, cell - 2, col, 4, 2.5);
-      }
-    }
-
-    if (clearFx && clearFx.t < FLASH_SEC) {
-      const k = clearFx.t / FLASH_SEC;
-      const w = wellW * (1 - k * k);
-      ctx.fillStyle = `rgba(236, 244, 255, ${0.92 * (1 - k)})`;
-      for (const r of clearFx.rows) {
-        ctx.fillRect(wellX + (wellW - w) / 2, wellY + (r - HIDDEN_ROWS) * cell + 1, w, cell - 2);
-      }
-    }
-
-    // Ghost + active piece
-    if (active && phase !== 'over') {
-      const cells = PIECES[active.type].states[active.rot];
-      const pCol = PIECES[active.type].color;
-      const gy = getGhostY();
-      if (gy > active.y) {
-        ctx.fillStyle = pCol;
-        ctx.strokeStyle = pCol;
-        ctx.lineWidth = 1.6;
-        for (const [cx, cy] of cells) {
-          ctx.beginPath();
-          ctx.roundRect(wellX + (active.x + cx) * cell + 2, wellY + (gy + cy - HIDDEN_ROWS) * cell + 2, cell - 4, cell - 4, 4);
-          ctx.globalAlpha = 0.2;
-          ctx.fill();
-          ctx.globalAlpha = 0.72;
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-      }
-
-      ctx.globalAlpha = 1 - 0.25 * Math.min(1, active.lockTimer / LOCK_DELAY_SEC);
-      for (const [cx, cy] of cells) {
-        const px = wellX + (active.x + cx) * cell;
-        const py = wellY + (active.y + cy - HIDDEN_ROWS) * cell;
-        drawBevelBlock(ctx, px + 1, py + 1, cell - 2, cell - 2, pCol, 4, 2.5);
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    ctx.restore();
-  }
-
-  function drawPadIcon(id, x, y) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = ctx.strokeStyle = id === 'drop' ? '#07131a' : '#e2e8f0';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const s = L.portrait ? 1.25 : 1;
-    ctx.scale(s, s);
-    ctx.beginPath();
-    if (id === 'left' || id === 'right') {
-      if (id === 'right') ctx.scale(-1, 1);
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(5, -8);
-      ctx.lineTo(5, 8);
-      ctx.closePath();
-      ctx.fill();
-    } else if (id === 'down') {
-      ctx.moveTo(-8, -3);
-      ctx.lineTo(0, 5);
-      ctx.lineTo(8, -3);
-      ctx.stroke();
-    } else if (id === 'drop') {
-      ctx.moveTo(0, -9);
-      ctx.lineTo(0, 3);
-      ctx.moveTo(-6, -3);
-      ctx.lineTo(0, 3);
-      ctx.lineTo(6, -3);
-      ctx.moveTo(-8, 9);
-      ctx.lineTo(8, 9);
-      ctx.stroke();
-    } else if (id === 'cw' || id === 'ccw') {
-      if (id === 'ccw') ctx.scale(-1, 1);
-      ctx.arc(0, 0, 8, 0, Math.PI * 1.5);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(6, -8);
-      ctx.lineTo(-1, -12.5);
-      ctx.lineTo(-1, -3.5);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  function drawPads() {
-    const down = new Set(padPointers.values());
-    for (const btn of L.pads) {
-      const lit = down.has(btn.id) || hoverPad === btn.id;
-      const col = btn.id === 'drop' ? (lit ? '#6bcbf3' : '#56c2f0') : lit ? '#262a33' : '#20232a';
-      const dy = down.has(btn.id) ? 2 : 0;
-      drawBevelBlock(ctx, btn.x, btn.y + dy, btn.w, btn.h, col, 9, 3 - dy);
-      const cx = btn.x + btn.w / 2;
-      const cy = btn.y + btn.h / 2 + dy;
-      if (btn.id === 'hold') {
-        ctx.textAlign = 'center';
-        fitText('HALTEN', cx, cy + 4, btn.w - 6, 11, '#e2e8f0');
-        ctx.textAlign = 'left';
-      } else {
-        drawPadIcon(btn.id, cx, cy);
-      }
-    }
-  }
-
-  function drawReady() {
-    const { cell, wellX, wellY, portrait } = L;
-    const cx = wellX + (COLS * cell) / 2;
-    const cy = wellY + VISIBLE_ROWS * cell * 0.5;
-    const hints = touch
-      ? ['Seitlich ziehen: schieben', 'Tippen: drehen', 'Schnell nach unten: fallen', 'Nach oben wischen: halten']
-      : ['← → schieben · ↑ drehen', 'Leertaste: fallen lassen', 'C: halten'];
-    const boxW = COLS * cell - 16;
-    const boxH = 58 + hints.length * 21;
-    ctx.fillStyle = 'rgba(23, 25, 30, 0.96)';
-    ctx.beginPath();
-    ctx.roundRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 16);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#eef0f5';
-    ctx.font = `600 ${portrait ? 18 : 17}px ${UI_FONT}`;
-    ctx.fillText(touch ? 'Tippen zum Start' : 'Taste oder Klick: Start', cx, cy - boxH / 2 + 32, boxW - 14);
-    ctx.fillStyle = '#a1a6b3';
-    ctx.font = `400 13px ${UI_FONT}`;
-    hints.forEach((h, i) => ctx.fillText(h, cx, cy - boxH / 2 + 60 + i * 21, boxW - 14));
-    ctx.textAlign = 'left';
-  }
-
-  const shortName = (name) => (name.length > 12 ? `${name.slice(0, 11)}…` : name);
-
-  function drawRival(p, x, y, size) {
-    const w = COLS * size;
-    const h = VISIBLE_ROWS * size;
-    const online = net.players().find((q) => q.id === p.id)?.connected;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = p.alive ? '#c6cad4' : '#6b7385';
-    ctx.font = `600 12px ${UI_FONT}`;
-    ctx.fillText(p.name, x + w / 2, y + 11, Math.max(w, L.portrait ? 68 : 90));
-    const top = y + 16;
-    ctx.fillStyle = '#090c12';
-    ctx.fillRect(x, top, w, h);
-    const text = vs.boards.get(p.id)?.grid;
-    if (text) {
-      ctx.globalAlpha = p.alive ? 1 : 0.3;
-      for (let i = HIDDEN_ROWS * COLS; i < text.length; i++) {
-        if (text[i] === '.') continue;
-        const r = Math.floor(i / COLS) - HIDDEN_ROWS;
-        ctx.fillStyle = CELL_COLORS[CELL_CODES.indexOf(text[i])];
-        ctx.fillRect(x + (i % COLS) * size, top + r * size, size - 0.6, size - 0.6);
-      }
-      ctx.globalAlpha = 1;
-    }
-    ctx.strokeStyle = vs.match.winner === p.id ? '#fbbf24' : 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x - 0.5, top - 0.5, w + 1, h + 1);
-    const note = !p.alive || vs.match.winner === p.id ? (p.place ? `${p.place}.` : '') : online ? '' : '···';
-    if (note) {
-      ctx.fillStyle = '#eef0f5';
-      ctx.font = `700 ${Math.max(13, size * 3)}px ${MONO_FONT}`;
-      ctx.fillText(note, x + w / 2, top + h / 2);
-    }
-    ctx.textAlign = 'left';
+      const m = vs.match;
+      let text = '';
+      if (!m) text = 'Verbinde …';
+      else if (m.phase === 'gather') text = 'Gleich geht es los<small>Warte auf alle Mitspieler</small>';
+      else if (phase === 'count') text = String(Math.max(1, Math.ceil(countdown)));
+      else if (m.phase === 'done') {
+        const won = m.winner === net.selfId;
+        const list = [...m.players].sort((a, b) => a.place - b.place);
+        text = `${won ? 'Gewonnen!' : `${esc(m.players.find((p) => p.id === m.winner)?.name ?? 'Niemand')} gewinnt`}<small>${list.map((p) => `${p.place}. ${esc(p.name)}`).join('<br>')}${resultTime >= 1 ? `<br>${net.isHost ? (touch ? 'Tippen für eine neue Runde' : 'Klick oder Enter für eine neue Runde') : 'Warte auf eine neue Runde'}` : ''}</small>`;
+      } else if (!vs.me()) text = '<small>Du bist in der nächsten Runde dabei</small>';
+      else if (phase === 'over') text = `Raus<small>Platz ${vs.me().place || ''}. Schau den anderen zu</small>`;
+      put('message', text, (v) => { el.message.innerHTML = v; });
+    } else if (phase === 'count') put('count', Math.ceil(countdown / 0.6), (v) => { if (!level || v < 2) { if (!level) el.message.textContent = v; } sound.tone(440, 0.07, 'sine', 0.06); });
   }
 
   function drawRivals() {
-    const rivals = (vs.match?.players ?? []).filter((p) => p.id !== net.selfId);
-    const count = rivals.length;
-    if (!count) return;
-    if (L.portrait) {
-      const size = L.oppCell;
-      const slot = Math.min(72, W / count);
-      const start = (W - slot * count) / 2;
-      rivals.forEach((p, i) => drawRival(p, start + slot * i + (slot - COLS * size) / 2, 2, size));
-      return;
+    const list = rivalList();
+    const key = list.map((r) => `${r.id}${r.name}`).join('|') + root.className;
+    if (shown.rivalKey !== key) {
+      shown.rivalKey = key;
+      const wide = view.wide;
+      const low = root.classList.contains('low');
+      const cell = wide && !low ? clamp(Math.floor(((root.clientHeight - 24) / Math.min(3, list.length) - 66) / 20), 4, list.length === 1 ? 11 : 9) : low ? 4 : 3.4;
+      el.rivals.style.flexWrap = list.length > 3 && wide ? 'wrap' : '';
+      el.rivals.style.maxHeight = wide ? `${root.clientHeight - 24}px` : '';
+      el.rivals.innerHTML = list.map((r) => `<div class="rival" data-id="${esc(r.id)}"><canvas width="${cell * COLS * 2}" height="${cell * 20 * 2}" style="width:${cell * COLS}px;height:${cell * 20}px"></canvas><span>${esc(r.name.length > 12 ? `${r.name.slice(0, 11)}…` : r.name)}<small></small></span></div>`).join('');
+      list.forEach((r) => { shown[`r${r.id}`] = null; });
     }
-    // Landscape: an extra column, one large board or a grid of small ones.
-    const size = count === 1 ? 17 : count === 2 ? 11 : count <= 4 ? 8 : 7;
-    const cols = count <= 2 ? 1 : 2;
-    const rows = Math.ceil(count / cols);
-    const slotW = 196 / cols;
-    const slotH = VISIBLE_ROWS * size + 28;
-    const top = Math.max(8, (H - rows * slotH) / 2);
-    rivals.forEach((p, i) => drawRival(p, 676 + (i % cols) * slotW + (slotW - COLS * size) / 2, top + Math.floor(i / cols) * slotH, size));
-  }
-
-  // Red gauge beside the well: garbage rows about to arrive.
-  function drawIncoming() {
-    const { cell, wellX, wellY, portrait } = L;
-    const rows = Math.min(VISIBLE_ROWS, pending.reduce((sum, e) => sum + e.n, 0));
-    if (!rows) return;
-    ctx.fillStyle = '#f43f5e';
-    ctx.fillRect(wellX - (portrait ? 4 : 8), wellY + (VISIBLE_ROWS - rows) * cell, portrait ? 3 : 5, rows * cell - 1);
-  }
-
-  function banner(title, sub) {
-    const { cell, wellX, wellY } = L;
-    const cx = wellX + (COLS * cell) / 2;
-    const cy = wellY + VISIBLE_ROWS * cell * 0.4;
-    const w = COLS * cell - 16;
-    ctx.fillStyle = 'rgba(20, 25, 35, 0.95)';
-    ctx.beginPath();
-    ctx.roundRect(cx - w / 2, cy - 42, w, sub ? 84 : 66, 11);
-    ctx.fill();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#eef0f5';
-    ctx.font = `600 17px ${UI_FONT}`;
-    ctx.fillText(title, cx, sub ? cy - 10 : cy - 3, w - 12);
-    if (sub) {
-      ctx.fillStyle = '#9aa3b4';
-      ctx.font = `400 13px ${UI_FONT}`;
-      ctx.fillText(sub, cx, cy + 20, w - 12);
-    }
-    ctx.textAlign = 'left';
-  }
-
-  function drawVersusState() {
-    const match = vs.match;
-    const self = match && vs.me();
-    if (!match) {
-      banner('Verbinde …');
-    } else if (match.phase === 'done') {
-      if (resultTime < 0.5) return;
-      const winner = match.players.find((p) => p.id === match.winner);
-      drawOverlayCard(ctx, W, H, {
-        title: match.winner === net.selfId ? 'Gewonnen' : `${shortName(winner?.name ?? 'Niemand')} gewinnt`,
-        subtitle: self ? `Platz ${self.place || 1} von ${match.players.length} · ${score.toLocaleString('de-DE')} Punkte` : 'Du hast zugeschaut',
-        hint: resultTime < 1 ? ' ' : net.isHost ? (touch ? 'Tippen für Revanche' : 'Leertaste oder Klick: Revanche') : 'Der Host startet die Revanche',
-        accent: '#56c2f0',
+    [...el.rivals.children].forEach((node, i) => {
+      const r = list[i];
+      const text = vs ? r.board?.grid || '' : encodeGrid(r.field.grid);
+      const info = r.alive ? `${vs ? r.board?.lines || 0 : r.field.lines} Reihen` : vs && r.place ? `Platz ${r.place}` : 'Raus';
+      put(`r${r.id}`, text + info, () => {
+        node.classList.toggle('out', !r.alive);
+        node.querySelector('small').textContent = info;
+        const c = node.querySelector('canvas');
+        const g = c.getContext('2d');
+        const s = c.width / COLS;
+        g.clearRect(0, 0, c.width, c.height);
+        for (let k = HIDDEN_ROWS * COLS; k < text.length; k++) {
+          if (text[k] === '.') continue;
+          g.fillStyle = CANDY['IOTSZJLG'.indexOf(text[k]) + 1];
+          g.beginPath();
+          g.roundRect((k % COLS) * s + s * 0.05, (Math.floor(k / COLS) - HIDDEN_ROWS) * s + s * 0.05, s * 0.9, s * 0.9, s * 0.22);
+          g.fill();
+        }
       });
-    } else if (!self) {
-      banner('Du schaust zu', 'Ab der nächsten Runde dabei');
-    } else if (phase === 'over') {
-      banner('Ausgeschieden', `Platz ${self.place || '–'} von ${match.players.length}`);
-    } else if (phase === 'wait') {
-      banner(match.players.length < 2 ? 'Warte auf Mitspieler' : 'Gleich geht es los', 'Räume Reihen, um Gegner zu füllen');
-    } else if (phase === 'count') {
-      banner(String(Math.max(1, Math.ceil(countdown))), 'Gleiche Teile für alle');
-    }
+    });
   }
 
-  function draw() {
-    const { cell, wellX, wellY } = L;
-    ctx.fillStyle = '#0a0d14';
-    ctx.fillRect(0, 0, W, H);
+  /* ---- Demo behind the menu ---- */
 
-    ctx.save();
-    if (shakeY > 0.1) ctx.translate(0, shakeY);
-    if (L.portrait) drawSidePortrait();
-    else drawSideLandscape();
-    drawWell();
-    if (vs) {
-      drawRivals();
-      drawIncoming();
+  function startDemo() {
+    phase = 'menu';
+    level = null;
+    rivals = [];
+    field = createField({}, (k, d) => demoEvents?.push([k, d]));
+    field.spawn();
+    for (let i = 0; i < 9; i++) playOne(field, { noise: 10 });
+    view.reset();
+    figure.pose('push');
+    demoNext = 0.5;
+  }
+  function demo(dt) {
+    if (field.done || field.grid[HIDDEN_ROWS + 6].some(Boolean)) { startDemo(); return; }
+    demoNext -= dt;
+    if (demoNext > 0) return;
+    demoNext = 0.13;
+    const a = field.active;
+    if (!demoGoal || demoGoal.serial !== field.serial) {
+      const m = choose({ grid: field.grid, active: a, hold: null, queue: [], holdUsed: true });
+      if (!m) { startDemo(); return; }
+      demoGoal = { ...m, serial: field.serial };
     }
-
-    for (const p of particles) {
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-    }
-    ctx.globalAlpha = 1;
-
-    if (callout) {
-      const cx = wellX + (COLS * cell) / 2;
-      const y = wellY + VISIBLE_ROWS * cell * 0.28 - (1.35 - callout.life) * 20;
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, callout.life * 1.4);
-      ctx.textAlign = 'center';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(9, 12, 18, 0.9)';
-      ctx.lineWidth = 4;
-      ctx.fillStyle = callout.color;
-      ctx.font = `800 19px ${UI_FONT}`;
-      ctx.strokeText(callout.text, cx, y, COLS * cell - 8);
-      ctx.fillText(callout.text, cx, y, COLS * cell - 8);
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = `700 12.5px ${MONO_FONT}`;
-      ctx.strokeText(callout.sub, cx, y + 20, COLS * cell - 8);
-      ctx.fillText(callout.sub, cx, y + 20, COLS * cell - 8);
-      if (callout.sent) {
-        ctx.fillStyle = '#fb7185';
-        ctx.strokeText(callout.sent, cx, y + 38, COLS * cell - 8);
-        ctx.fillText(callout.sent, cx, y + 38, COLS * cell - 8);
+    if (a.rot !== demoGoal.rot) field.turn(1);
+    else if (a.x !== demoGoal.x && field.shift(Math.sign(demoGoal.x - a.x), true)) { /* one step closer */ }
+    else {
+      demoEvents = [];
+      field.drop();
+      for (const [k, d] of demoEvents) {
+        if (k === 'drop') view.dropped(d);
+        else if (k === 'lock') view.locked(d);
+        else if (k === 'clear' && d.n) { view.cleared(d); figure.pose('cheer', 1); }
       }
-      ctx.restore();
-    }
-
-    drawPads();
-    ctx.restore(); // end shake
-
-    if (vs) {
-      drawVersusState();
-      return;
-    }
-    if (phase === 'ready') drawReady();
-    if (phase === 'over' && overTime > 0.35) {
-      drawOverlayCard(ctx, W, H, {
-        title: 'Runde vorbei',
-        subtitle: `${score.toLocaleString('de-DE')} Punkte · Stufe ${level}`,
-        hint: overTime < RESTART_GUARD_SEC ? ' ' : touch ? 'Tippen für neue Runde' : 'Leertaste oder Klick: neue Runde',
-        accent: '#56c2f0',
-      });
+      demoEvents = null;
+      demoNext = 0.45;
     }
   }
 
-  // ---- Simulation --------------------------------------------------------
+  /* ---- Loop ---- */
 
   function update(dt) {
-    if (paused) return;
-    clock += dt;
-    if (shakeY > 0) shakeY = Math.max(0, shakeY - dt * 30);
-
-    for (let i = beamFlashes.length - 1; i >= 0; i--) {
-      beamFlashes[i].life -= dt;
-      if (beamFlashes[i].life <= 0) beamFlashes.splice(i, 1);
-    }
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 380 * dt;
-      p.life -= dt;
-      if (p.life <= 0) particles.splice(i, 1);
-    }
-    if (callout) {
-      callout.life -= dt;
-      if (callout.life <= 0) callout = null;
-    }
-    if (clearFx) {
-      clearFx.t += dt;
-      if (clearFx.t > Math.max(FLASH_SEC, COLLAPSE_DELAY_SEC + COLLAPSE_SEC)) clearFx = null;
-    }
-
+    if (messageTimer > 0 && (messageTimer -= dt) <= 0 && !vs) el.message.innerHTML = '';
     if (phase === 'over') overTime += dt;
     if (vs) {
       vs.step(dt);
       if (vs.match?.phase === 'done') resultTime += dt;
-      if (phase === 'count') {
-        const before = Math.ceil(countdown);
-        countdown -= dt;
-        if (countdown <= 0) {
-          phase = 'playing';
-          sound.tone(880, 0.14, 'sine', 0.08);
-        } else if (Math.ceil(countdown) < before) {
-          sound.tone(440, 0.09, 'sine', 0.07);
-        }
-      }
-      if (phase === 'playing') {
-        matchTime += dt;
-        level = levelFor();
-      }
     }
-    if (phase !== 'playing' || !active) return;
-
-    // DAS / ARR horizontal repeat
-    if (horizDir !== 0) {
-      const das = horizTouch ? TOUCH_DAS_SEC : DAS_SEC;
-      const arr = horizTouch ? TOUCH_ARR_SEC : ARR_SEC;
-      dasTimer += dt;
-      if (dasTimer >= das) {
-        arrTimer += dt;
-        while (arrTimer >= arr) {
-          arrTimer -= arr;
-          if (!moveHoriz(horizDir)) {
-            arrTimer = 0;
-            break;
-          }
-        }
-      }
+    if (phase === 'count') {
+      const before = Math.ceil(countdown);
+      countdown -= dt;
+      if (countdown <= 0) {
+        phase = 'playing';
+        if (!level && !vs) say('Los!', 0.6);
+        sound.tone(880, 0.14, 'sine', 0.08);
+      } else if (vs && Math.ceil(countdown) < before) sound.tone(440, 0.09, 'sine', 0.07);
     }
-
-    // Gravity & soft drop
-    const soft = held.down.size > 0;
-    const base = gravityIntervalForLevel(level);
-    const interval = soft ? Math.min(base, 0.036) : base;
-    gravAcc += dt;
-    while (gravAcc >= interval) {
-      gravAcc -= interval;
-      if (!stepDown(soft)) {
-        gravAcc = 0;
-        break;
-      }
+    if (phase !== 'playing' || !field) return;
+    if (level?.rise && (riseTimer -= dt) <= 0) {
+      riseTimer += level.rise;
+      field.pending.push({ n: 1, hole: Math.floor(Math.random() * COLS) });
     }
-
-    // Lock delay. The timer is not cleared by leaving the ground, so lifting kicks cannot stall forever.
-    if (isGrounded()) {
-      active.touched = true;
-      active.lockTimer += dt;
-      if (active.lockTimer >= LOCK_DELAY_SEC || active.lockResets > MAX_LOCK_RESETS) lockActivePiece();
-    }
-  }
-
-  function loop(now) {
-    if (destroyed) return;
-    if (vs) {
-      advance();
-    } else {
-      if (!lastTime) lastTime = now;
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      update(dt);
-    }
-    draw();
-    rafId = requestAnimationFrame(loop);
+    acc += dt;
+    while (acc >= STEP && phase === 'playing') { acc -= STEP; field.step(STEP); }
+    if (rivals.length && phase === 'playing') stepRivals(dt);
   }
 
   // Online the game must keep running in a background tab, so it follows the clock.
@@ -1755,7 +748,6 @@ export function mountStapelwerk(container, { onScore = () => {}, getBest = () =>
     lastTime = now;
     for (; dt > 0; dt -= 0.05) update(Math.min(0.05, dt));
   }
-
   function startTicker() {
     try {
       tickUrl = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' }));
@@ -1766,230 +758,253 @@ export function mountStapelwerk(container, { onScore = () => {}, getBest = () =>
     }
   }
 
-  // ---- Input -------------------------------------------------------------
+  function frame(dt) {
+    if (vs) advance();
+    else if (!paused) {
+      if (phase === 'menu') demo(dt);
+      else update(dt);
+    }
+    if (outcome && screen === 'play' && overTime > (outcome.won ? 1.3 : 1.1)) { armed = performance.now() + 350; show('end'); }
+    if (screen === 'play' || vs) {
+      drawHud();
+      if (phase === 'playing') {
+        const top = field.grid.findIndex((r) => r.some(Boolean));
+        const next = top >= 0 && top < HIDDEN_ROWS + 6 ? 'shock' : 'idle';
+        if (next !== mood) { mood = next; figure.pose(next); }
+        if (field.active) figure.look(0.35 + field.active.x * 0.05, 0.25 - (ROWS - field.active.y) * 0.035);
+      }
+    }
+    if (field) view.draw(field, dt, { ghost: phase !== 'menu' && set.ghost && !level?.blind, dim: phase === 'over' && !outcome?.won && field.dead, preview: phase === 'menu' ? 3 : 5, tip: tips?.[tipStep] && field.active?.type === tips[tipStep].type ? tips[tipStep] : null });
+    if (tips?.[tipStep] && field.active && field.active.type !== tips[tipStep].type && !field.holdUsed) put('tipHold', field.serial, () => say('<small>Tausch den Stein mit Halten</small>', 1.6));
+    return true;
+  }
 
-  const KEY_ACTIONS = {
-    ArrowLeft: 'left', a: 'left',
-    ArrowRight: 'right', d: 'right',
-    ArrowDown: 'down', s: 'down',
-    ArrowUp: 'cw', x: 'cw', w: 'cw',
-    z: 'ccw', y: 'ccw', Control: 'ccw',
-    c: 'hold',
-    ' ': 'drop',
-  };
+  /* ---- Controls. Held inputs are kept per source, so one release never cancels another. ---- */
+
+  const held = { left: new Set(), right: new Set(), down: new Set() };
+  let shiftSolo = false;
+  let gesture = null;
+  const active = () => screen === 'play' && phase === 'playing' && !paused;
+
+  function press(dir, source, fromTouch = false) {
+    if (held[dir].has(source)) return;
+    held[dir].add(source);
+    if (dir === 'down') {
+      field.soft = true;
+      if (active()) field.softPress();
+      return;
+    }
+    if (active()) field.press(dir === 'left' ? -1 : 1, fromTouch);
+    else field.dir = dir === 'left' ? -1 : 1; // charged before the start
+  }
+  function release(source) {
+    for (const k of ['left', 'right', 'down']) held[k].delete(source);
+    if (!field) return;
+    field.soft = held.down.size > 0;
+    const still = (field.dir === -1 && held.left.size) || (field.dir === 1 && held.right.size);
+    if (!still) field.turnDir(held.left.size ? -1 : held.right.size ? 1 : 0);
+  }
+  function releaseAll() {
+    for (const k of ['left', 'right', 'down']) held[k].clear();
+    if (field) { field.dir = 0; field.soft = false; }
+    shiftSolo = false;
+    gesture = null;
+    root.querySelectorAll('.pad.held').forEach((p) => p.classList.remove('held'));
+  }
+  function act(action) {
+    if (!active()) return;
+    if (action === 'cw') field.turn(1);
+    else if (action === 'ccw') field.turn(-1);
+    else if (action === 'hold') field.swap();
+    else if (action === 'drop') field.drop();
+  }
 
   function onKeyDown(e) {
-    if (e.metaKey || e.altKey || (e.ctrlKey && e.key !== 'Control')) return;
+    if (e.metaKey || e.altKey || (e.ctrlKey && e.key !== 'Control') || paused) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-
-    // Shift holds the piece only when tapped alone, so portal shortcuts (Shift+F, Shift+M) do not.
-    if (k === 'Shift') {
-      if (!e.repeat) shiftSolo = true;
+    if (screen !== 'play') {
+      if (vs) { if ((k === ' ' || k === 'Enter') && !e.repeat && canRematch()) vs.newMatch(); return; }
+      if (e.target.matches?.('input')) return;
+      if (performance.now() > armed) menuKey(e, ui);
       return;
     }
+    // Shift holds the piece only when tapped alone, so portal shortcuts (Shift+F, Shift+M) do not.
+    if (k === 'Shift') { if (!e.repeat) shiftSolo = true; return; }
     shiftSolo = false;
     if (e.shiftKey && (k === 'r' || k === 'f' || k === 'm')) return;
-
-    if (paused) return;
-    if (phase === 'over') {
-      if (k === ' ' || k === 'Enter') {
-        e.preventDefault();
-        if (!e.repeat && (vs ? canRematch() : overTime >= RESTART_GUARD_SEC)) restart();
-      }
-      return;
-    }
-
+    if (vs && phase === 'over') { if ((k === ' ' || k === 'Enter') && !e.repeat && canRematch()) { e.preventDefault(); vs.newMatch(); } return; }
+    if (k === 'Backspace') { e.preventDefault(); if (!e.repeat) undo(); return; }
     const action = KEY_ACTIONS[k];
     if (!action) return;
     e.preventDefault();
-    if (phase === 'ready') {
-      if (!e.repeat) start();
-      return;
-    }
-
     if (action === 'left' || action === 'right' || action === 'down') press(action, `k:${e.code}`);
     else if (!e.repeat) act(action);
   }
-
   function onKeyUp(e) {
-    if (e.key === 'Shift' && shiftSolo) triggerHold();
+    if (e.key === 'Shift' && shiftSolo) act('hold');
     shiftSolo = false;
     release(`k:${e.code}`);
   }
 
-  function act(action) {
-    if (action === 'cw') rotate(1);
-    else if (action === 'ccw') rotate(-1);
-    else if (action === 'hold') triggerHold();
-    else if (action === 'drop') hardDrop();
-  }
-
-  const hitRect = (pt, r) => pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h;
-
+  const local = (e) => { const r = root.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   function onPointerDown(e) {
-    if (e.button > 0) return;
-    e.preventDefault();
-    if (paused) return;
-    if (phase === 'over') {
-      if (vs ? canRematch() : overTime >= RESTART_GUARD_SEC) restart();
-      return;
-    }
-    if (phase === 'ready') {
-      start();
-      return;
-    }
-    const pt = pointerToCanvas(e, canvas, W, H);
-    canvas.setPointerCapture?.(e.pointerId);
-
-    const pad = L.pads.find((b) => hitRect(pt, b));
+    if (e.button > 0 || paused) return;
+    const pad = e.target.closest('.pad');
     if (pad) {
-      padPointers.set(e.pointerId, pad.id);
-      if (pad.id === 'left' || pad.id === 'right' || pad.id === 'down') press(pad.id, `p:${e.pointerId}`, true);
-      else act(pad.id);
+      e.preventDefault();
+      pad.classList.add('held');
+      const id = pad.dataset.pad;
+      try { pad.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+      if (id === 'left' || id === 'right' || id === 'down') press(id, `p:${e.pointerId}`, true);
+      else act(id);
       return;
     }
-    if (hitRect(pt, L.hold)) {
-      triggerHold();
-      return;
-    }
-    if (!gesture) {
-      gesture = {
-        id: e.pointerId,
-        serial: pieceSerial,
-        x0: pt.x,
-        y0: pt.y,
-        ax: pt.x, // anchor of the last applied step
-        ay: pt.y,
-        axis: null,
-        t0: e.timeStamp,
-        trail: [{ x: pt.x, y: pt.y, t: e.timeStamp }],
-      };
-    }
+    if (e.target.closest('.holdbox')) { e.preventDefault(); act('hold'); return; }
+    if (e.target.closest('button, .panel')) return;
+    if (vs && canRematch()) { vs.newMatch(); return; }
+    if (!active() || gesture) return;
+    e.preventDefault();
+    const pt = local(e);
+    gesture = { id: e.pointerId, serial: field.serial, x0: pt.x, y0: pt.y, ax: pt.x, ay: pt.y, axis: null, t0: e.timeStamp, trail: [{ ...pt, t: e.timeStamp }] };
+    try { root.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   }
-
-  // Drag: sideways shifts column by column, downwards soft drops row by row.
+  // Drag: sideways shifts column by column, downwards sinks row by row.
   function trackGesture(e) {
-    const pt = pointerToCanvas(e, canvas, W, H);
+    const pt = local(e);
     const g = gesture;
-    g.trail.push({ x: pt.x, y: pt.y, t: e.timeStamp });
+    g.trail.push({ ...pt, t: e.timeStamp });
     // Keep the last sample from before the 100 ms window, so sparse events still give a velocity.
     while (g.trail.length > 2 && e.timeStamp - g.trail[1].t > 100) g.trail.shift();
-    if (g.serial !== pieceSerial || paused || phase !== 'playing') return;
-
-    const step = Math.max(L.cell, 22);
+    if (g.serial !== field.serial || !active()) return;
+    const step = Math.max(view.frame().cell, 22);
     const dx = pt.x - g.ax;
     const dy = pt.y - g.ay;
     if (!g.axis) {
       if (Math.hypot(dx, dy) < 12) return;
       g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-    } else if (g.axis === 'x' && Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.5) {
-      g.axis = 'y';
-    } else if (g.axis === 'y' && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      g.axis = 'x';
-    }
-
+    } else if (g.axis === 'x' && Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.5) g.axis = 'y';
+    else if (g.axis === 'y' && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.5) g.axis = 'x';
     if (g.axis === 'x') {
       const n = Math.trunc(dx / step);
       if (n) {
-        for (let i = 0; i < Math.abs(n); i++) moveHoriz(Math.sign(n));
+        for (let i = 0; i < Math.abs(n); i++) field.shift(Math.sign(n));
         g.ax += n * step;
         g.ay = pt.y;
       }
     } else {
       const n = Math.trunc(dy / step);
       if (n > 0) {
-        for (let i = 0; i < n; i++) stepDown(true);
+        for (let i = 0; i < n; i++) field.step1(true);
         g.ay += n * step;
         g.ax = pt.x;
       }
     }
   }
-
-  function onPointerMove(e) {
-    if (gesture && e.pointerId === gesture.id) {
-      trackGesture(e);
-      return;
-    }
-    if (e.pointerType !== 'mouse') return;
-    const pt = pointerToCanvas(e, canvas, W, H);
-    hoverPad = L.pads.find((b) => hitRect(pt, b))?.id || null;
-    canvas.style.cursor = hoverPad || hitRect(pt, L.hold) ? 'pointer' : 'default';
-  }
-
+  function onPointerMove(e) { if (gesture && e.pointerId === gesture.id) trackGesture(e); }
   function onPointerUp(e) {
-    padPointers.delete(e.pointerId);
+    e.target.closest?.('.pad')?.classList.remove('held');
     release(`p:${e.pointerId}`);
     if (!gesture || e.pointerId !== gesture.id) return;
+    if (e.type === 'pointercancel') { gesture = null; return; }
     trackGesture(e);
     const g = gesture;
     gesture = null;
-    if (g.serial !== pieceSerial) return;
-
-    const pt = pointerToCanvas(e, canvas, W, H);
+    if (g.serial !== field.serial) return;
+    const pt = local(e);
     const first = g.trail[0];
     const fdx = pt.x - first.x;
     const fdy = pt.y - first.y;
     const speed = Math.abs(fdy) / Math.max(16, e.timeStamp - first.t); // px per ms
     const flick = speed > 0.6 && Math.abs(fdy) > 30 && Math.abs(fdy) > Math.abs(fdx) * 1.4;
-
-    if (flick && fdy > 0) hardDrop();
-    else if (flick && pt.y - g.y0 < -40) triggerHold();
-    else if (!g.axis && e.timeStamp - g.t0 < 400) rotate(1);
+    if (flick && fdy > 0) act('drop');
+    else if (flick && pt.y - g.y0 < -40) act('hold');
+    else if (!g.axis && e.timeStamp - g.t0 < 400) act('cw');
   }
 
-  function onPointerCancel(e) {
-    padPointers.delete(e.pointerId);
-    release(`p:${e.pointerId}`);
-    if (gesture && e.pointerId === gesture.id) gesture = null;
+  function onClick(e) {
+    const b = e.target.closest('button');
+    if (!b || b.disabled || b.dataset.pad || b.classList.contains('holdbox')) return;
+    const d = b.dataset;
+    sound.click();
+    const again = (q) => { write(); show(screen); ui.querySelector(q)?.focus({ preventScroll: true }); };
+    if (d.mode) { mode = save.mode = d.mode; again(`[data-mode="${mode}"]`); return; }
+    if (d.level) { save.level = Number(d.level); again(`[data-level="${d.level}"]`); return; }
+    if (d.rival) { save.rival = Number(d.rival); again(`[data-rival="${d.rival}"]`); return; }
+    if (d.flag) { set[d.flag] = !set[d.flag]; again(`[data-flag="${d.flag}"]`); return; }
+    b.blur();
+    if (d.go === 'level') startLevel(Number(d.i));
+    else if (d.go === 'again') { if (level) startLevel(levelIndex); else startMode(mode, save.rival); }
+    else if (d.go === 'next') startMode('duell', save.rival + 1);
+    else if (d.go === 'undo') undo();
+    else if (d.go === 'tip') startLevel(levelIndex, true);
+    else if (d.go === 'start' || d.go === 'map' || d.go === 'settings') { if (level) mode = save.mode = 'aufgaben'; show(d.go); }
+    else if (d.go) startMode(d.go, save.rival);
   }
-
-  function onContextMenu(e) {
-    e.preventDefault();
+  function onInput(e) {
+    const k = e.target.dataset.set;
+    if (!k) return;
+    set[k] = Number(e.target.value);
+    ui.querySelector(`[data-out="${k}"]`).textContent = `${set[k]} ms`;
+    write();
   }
+  const noMenu = (e) => e.preventDefault();
+  const onVisibility = () => { if (document.hidden) releaseAll(); };
 
-  function onBlur() {
-    releaseAll();
-  }
-
-  function onVisibility() {
-    if (document.hidden) releaseAll();
-  }
-
+  root.addEventListener('click', onClick);
+  root.addEventListener('input', onInput);
+  root.addEventListener('pointerdown', onPointerDown);
+  root.addEventListener('pointermove', onPointerMove);
+  root.addEventListener('pointerup', onPointerUp);
+  root.addEventListener('pointercancel', onPointerUp);
+  root.addEventListener('contextmenu', noMenu);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
+  window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', onVisibility);
+  const observer = new ResizeObserver(layout);
+  observer.observe(root);
 
   if (net) {
-    resetBoard();
+    fresh({ versus: true, byTime: VS_LEVEL_SEC });
     phase = 'wait';
     vs = createVersus(net, { onMatch, onPhase, onGarbage, snapshot });
+    if (screen !== 'play') show('play');
     vs.newMatch();
     startTicker();
-  } else {
-    restart();
-  }
-  rafId = requestAnimationFrame(loop);
+  } else show('start');
+  if (!net) startDemo();
+  view.stage.onFrame(frame);
 
   return {
-    restart,
+    restart() {
+      if (vs) { vs.newMatch(); return; } // only does something for the host
+      if (screen !== 'play' && screen !== 'end') return;
+      if (level) startLevel(levelIndex);
+      else startMode(mode, save.rival);
+    },
     setPaused(v) {
       if (vs) return; // a match cannot be paused
       paused = Boolean(v);
       releaseAll();
+      view.stage.setPaused(paused);
     },
     destroy() {
+      if (destroyed) return;
       destroyed = true;
-      cancelAnimationFrame(rafId);
+      timers.forEach(clearTimeout);
+      observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', releaseAll);
       document.removeEventListener('visibilitychange', onVisibility);
       ticker?.terminate();
       clearInterval(tickTimer);
       if (tickUrl) URL.revokeObjectURL(tickUrl);
       vs?.destroy();
-      removeCanvas();
+      view.destroy();
+      root.remove();
     },
+    /** For the test scripts only. */
+    debug: { get s() { return { screen, phase, mode, field, level, outcome, rivals, tips, tipStep, vs, undos }; }, startMode, startLevel, show, undo, playOne: (style = {}) => playOne(field, style), view, save },
   };
 }
