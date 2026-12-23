@@ -1,657 +1,617 @@
-// Prism Breaker: screens, input, sound and progress. The rules are in prism/sim.js, the levels in prism/levels.js, the picture in prism/view.js.
-import { createSim, offerUpgrades, rng, DIFFS, DT, POWERS, UPGRADES, W } from './prism/sim.js';
-import { LEVELS, WORLDS, PER_WORLD, runStage } from './prism/levels.js';
-import { createView } from './prism/view.js';
-import { createBot } from './prism/bot.js';
-import { LOOKS } from './prism/look.js';
-import { CSS } from './prism/style.js';
-import { svg } from './prism/icons.js';
+// Prism Breaker: the original brick breaker with 48 levels. Rules: prism/core.js, level maps: prism/levels.js.
+import { addStrings, lang, t } from '../i18n.js';
+import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, hashText, isTouch, rng, screenCss, sphere } from './prism/kit.js';
+import { DT, PADDLE_H, brickAt, createCore, levelBricks, levelRows } from './prism/core.js';
+import { LEVELS, LEVEL_NAMES_EN, campaignPace, endlessLevel } from './prism/levels.js';
 
-const KEY = 'spielzone_prism_v1';
-const fmt = (n) => Math.round(n).toLocaleString('de-DE');
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+addStrings({
+  'Rekord: {n}': 'Best: {n}', 'Triff alle Steine, halte den Ball im Spiel': 'Hit every brick, keep the ball in play', 'Level {n} spielen': 'Play level {n}',
+  'Level wählen': 'Choose level', 'Endlos': 'Endless', 'Ziehen bewegt, Tippen startet den Ball': 'Drag to move, tap to launch the ball',
+  'Maus oder ← → bewegt, Klick oder Leertaste startet': 'Mouse or ← → to move, click or Space to launch', '{n} von {all} Sternen': '{n} of {all} stars',
+  'Weiterspielen': 'Resume', 'Zurück': 'Back', 'gesperrt': 'locked', 'noch gesperrt': 'still locked',
+  'Drei Sterne gibt es, wenn du keinen Ball verlierst, zwei bei einem verlorenen Ball.': 'Three stars if you lose no ball, two if you lose one.',
+  'Stufe {n}': 'Stage {n}', 'Neuer Rekord': 'New best', 'Runde vorbei': 'Game over', 'Rekord {n}': 'Best {n}', 'Level {n} nochmal': 'Retry level {n}', 'Nochmal': 'Play again', 'Menü': 'Menu',
+  'Laser': 'Laser', 'Breit': 'Wide', 'Ziehen bewegt, Tippen startet': 'Drag to move, tap to launch', 'Klick oder Leertaste startet den Ball': 'Click or press Space to launch the ball',
+});
+const KEY = 'spielzone_prism_v2';
+const AHEAD = 3; // this many levels beyond the last cleared one are open, so nobody gets stuck
+const DROPS = { laser: ['#f43f5e', 'LSR'], multi: ['#38bdf8', '×3'], wide: ['#56c2f0', '↔'], life: ['#4ade80', '+1'] };
+const STAR = 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z';
+const nameOf = (lv) => (lang === 'en' && LEVEL_NAMES_EN[LEVELS.indexOf(lv)]) || lv.name;
+const stars = (n) => `<svg viewBox="0 0 72 24" aria-hidden="true">${[0, 1, 2].map((i) => `<path transform="translate(${i * 24} 0)" d="${STAR}" ${i < n ? 'fill="#fbbf24"' : 'fill="none" stroke="#8792a6" stroke-width="1.6"'}/>`).join('')}</svg>`;
+
+const CSS = `${screenCss('pb', '#56c2f0', '#07131a', '#080c14')}
+.pb-menu{position:absolute;padding:0 14px!important;min-height:44px!important;background:none;color:#c3cbd9;font-weight:600!important}
+.pb-menu span{display:block;padding:5px 12px;border-radius:8px;background:#ffffff14;box-shadow:inset 0 0 0 1px #ffffff24;font-size:14px}
+.pb-menu:hover span{background:#ffffff26;color:#fff}
+.pb-list{width:min(980px,100%);margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.pb-head{display:flex;align-items:center;gap:14px;text-align:left}
+.pb-head h2{font-family:${DISPLAY};font-weight:800;font-size:30px;letter-spacing:-.02em;flex:1}
+.pb-head p{color:#b9c2d2}
+.pb-head button{background:#ffffff14;font-weight:600;box-shadow:inset 0 0 0 1px #ffffff29}
+.pb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;padding-bottom:12px}
+.pb .pb-lv{padding:8px 8px 9px;background:#111826;box-shadow:inset 0 0 0 1px #ffffff1c;display:flex;flex-direction:column;align-items:stretch;gap:5px;text-align:left;font-size:14px;line-height:1.2;min-height:118px}
+.pb .pb-lv:not(:disabled):hover{background:#1a2436;box-shadow:inset 0 0 0 1px #56c2f0}
+.pb .pb-lv.is-next{box-shadow:inset 0 0 0 2px #56c2f0}
+.pb .pb-lv:disabled{cursor:default;color:#8f99aa}
+.pb-lv:disabled canvas{opacity:.3}
+.pb-lv canvas{position:static!important;width:100%!important;height:54px!important;max-width:none!important}
+.pb-lv b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb-lv span{display:flex;justify-content:space-between;align-items:center;min-height:16px}
+.pb-lv svg{width:48px;height:16px}
+.pb-won svg{width:132px;height:44px;margin:0 auto;display:block}
+@container (max-width:430px){.pb-grid{grid-template-columns:repeat(3,1fr);gap:8px}.pb .pb-lv{padding:6px 6px 8px;font-size:13px}.pb-lv svg{width:42px}}
+`;
 
 function readSave() {
-  const empty = { diff: 'normal', mode: 'reise', open: 1, stars: {}, best: {}, run: {}, smashes: 0 };
   try {
-    const data = { ...empty, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
-    if (!DIFFS[data.diff]) data.diff = 'normal';
-    return data;
+    const d = JSON.parse(localStorage.getItem(KEY));
+    return { stars: d && typeof d.stars === 'object' && d.stars ? d.stars : {} };
   } catch {
-    return empty;
+    return { stars: {} };
   }
 }
 
 export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   const save = readSave();
-  const persist = () => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(save));
-    } catch {
-      // private mode: progress lasts until the page closes
-    }
-  };
-  const touch = matchMedia('(pointer: coarse)').matches;
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* private mode */ } };
+  const cleared = () => LEVELS.reduce((top, _, i) => (save.stars[i] ? i + 1 : top), 0);
+  const nextOpen = () => { const i = LEVELS.findIndex((_, k) => !save.stars[k]); return i < 0 ? 0 : i; };
+  const touch = isTouch();
+  const quiet = calm();
 
   const root = document.createElement('div');
   root.className = 'pb';
-  root.innerHTML = `<style>${CSS}</style>
-    <div class="pb-stage"></div>
-    <div class="pb-hud" hidden>
-      <div class="pb-chip pb-score"><span class="pb-num">0</span><small></small></div>
-      <div class="pb-chip pb-mid"></div>
-      <div class="pb-chip pb-lives"></div>
-      <div class="pb-side"></div>
-      <div class="pb-ups"></div>
-      <div class="pb-chip pb-hint" hidden></div>
-      <div class="pb-banner" aria-live="polite"></div>
-    </div>
-    <div class="pb-ui"></div>`;
-  container.appendChild(root);
-  const $ = (q) => root.querySelector(q);
-  const hud = $('.pb-hud');
-  const ui = $('.pb-ui');
-  const el = { score: $('.pb-score .pb-num'), combo: $('.pb-score small'), mid: $('.pb-mid'), lives: $('.pb-lives'), side: $('.pb-side'), ups: $('.pb-ups'), hint: $('.pb-hint'), banner: $('.pb-banner') };
-  const pops = Array.from({ length: 10 }, () => {
-    const d = document.createElement('span');
-    d.className = 'pb-pop';
-    hud.appendChild(d);
-    return d;
-  });
+  root.innerHTML = `<style>${CSS}</style><button type="button" class="pb-menu" data-do="levels" hidden><span>Levels</span></button><div class="pb-screen" hidden></div>`;
+  container.append(root);
+  const menuBtn = root.querySelector('.pb-menu');
+  const screen = root.querySelector('.pb-screen');
 
-  let view = null;
-  let sim = null;
-  let bot = null; // plays behind the menu
-  let screen = 'start';
-  let mode = net ? 'lauf' : save.mode;
-  let run = null;
-  let levelId = 0;
-  let acc = 0;
-  let endT = 0;
-  let shown = {};
+  let mode = net ? 'endless' : 'levels'; // levels: the 48 in order · endless: shuffled, same order for a whole room
+  let first = nextOpen(); // campaign: where this run began
+  let core = null;
+  let view = ''; // which screen is open: start, list, over or none
   let paused = false;
-  let destroyed = false;
-  let seed = (Math.random() * 2 ** 31) | 0;
-  const offs = [];
+  let overAt = 0;
+  let bestBefore = 0;
+  let particles = [];
+  let flashes = [];
+  let banner = null;
+  let earned = 0;
+  let acc = 0;
+  let last = 0;
+  let raf = 0;
+  let drag = null;
+  let scale = 1;
+  let ox = 0;
+  let oy = 0;
+  let u = 1; // logical units per CSS pixel for text
+  const sprites = new Map();
 
-  // A race is fair when everybody gets the same stages: the host's seed counts.
-  if (net) {
-    if (net.isHost) {
-      offs.push(net.on('pb-ask', (_, from) => net.send('pb-seed', seed, from)));
-      net.send('pb-seed', seed);
-    } else {
-      offs.push(net.on('pb-seed', (value) => { if (Number.isInteger(value)) seed = value; }));
-      net.send('pb-ask', 0);
-    }
+  const indexOf = (stage) => (first + stage - 1) % LEVELS.length;
+  const order = new Map();
+  function planFor(seed) {
+    const rand = rng(seed);
+    order.clear();
+    return (stage) => {
+      if (mode === 'levels') {
+        const n = first + stage - 1;
+        return { level: LEVELS[n % LEVELS.length], extraHp: Math.floor(n / LEVELS.length), pace: campaignPace(n + 1) };
+      }
+      // never the same map twice within ten stages
+      if (!order.has(stage)) {
+        let pick = endlessLevel(stage, rand());
+        for (let i = 0; i < 12 && [...order].some(([k, p]) => stage - k < 10 && p.index === pick.index); i++) pick = endlessLevel(stage, rand());
+        order.set(stage, pick);
+      }
+      const p = order.get(stage);
+      return { level: LEVELS[p.index], extraHp: p.extraHp, pace: p.pace };
+    };
   }
 
-  /* ---- Layout ---- */
-
-  const wide = () => root.clientWidth > root.clientHeight * 0.95;
-  const fieldHeight = () => {
-    if (wide()) return 14.2;
-    const free = root.clientHeight - 58 - 66;
-    return clamp((free / root.clientWidth) * 12.75, 14.2, 20);
+  const fx = {
+    sound: (name) => sound[name](),
+    score: () => onScore(core.s.score),
+    burst(x, y, color, n) {
+      if (quiet) n = Math.ceil(n / 3);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 65 + Math.random() * 225;
+        const life = 0.32 + Math.random() * 0.18;
+        particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, color });
+      }
+      if (n > 6 && flashes.length < 12) flashes.push({ x, y, color, life: 0.22 });
+    },
+    boom(x, y) {
+      fx.burst(x, y, '#fb923c', 24);
+      sound.shoot(true);
+    },
+    cleared(lost) {
+      sound.powerup();
+      earned = 0;
+      if (mode !== 'levels') return;
+      earned = Math.max(1, 3 - lost);
+      const i = indexOf(core.s.stage);
+      if (earned > (save.stars[i] || 0)) { save.stars[i] = earned; persist(); }
+    },
+    next: () => { particles = []; banner = { t: 2.1, stars: earned }; },
+    over() {
+      sound.gameover();
+      overAt = performance.now();
+      setTimeout(() => { if (core?.s.over && !view && root.isConnected) showOver(); }, 550);
+    },
   };
-  function layout() {
-    if (!view || destroyed) return;
-    const w = wide();
-    root.classList.toggle('wide', w);
-    root.classList.toggle('low', w && root.clientHeight < 480);
-    view.setInset(w ? { l: 4, r: 4, t: 4, b: 4 } : { l: 0, r: 0, t: 58, b: 66 });
-  }
-  function onFit() {
-    if (!view || !sim) return;
-    const [l] = view.toScreen(-0.35, sim.H * 0.4);
-    const [r] = view.toScreen(W + 0.35, sim.H * 0.4);
-    root.style.setProperty('--fl', `${Math.round(l)}px`);
-    root.style.setProperty('--fr', `${Math.round(r)}px`);
-    const [, y] = view.toScreen(6, sim.padY - 3.1);
-    el.hint.style.top = `${Math.round(y)}px`;
-  }
 
-  function startSim(options) {
-    sim = createSim({ H: fieldHeight(), ...options });
-    const look = LOOKS[sim.level.world];
-    root.style.setProperty('--floor', look.floor);
-    root.style.setProperty('--deep', look.ink);
+  /* ---- Runs ---- */
+
+  function begin(level) {
+    if (level !== undefined) first = level;
+    const seed = net ? hashText(`prism ${net.code ?? ''}`) : (Math.random() * 2 ** 31) | 0;
+    core = createCore({ fx, seed, plan: planFor(seed) });
     layout();
-    view.setLevel(sim);
+    core.build();
+    bestBefore = getBest?.() || 0;
+    particles = [];
+    flashes = [];
+    banner = null;
+    drag = null;
     acc = 0;
-    endT = 0;
-    shown = {};
-  }
-
-  /* ---- Sound: every hit of a combo climbs one step on a five-note scale ---- */
-
-  const SCALE = [0, 2, 4, 7, 9];
-  const lastSound = {};
-  let frameSounds = 0;
-  const note = (n, base = 294) => base * 2 ** ((SCALE[n % 5] + 12 * Math.floor(n / 5)) / 12);
-  function play(id, fn, gap = 0.035) {
-    if (bot || frameSounds > 5) return;
-    const now = performance.now() / 1000;
-    if (now - (lastSound[id] || 0) < gap) return;
-    lastSound[id] = now;
-    frameSounds += 1;
-    fn();
-  }
-  const VOICE = ['sine', 'triangle', 'square', 'sine', 'triangle'];
-
-  function hear(e) {
-    const s = sound;
-    if (e.k === 'kill') {
-      play('kill', () => {
-        const f = note(Math.min(24, e.combo));
-        const w = sim.level.world;
-        s.tone(f, 0.13, VOICE[w], w === 2 ? 0.03 : 0.075, w === 3 ? f * 1.5 : f);
-        s.tone(f * 2.76, 0.05, 'sine', 0.025);
-        s.noise(0.05, 0.035, 4200);
-      }, 0.03);
-    } else if (e.k === 'crack') play('crack', () => { s.tone(note(Math.min(24, e.combo)) * 0.75, 0.06, 'triangle', 0.06); s.noise(0.03, 0.03, 2600); });
-    else if (e.k === 'steel') play('steel', () => s.tone(1240, 0.08, 'triangle', 0.035, 1180));
-    else if (e.k === 'disc') play('steel', () => s.tone(520, 0.1, 'square', 0.03, 380));
-    else if (e.k === 'wall') play('wall', () => s.tone(300, 0.03, 'triangle', 0.035, 240));
-    else if (e.k === 'pad') play('pad', () => { s.tone(190, 0.07, 'triangle', 0.11, 130); s.noise(0.025, 0.035, 900); });
-    else if (e.k === 'smash') play('smash', () => { s.tone(e.perfect ? 180 : 150, 0.18, 'sawtooth', 0.09, 60); s.noise(0.12, 0.12, 1500); if (e.perfect) { s.tone(784, 0.16, 'triangle', 0.08, 1568); s.tone(1175, 0.2, 'sine', 0.05); } });
-    else if (e.k === 'swing') play('swing', () => s.noise(0.06, 0.03, 700));
-    else if (e.k === 'boom') play('boom', () => { s.tone(120, 0.28, 'sawtooth', 0.1, 38); s.noise(0.24, 0.15, 480); }, 0.06);
-    else if (e.k === 'beam') play('beam', () => { s.tone(1568, 0.22, 'sine', 0.05, 880); s.tone(2349, 0.14, 'sine', 0.025, 1175); }, 0.05);
-    else if (e.k === 'bolt') play('bolt', () => s.noise(0.09, 0.08, 3600), 0.05);
-    else if (e.k === 'launch') play('launch', () => { s.tone(220, 0.16, 'triangle', 0.1, 660); s.noise(0.08, 0.06, 1200); });
-    else if (e.k === 'catch') play('catch', () => { s.tone(523, 0.12, 'sine', 0.08, 784); if (e.charged) s.tone(1046, 0.25, 'triangle', 0.06, 1568); });
-    else if (e.k === 'take') play('take', () => s.powerup());
-    else if (e.k === 'mult') play('mult', () => { s.tone(note(8 + e.m), 0.14, 'triangle', 0.07); s.tone(note(10 + e.m), 0.2, 'triangle', 0.05); });
-    else if (e.k === 'hurt') play('hurt', () => { s.tone(210, 0.25, 'sawtooth', 0.1, 70); s.noise(0.15, 0.1, 500); });
-    else if (e.k === 'life') play('life', () => { s.tone(392, 0.16, 'triangle', 0.09, 196); s.tone(196, 0.3, 'sine', 0.08, 98); });
-    else if (e.k === 'over') play('over', () => s.gameover());
-    else if (e.k === 'clear') { [0, 2, 4, 5, 7, 9].forEach((n, i) => s.tone(note(n + 3), 0.16 + i * 0.05, 'triangle', 0.05)); s.noise(0.3, 0.08, 5000); }
-    else if (e.k === 'wave') play('wave', () => { s.tone(330, 0.3, 'triangle', 0.06, 165); s.noise(0.3, 0.05, 900); });
-    else if (e.k === 'charge') play('charge', () => s.tone(160, 0.4, 'sawtooth', 0.045, 330));
-    else if (e.k === 'attack') play('attack', () => s.tone(420, 0.14, 'square', 0.04, 160));
-    else if (e.k === 'laser') play('laser', () => { s.tone(900, 0.3, 'sawtooth', 0.06, 220); s.noise(0.2, 0.08, 2600); });
-    else if (e.k === 'return') play('return', () => { s.tone(330, 0.12, 'square', 0.06, 990); s.noise(0.06, 0.08, 1800); });
-    else if (e.k === 'bossHit') play('bossHit', () => { s.tone(e.d > 2 ? 110 : 170, 0.14, 'square', 0.07, 80); s.tone(note(Math.min(20, e.combo)), 0.1, 'triangle', 0.05); });
-    else if (e.k === 'phase') play('phase', () => { s.tone(80, 0.5, 'sawtooth', 0.1, 200); s.noise(0.4, 0.1, 700); });
-    else if (e.k === 'bossDead') { s.tone(300, 0.9, 'sawtooth', 0.11, 40); s.noise(0.8, 0.16, 600); }
-    else if (e.k === 'portal') play('portal', () => s.tone(400, 0.16, 'sine', 0.07, 1300));
-    else if (e.k === 'net') play('net', () => s.tone(260, 0.2, 'triangle', 0.09, 620));
-    else if (e.k === 'jelly') play('jelly', () => s.tone(180, 0.12, 'sine', 0.09, 420));
-    else if (e.k === 'avalanche') play('avalanche', () => { s.noise(0.35, 0.1, 380); s.tone(240, 0.3, 'triangle', 0.07, 90); });
-    else if (e.k === 'shoot') play('shoot', () => s.tone(1100, 0.04, 'triangle', 0.025, 700));
-    else if (e.k === 'turn') play('turn', () => s.tone(700, 0.12, 'square', 0.035, 350));
-  }
-
-  /* ---- HUD ---- */
-
-  let popIndex = 0;
-  function pop(text, x, y, big = false) {
-    if (bot) return;
-    const d = pops[popIndex++ % pops.length];
-    const [px, py] = view.toScreen(clamp(x, 1.4, W - 1.4), y);
-    d.textContent = text;
-    const half = text.length * (big ? 8.5 : 6) + 10;
-    d.style.left = `${clamp(px, half, root.clientWidth - half)}px`;
-    d.style.top = `${py}px`;
-    d.className = 'pb-pop';
-    void d.offsetWidth;
-    d.className = `pb-pop go${big ? ' big' : ''}`;
-  }
-
-  function banner(text, sub = '') {
-    if (bot) return;
-    el.banner.textContent = text;
-    if (sub) {
-      const small = document.createElement('small');
-      small.textContent = sub;
-      el.banner.appendChild(small);
-    }
-    el.banner.classList.remove('go');
-    void el.banner.offsetWidth;
-    el.banner.classList.add('go');
-  }
-
-  const set = (key, value, fn) => {
-    if (shown[key] === value) return;
-    shown[key] = value;
-    fn(value);
-  };
-
-  const total = () => (run ? run.score : 0) + (sim?.score || 0);
-
-  function multiplier() {
-    let m = 1 + Math.min(9, Math.floor(sim.combo / 6));
-    if (sim.pow.turbo > 0) m *= 3;
-    if (sim.pow.nadel > 0) m *= 4;
-    return m;
-  }
-
-  function drawHud() {
-    if (bot || hud.hidden) return;
-    set('score', total(), (v) => { el.score.textContent = fmt(v); onScore(v); });
-    set('combo', sim.combo > 1 ? `${sim.combo}|${multiplier()}` : '', (v) => {
-      const [c, m] = v.split('|');
-      el.combo.innerHTML = v ? `Kombo ${c}${m > 1 ? ` <b>×${m}</b>` : ''}` : '';
-    });
-    if (sim.boss) {
-      set('mid', `boss${sim.boss.name}`, () => { el.mid.innerHTML = `<b>${sim.boss.name}</b><div class="pb-hp"><i></i></div>`; });
-      set('hp', Math.max(0, sim.boss.hp / sim.boss.max).toFixed(3), (v) => { el.mid.querySelector('i').style.transform = `scaleX(${v})`; });
-    } else {
-      set('mid', `${sim.level.name}|${sim.wave}`, () => {
-        el.mid.innerHTML = `<b>${sim.level.name}</b><small>${run ? `Runde ${run.stage}` : `Stufe ${levelId + 1}`}${sim.wavesTotal > 1 ? ` · Welle ${sim.wave + 1}/${sim.wavesTotal}` : ''}</small>`;
-      });
-    }
-    set('lives', sim.lives, (v) => { el.lives.innerHTML = v > 5 ? `<i></i>${v}` : '<i></i>'.repeat(Math.max(0, v)) || '0'; el.lives.setAttribute('aria-label', `${v} Kugeln`); });
-    const active = Object.keys(sim.pow).filter((k) => sim.pow[k] > 0);
-    if (sim.nets > 0) active.push('netz');
-    set('pow', active.map((k) => (POWERS[k].count ? k + (k === 'netz' ? sim.nets : sim.pow[k]) : k)).join(), () => {
-      el.side.innerHTML = active.map((k) => {
-        const n = k === 'netz' ? sim.nets : sim.pow[k];
-        return `<div class="pb-chip pb-pow${POWERS[k].risk ? ' risk' : ''}" data-k="${k}">${svg(k, 20)}<span>${POWERS[k].name}${POWERS[k].count ? ` ×${n}` : ''}</span>${POWERS[k].time ? '<i></i>' : ''}</div>`;
-      }).join('');
-      for (const d of el.side.children) d.max = Math.max(POWERS[d.dataset.k].time || 1, sim.pow[d.dataset.k] || 0);
-    });
-    for (const d of el.side.children) {
-      const i = d.querySelector('i');
-      if (i) i.style.transform = `scaleX(${clamp(sim.pow[d.dataset.k] / d.max, 0, 1).toFixed(2)})`;
-    }
-    set('hint', hintText(), (v) => { el.hint.hidden = !v; if (v) el.hint.textContent = v; });
-  }
-
-  function hintText() {
-    if (sim.state !== 'play') return '';
-    if (sim.aim?.serve) return sim.aim.t < 0.3 ? '' : touch ? 'Ziehen zielt, loslassen schießt' : 'Maus zielt, Klick schießt';
-    if (sim.aim) return sim.aim.charged ? 'Zielschuss! Ziel und schieß' : 'Gefangen! Ziel und schieß';
-    if (save.smashes < 3 && sim.playT > 1.2 && sim.playT < 14 && !sim.boss) return touch ? 'Beim Aufprall tippen: Schmetterball' : 'Beim Aufprall klicken: Schmetterball';
-    if (sim.boss && sim.playT < 6) return 'Geschosse beim Aufprall zurückschlagen';
-    if (sim.pad.short > 6) return 'Noch ein Treffer kostet eine Kugel';
-    return '';
-  }
-
-  function onEvent(e) {
-    view.event(e, sim);
-    if (bot) return;
-    hear(e);
-    if (e.k === 'smash') {
-      save.smashes += 1;
-      pop(e.perfect ? 'Perfekt!' : 'Schmetterball!', e.x, e.y - 1, e.perfect);
-      if (navigator.vibrate) navigator.vibrate(e.perfect ? 25 : 12);
-    } else if (e.k === 'mult') pop(`×${e.m}`, sim.pad.x, sim.padY - 2, true);
-    else if (e.k === 'take') pop(e.kind === 'herz' ? '+1 Kugel' : POWERS[e.kind].name, e.x, e.y - 0.9);
-    else if (e.k === 'kill' && e.got >= 400) pop(`+${fmt(e.got)}`, e.x, e.y);
-    else if (e.k === 'avalanche' && e.n > 3) pop(`Absturz +${e.n}`, 6, sim.padY - 4, true);
-    else if (e.k === 'net') pop('Gerettet!', e.x, sim.H - 1.5);
-    else if (e.k === 'return') pop('Konter!', e.x, e.y - 1, true);
-    else if (e.k === 'hurt') pop(e.life ? 'Kugel verloren' : 'Getroffen!', e.x, sim.padY - 1.3);
-    else if (e.k === 'wave') banner(`Welle ${e.n}`);
-    else if (e.k === 'phase') banner(e.phase === 1 ? 'Jetzt wird es ernst' : 'Letzte Kraft');
-    else if (e.k === 'bossDead') banner('Zerlegt!');
-    else if (e.k === 'life') banner(sim.lives === 1 ? 'Letzte Kugel' : `Noch ${sim.lives} Kugeln`);
-    else if (e.k === 'clear') banner('Geschafft!');
-  }
-
-  /* ---- Loop ---- */
-
-  function frame(dt) {
-    if (destroyed) return false;
-    frameSounds = 0;
-    if (screen === 'play' || bot) {
-      // The winning moment runs in slow motion.
-      acc += dt * (sim.state === 'clear' && !bot ? 0.45 : 1);
-      while (acc >= DT) {
-        acc -= DT;
-        if (bot) bot();
-        sim.step();
-        if (sim.events.length) {
-          const list = sim.events;
-          sim.events = [];
-          for (const e of list) onEvent(e);
-        }
-      }
-      if (sim.state !== 'play') {
-        endT += dt;
-        if (bot) { if (endT > 1.4) demo(); } else if (endT > (sim.state === 'clear' ? 1.35 : 1.1)) finish();
-      }
-    }
-    view.draw(sim, acc / DT, dt);
-    drawHud();
-    return true;
-  }
-
-  /* ---- Course of the game ---- */
-
-  function demo() {
-    const world = Math.min(4, Math.floor(Math.max(0, save.open - 1) / PER_WORLD));
-    const id = world * PER_WORLD + Math.floor(Math.random() * 8);
-    startSim({ level: LEVELS[id], seed: (Math.random() * 1e9) | 0, lives: 99 });
-    bot = createBot(sim, 0.9);
-  }
-
-  function enter(name) {
-    screen = name;
-    ui.innerHTML = '';
-    hud.hidden = name !== 'play';
-    root.classList.toggle('is-play', name === 'play');
-  }
-
-  function playLevel(id) {
-    run = null;
-    levelId = id;
-    bot = null;
-    enter('play');
-    startSim({ level: LEVELS[id], diff: DIFFS[save.diff], seed: (Math.random() * 1e9) | 0 });
-    el.ups.innerHTML = '';
-    const level = LEVELS[id];
-    banner(level.name, level.index === 0 ? `${WORLDS[level.world].name}: ${WORLDS[level.world].text}` : '');
     onScore(0);
+    show('');
   }
 
-  function startRun() {
-    if (!net) seed = (Math.random() * 2 ** 31) | 0;
-    run = { stage: 0, ups: {}, score: 0, lives: DIFFS[save.diff].lives, rand: rng(seed), last: -1, combo: 0, smashes: 0 };
-    onScore(0);
-    nextStage();
-  }
-
-  function nextStage() {
-    run.stage += 1;
-    const next = runStage(run.stage, run.rand, run.last);
-    run.last = next.world;
-    run.next = next;
-    bot = null;
-    enter('play');
-    startSim({ level: next.level, diff: DIFFS[save.diff], seed: Math.floor(run.rand() * 1e9), ups: run.ups, lives: run.lives, extra: next.extra });
-    el.ups.innerHTML = Object.entries(run.ups).map(([id, n]) => `<div class="pb-chip pb-up" title="${UPGRADES[id].name}">${svg(id, 20)}${n > 1 ? `×${n}` : ''}</div>`).join('');
-    banner(next.level.boss ? next.level.boss.name : `Runde ${run.stage}`, next.mod || (next.level.boss ? '' : WORLDS[next.world].name));
-  }
-
-  function finish() {
-    const won = sim.state === 'clear';
-    persist();
-    if (run) {
-      run.score += sim.score + (won ? 200 * run.stage : 0);
-      run.combo = Math.max(run.combo, sim.maxCombo);
-      run.smashes += sim.smashes;
-      run.lives = sim.lives;
-      sim.score = 0;
-      onScore(run.score);
-      if (won) return showPicks();
-      return showRunEnd();
-    }
-    showLevelEnd(won);
+  function restart() {
+    if (net || !view || view === 'over') begin();
+    else { begin(); showStart(); }
   }
 
   /* ---- Screens ---- */
 
-  const starRow = (n) => `<div class="pb-stars" role="img" aria-label="${n} von 3 Sternen">${[0, 1, 2].map((i) => svg('stern').replace('<svg', `<svg class="${i < n ? 'on' : ''}"`)).join('')}</div>`;
+  function show(name, html = '', list = false) {
+    view = name;
+    const had = screen.contains(document.activeElement);
+    screen.hidden = !name;
+    screen.innerHTML = html;
+    screen.scrollTop = 0;
+    screen.style.background = list ? '#0a0f19' : '';
+    menuBtn.hidden = Boolean(name) || Boolean(net);
+    if (name) release();
+    else if (had) (container.closest('[tabindex]') || container).focus?.({ preventScroll: true });
+  }
 
   function showStart() {
-    enter('start');
-    if (!bot) demo();
-    const TILE = [['#ff8a35', '#33200b'], ['#ffcb2e', '#33200b'], ['#1f9a56', '#fff'], ['#f272ad', '#33200b'], ['#fff6e6', '#33200b'], ['#e02a1c', '#fff']];
-    let n = 0;
-    const word = (text) => `<span>${[...text].map((c) => { const [a, b] = TILE[(n++ * 5 + 1) % 6]; return `<i style="--c:${a};--t:${b}">${c}</i>`; }).join('')}</span>`;
-    const next = Math.min(LEVELS.length - 1, save.next ?? 0);
-    const stars = Object.values(save.stars[save.diff] || {}).reduce((a, b) => a + b, 0);
-    const best = Math.max(save.run[save.diff] || 0, mode === 'lauf' && net ? getBest?.() || 0 : 0);
-    ui.innerHTML = `<div class="pb-screen">
-      <div class="pb-title" role="heading" aria-level="1" aria-label="Prism Breaker">${word('PRISM')}${word('BREAKER')}</div>
-      <div class="pb-card">
-        <div class="pb-two" role="group" aria-label="Spielart">
-          <button class="pb-mode" data-mode="reise" aria-pressed="${mode === 'reise'}"><b>Reise</b><small>45 Stufen, ${stars} von 135 Sternen</small></button>
-          <button class="pb-mode" data-mode="lauf" aria-pressed="${mode === 'lauf'}"><b>Lauf</b><small>${best ? `Rekord ${fmt(best)}` : 'Endlos, nach jeder Runde stärker'}</small></button>
-        </div>
-        <div class="pb-seg" role="group" aria-label="Schwierigkeit">${Object.entries(DIFFS).map(([id, d]) => `<button data-diff="${id}" aria-pressed="${save.diff === id}">${d.name}</button>`).join('')}</div>
-        <button class="pb-main" data-go="start">${mode === 'lauf' ? 'Lauf starten' : `Stufe ${next + 1} spielen`}</button>
-        ${mode === 'reise' ? '<div class="pb-row"><button class="pb-quiet" data-go="map">Alle Stufen</button></div>' : ''}
-      </div></div>`;
+    const best = getBest?.() || 0;
+    const n = nextOpen();
+    show('start', `<div class="pb-box"><h2>Prism Breaker</h2>
+      <p class="pb-sub">${best > 0 ? t('Rekord: {n}', { n: fmt(best) }) : t('Triff alle Steine, halte den Ball im Spiel')}</p>
+      <button type="button" class="pb-go" data-do="play">${t('Level {n} spielen', { n: n + 1 })}</button>
+      <div class="pb-row"><button type="button" data-do="levels">${t('Level wählen')}</button><button type="button" data-do="endless">${t('Endlos')}</button></div>
+      <p class="pb-note">${t(touch ? 'Ziehen bewegt, Tippen startet den Ball' : 'Maus oder ← → bewegt, Klick oder Leertaste startet')}</p></div>`);
   }
 
-  function showMap() {
-    enter('map');
-    const mine = save.stars[save.diff] || {};
-    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-map">
-      <header><button class="pb-quiet pb-back" data-go="menu" aria-label="Zurück">${svg('zurueck', 22)}</button><h2>Stufen</h2><b>${DIFFS[save.diff].name}</b></header>
-      <div class="pb-worlds">${WORLDS.map((w, i) => {
-        const look = LOOKS[i];
-        const dark = i === 4 || i === 0 || i === 3;
-        return `<section class="pb-world" style="--wf:${i === 0 ? '#0c7f78' : i === 3 ? '#0d6791' : look.floor};--wi:${dark ? '#fff' : look.ink}"><h3>${w.name}</h3><p>${w.text}</p><div class="pb-levels">${LEVELS.slice(i * PER_WORLD, (i + 1) * PER_WORLD).map((l) => {
-          const open = l.id < save.open + 1;
-          return `<button class="pb-lv${l.boss ? ' boss' : ''}" data-level="${l.id}" ${open ? '' : 'disabled'} aria-label="Stufe ${l.id + 1}, ${l.name}${open ? '' : ', noch zu'}">${!open ? svg('schloss', 22) : `${l.boss ? svg('krone', 22) : l.id + 1}${starRow(mine[l.id] || 0)}`}</button>`;
-        }).join('')}</div></section>`;
-      }).join('')}</div></div></div>`;
-    ui.querySelector(`[data-level="${Math.min(save.next ?? 0, 44)}"]`)?.scrollIntoView({ block: 'center' });
+  function showLevels(back) {
+    const open = cleared() + AHEAD;
+    const sum = LEVELS.reduce((a, _, i) => a + (save.stars[i] || 0), 0);
+    const running = back === 'run';
+    show('list', `<div class="pb-list"><div class="pb-head"><h2>Levels</h2><p>${t('{n} von {all} Sternen', { n: sum, all: LEVELS.length * 3 })}</p><button type="button" data-do="${running ? 'resume' : 'start'}">${t(running ? 'Weiterspielen' : 'Zurück')}</button></div>
+      <div class="pb-grid">${LEVELS.map((lv, i) => {
+        const n = save.stars[i] || 0;
+        const locked = i >= open;
+        return `<button type="button" class="pb-lv${i === nextOpen() ? ' is-next' : ''}" data-level="${i}" ${locked ? 'disabled' : ''} aria-label="Level ${i + 1}, ${nameOf(lv)}, ${locked ? t('noch gesperrt') : t('{n} von {all} Sternen', { n, all: 3 })}"><canvas width="224" height="108"></canvas><b>${nameOf(lv)}</b><span>${i + 1}${locked ? '<em style="font-style:normal">' + t('gesperrt') + '</em>' : stars(n)}</span></button>`;
+      }).join('')}</div><p class="pb-note">${t('Drei Sterne gibt es, wenn du keinen Ball verlierst, zwei bei einem verlorenen Ball.')}</p></div>`, true);
+    screen.querySelectorAll('.pb-lv canvas').forEach((c, i) => thumbnail(c, LEVELS[i]));
+    screen.querySelector('.is-next')?.scrollIntoView({ block: 'center' });
   }
 
-  function showLevelEnd(won) {
-    enter('end');
-    const level = LEVELS[levelId];
-    const fast = sim.playT <= level.par;
-    const clean = sim.lost === 0;
-    const stars = won ? 1 + clean + fast : 0;
-    const best = (save.best[save.diff] ||= {});
-    const before = best[levelId] || 0;
-    const record = won && sim.score > before;
-    if (won) {
-      best[levelId] = Math.max(best[levelId] || 0, sim.score);
-      const mine = (save.stars[save.diff] ||= {});
-      mine[levelId] = Math.max(mine[levelId] || 0, stars);
-      save.open = Math.max(save.open, levelId + 2);
-      save.next = Math.min(LEVELS.length - 1, levelId + 1);
+  function thumbnail(canvas, level) {
+    const g = canvas.getContext('2d');
+    const { cols, list } = levelBricks(level);
+    const cw = canvas.width / cols;
+    const ch = Math.min(15, canvas.height / levelRows(level));
+    for (const b of list) {
+      const [x, y] = brickAt(b, 0.6, cols);
+      g.fillStyle = b.color;
+      g.fillRect(x * cw + 1, y * ch + 1, cw - 2.5, ch - 2.5);
     }
-    persist();
-    const last = levelId === LEVELS.length - 1;
-    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-end">
-      <h2>${won ? (last ? 'Alles zerlegt!' : `${level.name} geschafft`) : 'Keine Kugeln mehr'}</h2>
-      ${won ? starRow(stars) : ''}
-      <div class="pb-num pb-total">${fmt(sim.score)}</div>
-      <div class="pb-facts">
-        ${record ? `<span>Neue Bestmarke</span><b>+${fmt(sim.score - before)}</b>` : `<span>Bestmarke</span><b>${fmt(best[levelId] || 0)}</b>`}
-        <span class="${clean ? '' : 'no'}">Kugeln verloren</span><b>${sim.lost}</b>
-        <span class="${fast ? '' : 'no'}">Zeit, Ziel ${level.par} s</span><b>${Math.round(sim.playT)} s</b>
-        <span>Beste Kombo</span><b>${sim.maxCombo}</b>
-      </div>
-      <button class="pb-main" data-go="${won && !last ? 'next' : 'again'}">${won && !last ? 'Nächste Stufe' : 'Noch einmal'}</button>
-      <div class="pb-row">${won && !last ? '<button class="pb-quiet" data-go="again">Noch einmal</button>' : ''}<button class="pb-quiet" data-go="map">Stufen</button><button class="pb-quiet" data-go="menu">Menü</button></div>
-    </div></div>`;
-    armed();
   }
 
-  function showPicks() {
-    enter('pick');
-    const ids = offerUpgrades(run.ups, run.rand, run.lives);
-    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-pickcard">
-      <h2>Runde ${run.stage} geschafft</h2><p>${fmt(run.score)} Punkte. Such dir eine Verbesserung aus.</p>
-      <div class="pb-picks three">${ids.map((id) => {
-        const u = UPGRADES[id];
-        const have = run.ups[id] || 0;
-        return `<button class="pb-pick${u.risk ? ' risk' : ''}" data-pick="${id}"><span>${svg(id, 28)}</span><div><b>${u.name}${have ? ` ${have + 1}` : ''}</b><small>${u.risk ? '<em>Riskant.</em> ' : ''}${u.text}</small></div></button>`;
-      }).join('')}</div></div></div>`;
-    armed();
+  function showOver() {
+    const { score, stage } = core.s;
+    const record = score > bestBefore && bestBefore > 0;
+    const at = mode === 'levels' ? `Level ${indexOf(stage) + 1} · ${nameOf(LEVELS[indexOf(stage)])}` : `${t('Stufe {n}', { n: stage })} · ${nameOf(core.s.level)}`;
+    show('over', `<div class="pb-box"><p class="pb-sub">${t(record ? 'Neuer Rekord' : 'Runde vorbei')}</p><div class="pb-num">${fmt(score)}</div>
+      <p class="pb-sub">${at}${record || !bestBefore ? '' : ` · ${t('Rekord {n}', { n: fmt(bestBefore) })}`}</p>
+      <button type="button" class="pb-go" data-do="again">${mode === 'levels' ? t('Level {n} nochmal', { n: indexOf(stage) + 1 }) : t('Nochmal')}</button>
+      ${net ? '' : `<div class="pb-row"><button type="button" data-do="levels">${t('Level wählen')}</button><button type="button" data-do="start">${t('Menü')}</button></div>`}</div>`);
   }
 
-  function showRunEnd() {
-    enter('end');
-    const old = save.run[save.diff] || 0;
-    save.run[save.diff] = Math.max(old, run.score);
-    persist();
-    const ups = Object.entries(run.ups);
-    ui.innerHTML = `<div class="pb-screen"><div class="pb-card pb-end">
-      <h2>${run.score > old && old ? 'Neuer Rekord' : 'Lauf vorbei'}</h2>
-      <div class="pb-num pb-total">${fmt(run.score)}</div>
-      <div class="pb-facts"><span>Runde</span><b>${run.stage}</b><span>Beste Kombo</span><b>${run.combo}</b><span>Schmetterbälle</span><b>${run.smashes}</b>${old ? `<span>Rekord</span><b>${fmt(Math.max(old, run.score))}</b>` : ''}</div>
-      ${ups.length ? `<p>${ups.map(([id, n]) => UPGRADES[id].name + (n > 1 ? ` ×${n}` : '')).join(', ')}</p>` : ''}
-      <button class="pb-main" data-go="again">Neuer Lauf</button>
-      <div class="pb-row"><button class="pb-quiet" data-go="menu">Menü</button></div>
-    </div></div>`;
-    armed();
-  }
-
-  // Frantic clicking at the end of a stage must not press a button that has just appeared.
-  let armedAt = 0;
-  function armed() { armedAt = performance.now() + 450; }
-
-  function onClick(e) {
-    const b = e.target.closest('button');
-    if (!b || paused || performance.now() < armedAt) return;
+  // After a lost run the next try starts where it ended; the points start again.
+  function again() {
+    if (performance.now() - overAt < 700) return;
     sound.click();
-    const d = b.dataset;
-    if (d.mode) { mode = d.mode; if (!net) save.mode = mode; persist(); showStart(); ui.querySelector(`[data-mode="${mode}"]`).focus({ preventScroll: true }); }
-    else if (d.diff) { save.diff = d.diff; persist(); showStart(); ui.querySelector(`[data-diff="${d.diff}"]`).focus({ preventScroll: true }); }
-    else if (d.level) playLevel(Number(d.level));
-    else if (d.pick) {
-      run.ups[d.pick] = (run.ups[d.pick] || 0) + 1;
-      if (d.pick === 'herz') run.lives += 2;
-      if (d.pick === 'letzte') run.lives -= 1;
-      nextStage();
-    } else if (d.go) go(d.go);
+    begin(mode === 'levels' ? indexOf(core.s.stage) : undefined);
   }
 
-  function go(where) {
-    if (where === 'start') { if (mode === 'lauf') startRun(); else playLevel(Math.min(LEVELS.length - 1, save.next ?? 0)); }
-    else if (where === 'map') showMap();
-    else if (where === 'menu') { run = null; showStart(); }
-    else if (where === 'next') playLevel(levelId + 1);
-    else if (where === 'again') { if (run) startRun(); else playLevel(levelId); }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || paused) return;
+    if (b.dataset.level) { mode = 'levels'; sound.click(); return begin(Number(b.dataset.level)); }
+    const act = b.dataset.do;
+    if (act === 'again') return again();
+    sound.click();
+    if (act === 'play') { mode = 'levels'; begin(nextOpen()); }
+    else if (act === 'endless') { mode = 'endless'; begin(); }
+    else if (act === 'levels') showLevels(b === menuBtn && !core.s.over ? 'run' : 'menu');
+    else if (act === 'resume') show('');
+    else if (act === 'start') { mode = 'levels'; begin(nextOpen()); showStart(); }
+  });
+
+  /* ---- Layout: the original field, as large as the stage allows ---- */
+
+  const stage = createStage(root, layout, () => draw(1));
+  function layout() {
+    if (!core) return;
+    const { w, h } = stage;
+    const portrait = h > w * 1.15;
+    const H = portrait ? Math.round(clamp((420 * h) / w, 560, 880)) : 480;
+    if (portrait !== core.s.portrait || H !== core.s.H || !stage.ready) core.setup(portrait, H);
+    const s = core.s;
+    scale = Math.min(w / s.W, h / s.H);
+    ox = (w - s.W * scale) / 2;
+    oy = (h - s.H * scale) / 2;
+    u = clamp(1 / scale, 0.72, 1.9);
+    sprites.clear();
+    // the "Levels" button sits in the top rail
+    menuBtn.style.left = `${ox + s.W * scale * (portrait ? 0.62 : 0.5)}px`;
+    menuBtn.style.top = `${oy + (s.T * scale) / 2}px`;
+    menuBtn.style.transform = 'translate(-50%,-50%)';
+  }
+
+  /* ---- Picture ---- */
+
+  /** Blocks are drawn once in full sharpness and then only copied. */
+  function sprite(b) {
+    const key = `${b.color}|${b.type}|${b.w.toFixed(1)}|${b.h.toFixed(1)}`;
+    let c = sprites.get(key);
+    if (c) return c;
+    const k = scale * stage.dpr;
+    c = document.createElement('canvas');
+    c.width = Math.ceil((b.w + 4) * k);
+    c.height = Math.ceil((b.h + 8) * k);
+    const g = c.getContext('2d');
+    g.scale(k, k);
+    g.translate(2, 2);
+    const { w, h } = b;
+    bevel(g, 0, 0, w, h, b.color, 4.5, 3.5);
+    if (b.type === 'tnt') {
+      const inset = w > 48 ? 10 : 3;
+      g.fillStyle = 'rgba(10, 12, 18, 0.82)';
+      g.beginPath();
+      g.roundRect(inset, 4, w - inset * 2, h - 8, 3);
+      g.fill();
+      g.fillStyle = '#fde047';
+      g.font = `800 ${Math.min(h - 10, (w - inset * 2) * 0.5, 14)}px ${SANS}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('TNT', w / 2, h / 2 + 0.5);
+    } else if (b.type === 'steel') {
+      g.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      for (let x = 10; x < w - 12; x += 9) { g.beginPath(); g.moveTo(x + 4, 3); g.lineTo(x + 8, 3); g.lineTo(x + 4, h - 3); g.lineTo(x, h - 3); g.fill(); }
+      g.fillStyle = '#cbd5e1';
+      for (const [x, y] of [[5, 5], [w - 5, 5], [5, h - 5], [w - 5, h - 5]]) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
+    }
+    sprites.set(key, c);
+    return c;
+  }
+
+  function cracks(ctx, b, x, y) {
+    const dmg = b.maxHp - b.hp;
+    if (dmg <= 0 || b.type !== 'normal') return;
+    const k = Math.min(1, b.w / 50);
+    const cx = x + b.w * (0.38 + (b.seed % 5) * 0.06);
+    const cy = y + b.h * 0.5;
+    const line = (pts) => pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.strokeStyle = 'rgba(9, 13, 20, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    line([[cx - 10 * k, y + 2], [cx - 3 * k, cy - 1], [cx + 4 * k, cy + 3], [cx + 9 * k, y + b.h - 2]]);
+    if (dmg >= 2) {
+      line([[cx - 3 * k, cy - 1], [cx - 13 * k, y + b.h - 3]]);
+      line([[cx + 4 * k, cy + 3], [cx + 14 * k, y + 4]]);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    line([[cx - 9 * k, y + 2], [cx - 2 * k, cy - 1], [cx + 5 * k, cy + 3]]);
+    ctx.stroke();
+  }
+
+  const RGB = (hex) => `${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}`;
+
+  function draw(alpha) {
+    if (!core) return;
+    const { ctx, dpr, w, h } = stage;
+    const s = core.s;
+    const { paddle } = s;
+    const mix = (p, k) => p[`p${k}`] + (p[k] - p[`p${k}`]) * alpha;
+    const k = scale * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#080c14';
+    ctx.fillRect(0, 0, w, h);
+    const sh = s.shake > 0 && !paused && !quiet ? s.shake : 0;
+    ctx.setTransform(k, 0, 0, k, (ox + (Math.random() - 0.5) * sh * scale) * dpr, (oy + (Math.random() - 0.5) * sh * scale) * dpr);
+
+    // Floor with a soft light from above
+    const lit = ctx.createRadialGradient(s.W / 2, s.T, 20, s.W / 2, s.T + 60, s.H * 0.95);
+    lit.addColorStop(0, '#131c2c');
+    lit.addColorStop(1, '#080c14');
+    ctx.fillStyle = lit;
+    ctx.fillRect(s.L, s.T, s.R - s.L, s.H - s.T);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = s.L + 36; x < s.R; x += 44) { ctx.moveTo(x, s.T); ctx.lineTo(x, s.H); }
+    for (let y = s.T + 36; y < s.H; y += 44) { ctx.moveTo(s.L, y); ctx.lineTo(s.R, y); }
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of s.balls) glow(ctx, mix(b, 'x'), mix(b, 'y'), 70, '86, 194, 240', 0.13);
+    for (const f of flashes) glow(ctx, f.x, f.y, 85, RGB(f.color), 0.3 * (f.life / 0.22));
+    ctx.globalCompositeOperation = 'source-over';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(s.L, s.T, s.R - s.L, s.H - s.T);
+    ctx.clip();
+    for (const b of s.bricks) {
+      const x = mix(b, 'x');
+      const y = mix(b, 'y');
+      ctx.drawImage(sprite(b), x - 2, y - 2, b.w + 4, b.h + 8);
+      if (b.flash > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${(b.flash * 0.45).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(x, y, b.w, b.h, 4.5);
+        ctx.fill();
+      }
+      cracks(ctx, b, x, y);
+      if (b.type === 'normal' && b.maxHp > 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        for (let i = 0; i < b.hp; i++) { ctx.beginPath(); ctx.arc(x + b.w - 7 - i * 6, y + b.h - 6, 1.8, 0, 7); ctx.fill(); }
+      }
+    }
+    ctx.restore();
+
+    // Frame rails over the field, so blocks on a belt disappear into the wall
+    bevel(ctx, 0, s.T, s.L, s.H - s.T, '#1b2434', 0, 0);
+    bevel(ctx, s.R, s.T, s.W - s.R, s.H - s.T, '#1b2434', 0, 0);
+    bevel(ctx, 0, 0, s.W, s.T, '#1b2434', 0, 3);
+
+    for (const f of s.waves) {
+      ctx.globalAlpha = Math.max(0, f.life / 0.28);
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, 7);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const p of s.drops) {
+      const y = mix(p, 'y');
+      bevel(ctx, p.x - 19, y - 11, 38, 22, DROPS[p.kind][0], 6, 3);
+      ctx.fillStyle = '#090d14';
+      ctx.font = `800 14px ${SANS}`;
+      ctx.fillText(DROPS[p.kind][1], p.x, y + 0.5);
+    }
+    for (const l of s.lasers) {
+      const y = mix(l, 'y');
+      ctx.fillStyle = '#fda4af';
+      ctx.beginPath();
+      ctx.roundRect(l.x - 2, y - 8, 4, 16, 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(l.x - 0.8, y - 6, 1.6, 11);
+    }
+
+    const px = mix(paddle, 'x');
+    if (s.laserT > 0) for (const side of [-1, 1]) bevel(ctx, px + side * paddle.w * 0.37 - 4, s.PY - 6, 8, 8, '#94a3b8', 2, 0);
+    bevel(ctx, px - paddle.w / 2, s.PY, paddle.w, PADDLE_H, s.laserT > 0 ? '#f43f5e' : s.wideT > 0 ? '#56c2f0' : '#cbd5e1', 7, 4);
+    ctx.fillStyle = s.laserT > 0 ? '#fecdd3' : s.wideT > 0 ? '#e0f4fe' : '#56c2f0';
+    ctx.beginPath();
+    ctx.roundRect(px - paddle.w * 0.24, s.PY + 4.5, paddle.w * 0.48, 3.5, 2);
+    ctx.fill();
+
+    for (const b of s.balls) {
+      const spin = Math.min(1, Math.abs(b.spin) / 2.6);
+      ctx.fillStyle = spin > 0.35 ? '#a78bfa' : '#56c2f0';
+      b.trail.forEach((p, i) => {
+        ctx.globalAlpha = ((i + 1) / b.trail.length) * 0.28;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, b.r * (0.4 + 0.45 * (i / b.trail.length)), 0, 7);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      sphere(ctx, mix(b, 'x'), mix(b, 'y'), b.r, spin > 0.45 ? '#e0e7ff' : '#f8fafc', 3);
+    }
+
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+    hud(ctx, s);
+  }
+
+  function hud(ctx, s) {
+    const y = s.T / 2 + 1;
+    const size = Math.min(16 * u, s.T * 0.56);
+    const n = mode === 'levels' ? indexOf(s.stage) + 1 : s.stage;
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${size}px ${SANS}`;
+    ctx.fillStyle = '#eef1f7';
+    const head = mode === 'levels' ? `Level ${n}` : t('Stufe {n}', { n });
+    ctx.fillText(head, s.L + 6, y);
+    const x = s.L + 6 + ctx.measureText(head).width + 9;
+    ctx.fillStyle = '#b9c2d2';
+    ctx.font = `500 ${size}px ${SANS}`;
+    ctx.fillText(nameOf(s.level), x, y, s.W * (net ? 0.6 : s.portrait ? 0.51 : 0.45) - x);
+    for (let i = 0; i < s.lives; i++) sphere(ctx, s.W - 24 - i * 18, s.T / 2, 6.5, '#f43f5e', 1.5);
+
+    ctx.textAlign = 'center';
+    const buffs = [s.laserT > 0 && [t('Laser'), s.laserT, '#fda4af'], s.wideT > 0 && [t('Breit'), s.wideT, '#7dd3fc']].filter(Boolean);
+    buffs.forEach(([name, left, color], i) => {
+      ctx.fillStyle = color;
+      ctx.font = `700 ${15 * u}px ${SANS}`;
+      const at = (i - (buffs.length - 1) / 2) * 90 * u;
+      if (s.portrait) ctx.fillText(`${name} ${Math.ceil(left)}`, s.W / 2 + at, s.PY + 50);
+      else ctx.fillText(`${name} ${Math.ceil(left)}`, s.W * 0.74 + at, y);
+    });
+
+    if (banner && !s.over) {
+      ctx.globalAlpha = Math.min(1, banner.t * 2);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = `800 ${34 * Math.min(u, 1.3)}px ${DISPLAY}`;
+      ctx.fillText(head, s.W / 2, s.H * 0.6);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `600 ${18 * Math.min(u, 1.3)}px ${SANS}`;
+      ctx.fillText(nameOf(s.level), s.W / 2, s.H * 0.6 + 32);
+      if (banner.stars) {
+        const star = new Path2D(STAR);
+        for (let i = 0; i < 3; i++) {
+          ctx.save();
+          ctx.translate(s.W / 2 - 54 + i * 38, s.H * 0.6 - 64);
+          ctx.scale(1.35, 1.35);
+          if (i < banner.stars) { ctx.fillStyle = '#fbbf24'; ctx.fill(star); } else { ctx.strokeStyle = '#8792a6'; ctx.lineWidth = 1.4; ctx.stroke(star); }
+          ctx.restore();
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else if (!s.launched && !s.over && !view) {
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.92)';
+      ctx.font = `500 ${16 * u}px ${SANS}`;
+      ctx.fillText(t(touch ? 'Ziehen bewegt, Tippen startet' : 'Klick oder Leertaste startet den Ball'), s.W / 2, s.PY - 44);
+    }
+  }
+
+  function loop(now) {
+    raf = requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - (last || now)) / 1000);
+    last = now;
+    if (!paused && (!view || view === 'over')) {
+      acc += dt;
+      while (acc >= DT) {
+        core.step();
+        acc -= DT;
+      }
+      for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+      particles = particles.filter((p) => p.life > 0);
+      for (const f of flashes) f.life -= dt;
+      flashes = flashes.filter((f) => f.life > 0);
+      if (banner && (banner.t -= dt) <= 0) banner = null;
+    }
+    draw(paused || view === 'start' || view === 'list' ? 1 : acc / DT);
   }
 
   /* ---- Input ---- */
 
-  let drag = null;
-  const local = (e) => {
-    const r = root.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
-  };
-  const active = () => screen === 'play' && sim && !paused;
-
-  function onMove(e) {
-    if (!active()) return;
-    if (e.pointerType === 'mouse') {
-      const [x, y] = view.toField(...local(e));
-      if (sim.aim) sim.aimAt(x, y);
-      else sim.setPad(x);
-      return;
-    }
-    if (!drag || drag.id !== e.pointerId) return;
-    const unit = W / Math.max(1, view.toScreen(W, sim.padY)[0] - view.toScreen(0, sim.padY)[0]);
-    const dx = (e.clientX - drag.x) * unit;
-    drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y);
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-    if (sim.aim) {
-      sim.aimBy(dx * 0.2);
-      drag.aimed = true;
-      return;
-    }
-    sim.setPad(sim.pad.x + dx * 1.2);
-    // A quick flick upwards is a swing.
-    const now = performance.now();
-    drag.path.push([now, e.clientY]);
-    while (drag.path.length && now - drag.path[0][0] > 90) drag.path.shift();
-    if (drag.path.length && drag.path[0][1] - e.clientY > 24) {
-      drag.path.length = 0;
-      sim.press();
-    }
+  const playing = () => !paused && !view && !core.s.over;
+  function action() {
+    if (playing()) core.action();
+  }
+  function release() {
+    if (core) core.s.keys.left = core.s.keys.right = false;
+    drag = null;
   }
 
-  function onDown(e) {
-    if (e.target.closest('button') || !active()) return;
+  // Mouse: the paddle follows the cursor, also beside the field. Finger: relative, so the thumb never covers it.
+  const onMove = (e) => {
+    if (!playing()) return;
+    const { paddle, L, R } = core.s;
+    const lim = (x) => clamp(x, L + paddle.w / 2 + 2, R - paddle.w / 2 - 2);
+    if (e.pointerType === 'mouse') {
+      paddle.target = lim((e.clientX - root.getBoundingClientRect().left - ox) / scale);
+      return;
+    }
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    drag.x = e.clientX;
+    drag.moved += Math.abs(dx);
+    paddle.target = lim((paddle.target ?? paddle.x) + (dx / scale) * 1.35);
+  };
+  const onDown = (e) => {
     e.preventDefault();
+    if (!playing()) return;
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return;
       onMove(e);
-      sim.press();
-      return;
+      action();
+    } else if (drag) action(); // a second finger fires straight away
+    else {
+      drag = { id: e.pointerId, x: e.clientX, moved: 0, at: performance.now() };
+      core.s.paddle.target = core.s.paddle.x;
     }
-    if (drag) { sim.press(); return; } // second finger
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, path: [], aimed: Boolean(sim.aim) };
-    try { root.setPointerCapture(e.pointerId); } catch { /* pointer is gone already */ }
-    if (!sim.aim) sim.press();
-  }
-
-  function onUp(e) {
-    if (!drag || drag.id !== e.pointerId) return;
-    const aimed = drag.aimed;
+  };
+  const onUp = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const tap = e.type === 'pointerup' && drag.moved < 10 && performance.now() - drag.at < 400;
     drag = null;
-    if (active() && sim.aim && aimed && e.type === 'pointerup') sim.press();
-  }
-
-  const held = { l: false, r: false };
-  function keyDir() {
-    if (sim) sim.keyDir = active() ? (held.r ? 1 : 0) - (held.l ? 1 : 0) : 0;
-  }
-  function onKey(e) {
+    if (tap) action();
+  };
+  const onKey = (e) => {
     if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
-    const k = e.key.toLowerCase();
     const down = e.type === 'keydown';
-    if (k === 'arrowleft' || k === 'a' || k === 'arrowright' || k === 'd') {
-      if (down && !active()) {
-        if (k.startsWith('arrow') && down) moveFocus(k === 'arrowleft' ? -1 : 1, e);
-        return;
-      }
+    const k = e.key.toLowerCase();
+    const dir = k === 'arrowleft' || k === 'a' ? 'left' : k === 'arrowright' || k === 'd' ? 'right' : '';
+    if (dir) {
+      if (down && view) return;
       if (down) e.preventDefault();
-      if (k === 'arrowleft' || k === 'a') held.l = down;
-      else held.r = down;
-      keyDir();
-    } else if (down && (k === ' ' || k === 'arrowup' || k === 'w' || k === 'enter')) {
-      if (active()) {
-        e.preventDefault();
-        if (!e.repeat) sim.press();
-      } else if ((k === ' ' || k === 'enter') && !(document.activeElement && root.contains(document.activeElement) && document.activeElement.closest('.pb button'))) {
-        e.preventDefault();
-        if (!e.repeat && performance.now() >= armedAt) ui.querySelector('.pb-main, .pb-pick')?.click();
-      }
+      core.s.keys[dir] = down;
+    } else if (down && (k === ' ' || k === 'enter') && !e.target.closest?.('button, a, input')) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (view === 'start' || view === 'over') screen.querySelector('.pb-go').click();
+      else if (k === ' ') action();
     }
-  }
-  function moveFocus(step, e) {
-    const list = [...ui.querySelectorAll('button:not(:disabled)')];
-    if (!list.length) return;
-    e.preventDefault();
-    const at = list.indexOf(document.activeElement);
-    list[(at + step + list.length) % list.length].focus();
-  }
-  const release = () => { held.l = held.r = false; drag = null; keyDir(); };
+  };
 
-  root.addEventListener('click', onClick);
-  root.addEventListener('pointermove', onMove);
-  root.addEventListener('pointerdown', onDown);
-  root.addEventListener('pointerup', onUp);
-  root.addEventListener('pointercancel', onUp);
-  window.addEventListener('keydown', onKey);
-  window.addEventListener('keyup', onKey);
-  window.addEventListener('blur', release);
+  stage.canvas.addEventListener('pointerdown', onDown);
+  addEventListener('pointermove', onMove);
+  addEventListener('pointerup', onUp);
+  addEventListener('pointercancel', onUp);
+  addEventListener('keydown', onKey);
+  addEventListener('keyup', onKey);
+  addEventListener('blur', release);
 
-  view = createView($('.pb-stage'));
-  view.onFit = onFit;
-  const observer = new ResizeObserver(layout);
-  observer.observe(root);
-  showStart();
-  view.stage.onFrame(frame);
+  stage.fit();
+  begin();
+  stage.ready = true;
+  if (!net) showStart();
+  document.fonts?.load(`700 16px ${SANS}`).then(() => sprites.clear(), () => {});
+  raf = requestAnimationFrame(loop);
 
   return {
-    restart() {
-      release();
-      if (screen === 'start' || screen === 'map') return;
-      go('again');
-    },
+    restart,
     setPaused(value) {
       paused = Boolean(value);
-      release();
-      view.stage.setPaused(paused);
+      last = 0;
+      if (paused) release();
     },
     destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      persist();
-      offs.forEach((off) => off());
-      observer.disconnect();
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keyup', onKey);
-      window.removeEventListener('blur', release);
-      view.destroy();
+      cancelAnimationFrame(raf);
+      stage.destroy();
+      removeEventListener('pointermove', onMove);
+      removeEventListener('pointerup', onUp);
+      removeEventListener('pointercancel', onUp);
+      removeEventListener('keydown', onKey);
+      removeEventListener('keyup', onKey);
+      removeEventListener('blur', release);
       root.remove();
+      core = null;
     },
-    /** For the test scripts only. */
-    debug: { get sim() { return sim; }, play: playLevel, startRun, bot: () => { bot = null; const b = createBot(sim, 1); const step = sim.step; sim.step = () => { b(); step(); }; }, view },
+    debug: { get core() { return core; }, get view() { return view; }, begin(i) { mode = 'levels'; begin(i); }, endless() { mode = 'endless'; begin(); }, plan: (n) => core.s.level.name },
   };
 }
