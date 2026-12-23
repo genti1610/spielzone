@@ -170,6 +170,18 @@ export const games = [
     preview: 'assets/previews/kartensturm.mp4',
   },
   {
+    id: 'schiffe-versenken',
+    cover: 'assets/covers/schiffe-versenken.webp',
+    title: 'Schiffe versenken',
+    subtitle: 'Flotte verstecken, Gegner finden',
+    category: 'board',
+    featured: false,
+    players: '1–2P',
+    controls: 'Schiffe ziehen, Antippen dreht · Feld anklicken schießt · Pfeiltasten und Leertaste',
+    online: { min: 2, max: 2, mode: 'game' },
+    load: () => import('./schiffe-versenken.js').then((m) => m.mountSchiffeVersenken),
+  },
+  {
     id: 'ludo-club',
     cover: 'assets/covers/ludo-club.webp',
     title: 'Ludo',
