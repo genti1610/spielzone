@@ -5,7 +5,7 @@ Live: https://spielzone.islamapp.workers.dev (Cloudflare Workers, **jeder Push a
 ## Stand (23.12.2026, Runde 2)
 
 21 Spiele. Nach der Rückmeldung "zu kindlich" ist alles dunkler und erwachsener, Klassiker spielen sich wieder klassisch.
-Anzeigenamen weichen von den IDs ab: schlangenrevier = Serpent Ring, zellkampf = Cell Rush, mietkoenig = Skyline Tycoon,
+Anzeigenamen weichen von den IDs ab: schlangenrevier = Snake Fight, zellkampf = Cell Rush, mietkoenig = Skyline Tycoon,
 stapelwerk = Drop Stack, wuestensprint = Sandline, signalfolge = Echo Pads. Orbit Guard ist entfernt.
 Neu: `meme-runde` = Caption Clash (74 eigene Vorlagen in `js/games/meme/`, Fotos der Spieler werden nirgends gespeichert).
 Alle Spiele sind eigenständig gestaltet, siehe "Eigenständigkeit" in `docs/BRIEF.md`.

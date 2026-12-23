@@ -1,4 +1,4 @@
-// Rules of Serpent Ring without any drawing. Everybody runs this class: solo and host decide everything, a guest runs
+// Rules of Snake Fight without any drawing. Everybody runs this class: solo and host decide everything, a guest runs
 // a mirror of it (net.js). Who is simulated in full and where bots appear: arena/welt.js.
 import { wrapAngle, roughly } from '../arena/netz.js';
 import { World } from '../arena/welt.js';

@@ -1,4 +1,4 @@
-// Serpent Ring: one huge open arena, snakes of every size. The head follows the pointer, the body follows the head, and
+// Snake Fight: one huge open arena, snakes of every size. The head follows the pointer, the body follows the head, and
 // whoever runs into somebody else's body bursts into food. Rules: schlangenrevier/sim.js, bots.js; picture: scene.js;
 // online: net.js. Screens, clock and connection are shared with Cell Rush: arena/spiel.js.
 import { addStrings } from '../i18n.js';

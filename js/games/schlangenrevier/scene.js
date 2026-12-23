@@ -1,4 +1,4 @@
-// Picture of Serpent Ring, drawn straight with WebGL2: a mossy ground of large scales, glowing food, snakes as shaded
+// Picture of Snake Fight, drawn straight with WebGL2: a mossy ground of large scales, glowing food, snakes as shaded
 // ribbons along their trail. Everything visible goes out in a handful of draw calls.
 import { createGL, createText, pack, CAMERA } from '../arena/gl.js';
 import { viewOf, girth, Trail } from './sim.js';

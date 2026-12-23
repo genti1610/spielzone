@@ -1,4 +1,4 @@
-// Online part of Serpent Ring. A body is just the way its head took, so whoever steers draws the exact path at once and
+// Online part of Snake Fight. A body is just the way its head took, so whoever steers draws the exact path at once and
 // reports it; the host checks speed and place and decides crashes and meals. A snake that comes into view arrives once
 // with its whole trail, from then on its head is enough. How messages are put together: arena/post.js.
 import { u, pos, spot, ang, ms, Reader, Stream, wrapAngle } from '../arena/netz.js';

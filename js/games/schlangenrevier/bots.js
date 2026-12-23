@@ -1,4 +1,4 @@
-// Bots of Serpent Ring: look for food, feel ahead for bodies, cut others off, coil around smaller ones.
+// Bots of Snake Fight: look for food, feel ahead for bodies, cut others off, coil around smaller ones.
 import { wrapAngle } from '../arena/netz.js';
 import { gapTo, SPEED, BOOST_MIN, turnOf } from './sim.js';
 

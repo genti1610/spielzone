@@ -1,6 +1,6 @@
 // Cell Rush: one huge open slide, cells of every size. Eat what is smaller, flee from what is bigger, split to jump,
 // throw mass to feed or to shoot spikes. Rules: zellkampf/sim.js, bots.js; picture: scene.js; online: net.js.
-// Screens, clock and connection are shared with Serpent Ring: arena/spiel.js.
+// Screens, clock and connection are shared with Snake Fight: arena/spiel.js.
 import { addStrings } from '../i18n.js';
 import { mountArena } from './arena/spiel.js';
 import { ICON } from './arena/stil.js';

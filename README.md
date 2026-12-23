@@ -9,7 +9,7 @@ Reines HTML, CSS und ES-Module ohne Build. Einzige Bibliothek ist Three.js, geb√
 | --- | --- |
 | Action & 3D | Kistenkampf |
 | Party & Online | Caption Clash, Wortagenten, Kritzelraten, Stadt Land Fluss |
-| Arena .io | Serpent Ring, Snake, Cell Rush |
+| Arena .io | Snake Fight, Snake, Cell Rush |
 | Puzzle | Rasterbau, Drop Stack, Echo Pads |
 | Brett & Karten | Schach, Kartensturm, Skyline Tycoon, Schiffe versenken, Ludo |
 | Arcade | Sandline, Gravity Flip, Neon Drift, Prism Breaker, Cyber Duel |

@@ -1,4 +1,4 @@
-// Skins of Serpent Ring. The patterns come from real snakes: bands, zigzag, saddles, diamonds. The same formulas exist
+// Skins of Snake Fight. The patterns come from real snakes: bands, zigzag, saddles, diamonds. The same formulas exist
 // twice, here for the small pictures in the menu and in scene.js for the graphics card.
 export const PATTERN = { stripe: 0, band: 1, zigzag: 2, diamond: 3, saddle: 4, chevron: 5, lines: 6, weave: 7, fade: 8, spots: 9 };
 const s = (name, pattern, a, b, c, glow) => ({ name, pattern: PATTERN[pattern], a, b, c, glow });

@@ -127,7 +127,7 @@ scenes.stapelwerk = (s) => {
   return view([0, 1.95, 0], 0, 12, 12.2, '#241645', { keyColor: '#fff0ff', key: 1.8, rimColor: '#c4a8ff', rim: 3, domeColor: '#b79bff', dome: 0.28 }, { lens: 0.03 });
 };
 
-/* ---- Serpent Ring: two patterned snakes circling in a dark arena ---- */
+/* ---- Snake Fight: two patterned snakes circling in a dark arena ---- */
 function serpent(p, pts, r, base, mark, { head = 1 } = {}) {
   const seg = 1100, rad = 72; const g = sweep(pts, (t) => r * (t < 0.42 ? 0.1 + 0.9 * Math.pow(t / 0.42, 0.75) : 1 - 0.32 * Math.max(0, (t - 0.86) / 0.14)), { seg, radial: rad });
   // diamond pattern: every quad picks the ground or the marking

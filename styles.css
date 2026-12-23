@@ -132,7 +132,6 @@ kbd {
   width: 32px;
   height: 26px;
   object-fit: contain;
-  filter: brightness(0) invert(0.95);
 }
 
 .category-tabs {
