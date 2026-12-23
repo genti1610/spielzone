@@ -172,7 +172,7 @@ export function createArenaStage(host, { background, fov = 36, tilt = 0.98, ligh
       const c = stage.camera;
       const w = host.clientWidth || 1;
       const h = host.clientHeight || 1;
-      const need = Math.max(cam.view * 0.82 / Math.min(1, (w / h) * 1.05), cam.view * 0.82);
+      const need = Math.max(cam.view * 0.82 / Math.max(0.6, Math.min(1, (w / h) * 1.05)), cam.view * 0.82);
       const d = Math.min(150, need / Math.tan((fov * Math.PI) / 360));
       const q = cam.shake ? Math.sin(performance.now() / 23) * cam.shake : 0;
       c.position.set(cam.x + q, Math.sin(tilt) * d, cam.y + Math.cos(tilt) * d);

@@ -1,942 +1,449 @@
-// Gravity Flip — 120Hz 2.5D extruded perspective corridor with coyote/buffer polarity switch & mid-air polarity rings
-import { createHiDPICanvas, drawBevelBlock, draw3DSphere, drawOverlayCard, isPortrait, isTouch, drawKey } from './engine.js';
+// Gravity Flip: screens, input, sound and progress. Rules: gravity-flip/sim.js, courses: chunks.js, picture: view.js.
+import { DT, DIFFS, buildLevel, clone, createCourse, createRun, extendEndless, rng, solve, step, tap } from './gravity-flip/sim.js';
+import { LEVELS, WORLDS, COINS } from './gravity-flip/chunks.js';
+import { createView, LOOKS } from './gravity-flip/view.js';
+import { CSS, svg } from './gravity-flip/style.js';
 
-// Pure rules (also used by the headless beatability check)
-export const GFLIP = {
-  FIXED_DT: 1 / 120,
-  FLOOR_H: 38,
-  SIZE: 28,
-  GRAVITY: 2720,
-  LAUNCH_VY: 268,
-  MAX_VY: 950,
-  COYOTE_TIME: 0.09,
-  BUFFER_TIME: 0.12,
-  START_SPEED: 298,
-  MAX_SPEED: 635,
-  HITBOX_INSET: 4,
-  WALL_W: 28,
-  GATE_W: 14,
-  RESTART_LOCK: 0.65,
+const KEY = 'spielzone_gravity_v1';
+const PER = 6;
+const fmt = (n) => Math.round(n).toLocaleString('de-DE');
+const ZONE_TEXT = {
+  hoch: 'Hier fällst du immer nach oben', runter: 'Hier fällst du immer nach unten', sturz: 'Talfahrt: Du wirst immer schneller', steig: 'Bergauf: Du wirst langsamer',
+  leicht: 'Federleicht: Du kannst in der Luft drehen', schwer: 'Bleischwer: Du fällst doppelt so schnell', sperre: 'Gesperrt: Hier kannst du nicht drehen',
 };
+const WHY = { stachel: 'Aufgespießt', wand: 'Gegen die Wand', kugel: 'Überrollt', klemme: 'Eingeklemmt', sturz: 'Ins Leere gefallen' };
 
-export function gflipGeom(worldH, playerX) {
-  const minY = GFLIP.FLOOR_H;
-  const maxY = worldH - GFLIP.FLOOR_H - GFLIP.SIZE;
-  return { H: worldH, PX: playerX, MIN_Y: minY, MAX_Y: maxY, TRAVEL: maxY - minY };
-}
-
-/** Time a flip needs to travel from one rail to the other. */
-export function gflipCrossTime(geom) {
-  let y = 0;
-  let vy = GFLIP.LAUNCH_VY;
-  let t = 0;
-  while (y < geom.TRAVEL) {
-    vy = Math.min(GFLIP.MAX_VY, vy + GFLIP.GRAVITY * GFLIP.FIXED_DT);
-    y += vy * GFLIP.FIXED_DT;
-    t += GFLIP.FIXED_DT;
+function readSave() {
+  const empty = { diff: 'normal', mode: 'reise', open: 1, next: 0, stars: {}, best: {}, flips: 0, seen: {} };
+  try {
+    const data = { ...empty, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+    if (!DIFFS[data.diff]) data.diff = 'normal';
+    return data;
+  } catch {
+    return empty;
   }
-  return t;
 }
 
-export function gflipSpeedAfter(speed, dt) {
-  return Math.min(GFLIP.MAX_SPEED, speed + dt * (8.5 + speed * 0.0085));
-}
+export function mountGravityFlip(container, { onScore, getBest, sound, net }) {
+  const save = readSave();
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* private mode */ } };
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const root = document.createElement('div');
+  root.className = 'gf';
+  root.innerHTML = `<style>${CSS}</style><div class="gf-stage"></div>
+    <div class="gf-hud" hidden><div class="gf-bar"></div><div class="gf-hint off"></div><div class="gf-ban" aria-live="polite"></div></div>
+    <div class="gf-ui"></div>`;
+  container.appendChild(root);
+  const $ = (q) => root.querySelector(q);
+  const hud = $('.gf-hud');
+  const bar = $('.gf-bar');
+  const hint = $('.gf-hint');
+  const ban = $('.gf-ban');
+  const ui = $('.gf-ui');
 
-function launch(p, midAir) {
-  p.gravDir *= -1;
-  p.vy = p.gravDir * (midAir ? GFLIP.LAUNCH_VY * 1.15 : GFLIP.LAUNCH_VY);
-  p.grounded = false;
-  p.coyote = 0;
-  p.buffer = 0;
-}
-
-/** One physics step of the player core. Returns 'flip', 'airflip', 'land' or null. */
-export function gflipStepPlayer(p, geom, dt) {
-  let event = null;
-  if (p.grounded) p.coyote = GFLIP.COYOTE_TIME;
-  else p.coyote = Math.max(0, p.coyote - dt);
-
-  if (p.buffer > 0) {
-    p.buffer = Math.max(0, p.buffer - dt);
-    if (p.coyote > 0) {
-      launch(p, false);
-      event = 'flip';
-    } else if (p.air > 0) {
-      p.air -= 1;
-      launch(p, true);
-      event = 'airflip';
-    }
-  }
-
-  p.vy = Math.max(-GFLIP.MAX_VY, Math.min(GFLIP.MAX_VY, p.vy + p.gravDir * GFLIP.GRAVITY * dt));
-  p.y += p.vy * dt;
-
-  const wasGrounded = p.grounded;
-  if (p.y >= geom.MAX_Y) {
-    p.y = geom.MAX_Y;
-    p.vy = 0;
-    p.grounded = p.gravDir === 1;
-  } else if (p.y <= geom.MIN_Y) {
-    p.y = geom.MIN_Y;
-    p.vy = 0;
-    p.grounded = p.gravDir === -1;
-  } else {
-    p.grounded = false;
-  }
-  if (p.grounded && !wasGrounded) {
-    p.air = 0; // the backup charge only lasts until the next landing
-    event = 'land';
-  }
-  return event;
-}
-
-export function gflipHitsWall(y, w, geom) {
-  const l = geom.PX + GFLIP.HITBOX_INSET;
-  const r = geom.PX + GFLIP.SIZE - GFLIP.HITBOX_INSET;
-  return r > w.x && l < w.x + w.w && y + GFLIP.SIZE - GFLIP.HITBOX_INSET > w.y && y + GFLIP.HITBOX_INSET < w.y + w.h;
-}
-
-export function gflipTouchesRing(y, ring, geom) {
-  return Math.hypot(ring.x - (geom.PX + GFLIP.SIZE / 2), ring.y - (y + GFLIP.SIZE / 2)) <= ring.r + GFLIP.SIZE * 0.55;
-}
-
-/** Ring contact: flips in mid-air and leaves one backup flip. */
-export function gflipUseRing(p) {
-  if (p.grounded) {
-    p.air = Math.min(2, p.air + 1);
-    return false;
-  }
-  launch(p, true);
-  p.air = 1;
-  return true;
-}
-
-/** Builds the next obstacle pattern starting at world x. `speed` is in world px/s. */
-export function gflipMakePattern({ geom, speed, zone, count, lastSide, x, rand = Math.random }) {
-  const { FLOOR_H, WALL_W: wallW } = GFLIP;
-  const { H, TRAVEL } = geom;
-  const cross = gflipCrossTime(geom);
-  const diff = Math.min(1, (zone - 1) / 7);
-  const walls = [];
-  const coins = [];
-  const rings = [];
-  const wall = (wx, y, h, side) => walls.push({ x: wx, prevX: wx, y, w: wallW, h, side });
-  const coin = (cx, cy) => coins.push({ x: cx, prevX: cx, y: cy, r: 8.5 });
-  const ring = (rx, ry, r) => rings.push({ x: rx, prevX: rx, y: ry, r, phase: rand() * Math.PI * 2 });
-
-  // Staggered S-curve chicane with a mid-air polarity ring
-  if (count >= 3 && (count % 4 === 0 || (zone >= 2 && rand() < 0.34))) {
-    const entrySide = lastSide === 'top' ? 'bottom' : 'top';
-    const oppSide = entrySide === 'bottom' ? 'top' : 'bottom';
-    const h1 = Math.round(TRAVEL * 0.46);
-    wall(x, entrySide === 'top' ? FLOOR_H : H - FLOOR_H - h1, h1, entrySide);
-
-    const ringX = x + wallW + Math.max(86, Math.round(speed * 0.23));
-    const ringY = entrySide === 'bottom' ? H * 0.44 : H * 0.56;
-    ring(ringX, ringY, 17);
-
-    const secondX = ringX + Math.max(138, Math.round(speed * 0.38));
-    const h2 = Math.round(TRAVEL * 0.48);
-    wall(secondX, oppSide === 'top' ? FLOOR_H : H - FLOOR_H - h2, h2, oppSide);
-
-    const swoopY = entrySide === 'bottom' ? H - FLOOR_H - 36 : FLOOR_H + 36;
-    coin(secondX - 24, (ringY + swoopY) * 0.5);
-    coin(secondX + wallW * 0.5, swoopY);
-
-    const margin = Math.max(0.16, 0.34 - diff * 0.16);
-    const nextX = secondX + wallW + speed * (cross + margin) + (1 - diff * 0.4) * (40 + rand() * 95);
-    return { walls, coins, rings, nextX, lastSide: entrySide };
-  }
-
-  let side = lastSide;
-  let lead = 0;
-  if (zone >= 2 && rand() < Math.min(0.42, 0.16 + zone * 0.06)) {
-    // Two thin stubs, one on each rail: flip and be airborne while passing between them
-    const spread = Math.min(30, 8 + zone * 3);
-    const topH = 44 + Math.floor(rand() * spread);
-    const botH = 44 + Math.floor(rand() * spread);
-    const gateW = GFLIP.GATE_W;
-    lead = speed * 0.12;
-    wall(x + lead, FLOOR_H, topH, 'top');
-    wall(x + lead, H - FLOOR_H - botH, botH, 'bottom');
-    walls[0].w = gateW;
-    walls[1].w = gateW;
-    const centerY = (FLOOR_H + topH + (H - FLOOR_H - botH)) / 2;
-    if (rand() < 0.55) ring(x + lead + gateW * 0.5, centerY, 16);
-    else coin(x + lead + gateW * 0.5, centerY);
-  } else {
-    side = rand() < 0.72 ? (lastSide === 'top' ? 'bottom' : 'top') : lastSide;
-    const minH = Math.round(TRAVEL * 0.31);
-    const maxH = Math.round(TRAVEL * 0.56);
-    const h = minH + Math.floor(rand() * (maxH - minH + 1));
-    wall(x, side === 'top' ? FLOOR_H : H - FLOOR_H - h, h, side);
-    if (rand() < 0.8) coin(x + wallW * 0.5, side === 'top' ? H - FLOOR_H - 34 : FLOOR_H + 34);
-  }
-
-  const margin = Math.max(0.15, 0.34 - diff * 0.17);
-  const nextX = x + lead + wallW + speed * (cross + margin) + (1 - diff * 0.45) * (38 + rand() * 120);
-  return { walls, coins, rings, nextX, lastSide: side };
-}
-
-export function mountGravityFlip(container, { onScore, getBest, sound }) {
-  const { FIXED_DT, FLOOR_H, BUFFER_TIME, START_SPEED, MAX_SPEED } = GFLIP;
-  const DECK_DEPTH = 10; // 3D visible inner ceiling/floor perspective deck strip
-  const EXTRUDE_X = 12;  // 3D extruded barrier side face width
-  const PLAYER_SIZE = GFLIP.SIZE;
-  const touch = isTouch();
-
-  // Layout (decided on mount and on every restart)
-  let canvas = null;
-  let ctx = null;
-  let CW = 0; // canvas logical size
-  let CH = 0;
-  let portrait = false;
-  let zoom = 1;
-  let originY = 0;
-  let W = 740; // visible corridor width in world units
-  let H = 400; // corridor height in world units
-  let PLAYER_X = 136;
-  let speedScale = 1;
-  let geom = gflipGeom(H, PLAYER_X);
-  let pad = null;
-  let padHeld = 0;
-
-  const ZONES = [
-    { name: 'Cryo', accent: '#5eead4', bgTop: '#0b1019', bgBot: '#101827', wall: '#f43f5e', wallSide: '#9f1239', wallCap: '#fda4af' },
-    { name: 'Solar', accent: '#fbbf24', bgTop: '#16120b', bgBot: '#211910', wall: '#fb7185', wallSide: '#9f1239', wallCap: '#fecdd3' },
-    { name: 'Flux', accent: '#a78bfa', bgTop: '#110c1c', bgBot: '#1c1330', wall: '#fb923c', wallSide: '#9a3412', wallCap: '#fed7aa' },
-    { name: 'Apex', accent: '#38bdf8', bgTop: '#09131d', bgBot: '#0f2133', wall: '#ef4444', wallSide: '#991b1b', wallCap: '#fca5a5' },
-  ];
-
-  // y, vy, gravDir (1 = floor, -1 = ceiling), grounded, coyote/buffer timers, backup air flips
-  const player = { y: 0, vy: 0, gravDir: 1, grounded: true, coyote: 0, buffer: 0, air: 0 };
-  let prevY = 0;
-
-  let speed = START_SPEED;
-  let distance = 0;
-  let prevDistance = 0;
-  let bonus = 0;
-  let score = 0;
-  let zone = 1;
-  let lastSide = 'bottom';
-  let patternCount = 0;
-  let nextWallX = W + 210;
-
-  let walls = [];
-  let coins = [];
-  let polarityRings = []; // Blue mid-air polarity ring pickups
-  let ringBursts = [];
-  let dust = [];
-  let panels = [];
-  let trail = [];
-
-  let squashX = 1;
-  let squashY = 1;
-  let shake = 0;
-  let time = 0;
-  let started = false;
+  let view = null;
+  let run = null;
+  let screen = 'start';
+  let mode = net ? 'endlos' : save.mode;
+  let level = 0;
+  let endless = false;
+  let lives = 0;
+  let falls = 0;
+  let coins = 0;
+  let mark = null; // where the next attempt starts: { run, coins }
+  let hold = 0;
+  let deadT = 0;
+  let acc = 0;
+  let plan = null;
+  let auto = null; // tests only
+  let rand = null;
+  let hintT = 0;
   let paused = false;
-  let gameOver = false;
-  let deadTime = 0;
-  let banner = 0;
-  let bestAtStart = 0;
-  let accumulator = 0;
-  let rafId = 0;
-  let lastTime = 0;
+  let destroyed = false;
+  let armedAt = 0;
+  let shown = '';
+  let seed = (Math.random() * 2 ** 31) | 0;
+  const offs = [];
+  const diff = () => (net ? 'normal' : save.diff);
 
-  function setupLayout() {
-    const tall = isPortrait(container);
-    const cw = tall ? 400 : 740;
-    const ch = tall
-      ? Math.round(Math.min(780, Math.max(580, (400 * container.clientHeight) / Math.max(1, container.clientWidth))))
-      : 400;
-    if (canvas && cw === CW && ch === CH) return;
-    if (canvas) {
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.remove();
-    }
-    portrait = tall;
-    CW = cw;
-    CH = ch;
-    H = tall ? 500 : 400;
-    zoom = tall ? Math.min(400 / 480, (CH - 190) / H) : 1;
-    W = CW / zoom;
-    PLAYER_X = tall ? 52 : 136;
-    // Slower corridor on the narrow view keeps the same time to react to what appears on screen
-    speedScale = tall ? 0.72 : 1;
-    geom = gflipGeom(H, PLAYER_X);
-    if (tall) {
-      const spare = CH - 56 - H * zoom;
-      const padH = Math.min(230, spare - 34);
-      originY = 56 + Math.max(0, (spare - padH - 34) / 2);
-      const padY = originY + H * zoom + 18;
-      pad = { x: 14, y: padY, w: CW - 28, h: padH };
+  let seeded = !net || net.isHost;
+  /** In a race the endless game starts by itself. */
+  function race() { if (!destroyed && screen === 'start') { endless = true; begin(); } }
+
+  // A race is fair when everybody runs the same course.
+  if (net) {
+    if (net.isHost) {
+      offs.push(net.on('gf-ask', (_, from) => net.send('gf-seed', seed, from)));
+      net.send('gf-seed', seed);
     } else {
-      originY = 0;
-      pad = null;
-    }
-    ({ canvas, ctx } = createHiDPICanvas(container, CW, CH));
-    canvas.addEventListener('pointerdown', onPointerDown);
-  }
-
-  function spawnLandingDust(isCeiling, col = '#cbd5e1') {
-    const baseY = isCeiling ? FLOOR_H : H - FLOOR_H;
-    const dirY = isCeiling ? 1 : -1;
-    for (let i = 0; i < 7; i++) {
-      const life = 0.24 + Math.random() * 0.12;
-      dust.push({
-        x: PLAYER_X + PLAYER_SIZE * (0.15 + Math.random() * 0.7),
-        y: baseY,
-        vx: -speed * 0.3 + (Math.random() - 0.5) * 95,
-        vy: dirY * (28 + Math.random() * 82),
-        life,
-        maxLife: life,
-        size: 2.8 + Math.random() * 2.2,
-        color: col,
-      });
+      offs.push(net.on('gf-seed', (value) => {
+        if (!Number.isInteger(value) || seeded) return;
+        seed = value;
+        seeded = true;
+        if (screen === 'start' && view) race();
+      }));
+      net.send('gf-ask', 0);
     }
   }
 
-  function spawnRingWave(x, y, color = '#38bdf8') {
-    ringBursts.push({ x, y, r: 10, maxR: 54, life: 0.28, maxLife: 0.28, color });
+  function layout() {
+    root.classList.toggle('up', root.clientHeight > root.clientWidth * 1.05);
+    root.classList.toggle('low', root.clientHeight < 480);
   }
 
-  function queueFlip() {
-    if (paused) return;
-    if (gameOver) {
-      if (deadTime >= GFLIP.RESTART_LOCK) {
-        sound.click();
-        restart();
+  /* ---- Course of the game ---- */
+
+  const score = () => (endless ? Math.max(0, Math.floor(run.x - 1.5)) + coins * 10 : coins * 10 + Math.floor(Math.max(0, run.x - 1.5)));
+
+  function begin() {
+    enter('play');
+    lives = endless ? (diff() === 'leicht' ? 3 : 1) : DIFFS[diff()].lives;
+    falls = 0;
+    coins = 0;
+    let course;
+    if (endless) {
+      rand = rng(seed);
+      course = createCourse(7.2);
+      course.endless = true;
+      while (course.w < 60) extendEndless(course, rand);
+    } else course = buildLevel(level);
+    run = createRun(course, { speed: DIFFS[diff()].speed });
+    run.ev = [];
+    mark = { run: clone(run), coins: 0 };
+    hold = 0.7;
+    deadT = 0;
+    acc = 0;
+    shown = '';
+    view.setLook(endless ? 0 : Math.floor(level / PER));
+    view.setRun(run);
+    onScore(0);
+    banner(endless ? 'Lauf!' : LEVELS[level].n, endless ? '' : `Stufe ${level + 1}`);
+    if (save.flips < 4) say(touch ? 'Tippen dreht die Schwerkraft um' : 'Leertaste oder Klick dreht die Schwerkraft um', 6);
+  }
+
+  function again() {
+    run = clone(mark.run);
+    run.ev = [];
+    coins = mark.coins;
+    view.setRun(run, { fresh: false });
+    hold = 0.45;
+    deadT = 0;
+    acc = 0;
+  }
+
+  function demo() {
+    const w = Math.min(3, Math.floor(Math.max(0, save.open - 1) / PER));
+    const course = buildLevel(w * PER + Math.floor(Math.random() * PER));
+    run = createRun(course, { speed: 0.9 });
+    run.ev = [];
+    const r = solve(run, { slack: 4, every: 6, width: 40, until: 78 });
+    plan = r.ok ? r.taps : [];
+    run.tick = 0;
+    run.until = r.ok ? 76 : Math.max(8, r.x - 14);
+    view.setLook(w);
+    view.setRun(run);
+    acc = 0;
+  }
+
+  const fallen = () => {
+    falls += 1;
+    lives -= 1;
+    sound.tone(210, 0.2, 'sawtooth', 0.08, 70);
+    sound.noise(0.18, 0.12, 700);
+    [0, 70, 130, 210].forEach((d, i) => later(() => sound.tone(300 + ((i * 137) % 260), 0.05, 'triangle', 0.07, 160), 120 + d));
+    if (navigator.vibrate) navigator.vibrate(40);
+    if (lives > 0) banner(WHY[run.dead], lives > 50 ? '' : lives === 1 ? 'Letzter Versuch' : `Noch ${lives} Versuche`);
+    else banner(WHY[run.dead]);
+  };
+  const timers = new Set();
+  function later(fn, ms) {
+    const id = setTimeout(() => { timers.delete(id); if (!destroyed) fn(); }, ms);
+    timers.add(id);
+  }
+
+  function onEvent(e) {
+    view.event(e);
+    if (screen !== 'play') return;
+    if (e.k === 'flip') {
+      if (e.how === 'zone' || e.how === 'trampolin') return;
+      save.flips += 1;
+      sound.tone(e.g > 0 ? 260 : 420, 0.13, 'triangle', 0.08, e.g > 0 ? 560 : 200);
+    } else if (e.k === 'land') { sound.tone(150, 0.05, 'triangle', 0.09, 95); sound.noise(0.03, 0.04, 800); }
+    else if (e.k === 'coin') {
+      const big = e.m.k === 'S';
+      coins += big ? 5 : 1;
+      const f = 660 * 2 ** ((coins % 8) / 12);
+      sound.tone(f, 0.09, 'triangle', 0.07, f * 1.5);
+      if (big) { sound.tone(f * 1.5, 0.25, 'triangle', 0.07, f * 2); banner('Sterntaler', '+5 Münzen'); }
+    } else if (e.k === 'ring') { sound.powerup(); say('Einmal in der Luft drehen', 2); }
+    else if (e.k === 'schalter') { sound.tone(180, 0.07, 'square', 0.06, 240); sound.tone(520, 0.12, 'triangle', 0.07, 780); }
+    else if (e.k === 'trampolin') sound.tone(170, 0.25, 'sine', 0.12, 620);
+    else if (e.k === 'tempo') sound.tone(e.g > 1 ? 300 : 500, 0.25, 'triangle', 0.06, e.g > 1 ? 700 : 250);
+    else if (e.k === 'zone') {
+      sound.tone(240, 0.3, 'sine', 0.06, 360);
+      if ((save.seen[e.zone] || 0) < 3) { save.seen[e.zone] = (save.seen[e.zone] || 0) + 1; say(ZONE_TEXT[e.zone], 2.4); }
+    } else if (e.k === 'twin') { sound.tone(500, 0.2, 'triangle', 0.07, 900); if ((save.seen.twin || 0) < 3) { save.seen.twin = (save.seen.twin || 0) + 1; say('Jetzt lauft ihr zu zweit. Beide müssen durchkommen', 3); } }
+    else if (e.k === 'goal') [0, 4, 7, 12, 16].forEach((n, i) => later(() => sound.tone(392 * 2 ** (n / 12), 0.2, 'triangle', 0.08), i * 80));
+    else if (e.k === 'dead') fallen();
+  }
+
+  function advance() {
+    if (plan) {
+      if (plan.includes(run.tick)) tap(run);
+      run.tick += 1;
+      if (run.x > run.until) { demo(); return; }
+    }
+    if (auto && auto.taps.includes(auto.n++)) tap(run);
+    step(run);
+    if (!plan) {
+      const { course } = run;
+      if (endless) {
+        if (course.w < run.x + 60) extendEndless(course, rand);
       }
+      // flags: the next attempt starts here
+      const flag = endless ? (diff() === 'leicht' ? course.parts.find((p) => p.x0 + 1 > mark.run.x + 0.5 && p.x0 + 1 <= run.x)?.x0 : undefined) : DIFFS[diff()].flags && course.flags.find((f) => f > mark.run.x && f <= run.x);
+      if (flag && run.a.ground && !run.dead && !run.b) {
+        mark = { run: clone(run), coins };
+        if (!endless) { banner('Fähnchen'); sound.tone(523, 0.12, 'triangle', 0.07, 784); }
+      }
+    }
+    if (run.ev.length) {
+      const list = run.ev;
+      run.ev = [];
+      for (const e of list) onEvent(e);
+    }
+  }
+
+  function frame(dt) {
+    if (destroyed || !run) return true;
+    const live = screen === 'play' || plan;
+    if (live && hold > 0 && !plan) hold -= dt;
+    else if (live && !run.dead) {
+      acc += dt;
+      while (acc >= DT && !run.dead) { acc -= DT; const r = run; advance(); if (r !== run) break; }
+    } else if (live) {
+      deadT += dt;
+      acc = 0;
+      if (plan) { if (deadT > 1) { deadT = 0; demo(); } }
+      else if (run.dead === 'ziel') { if (deadT > 1.1) finish(true); }
+      else if (deadT > (lives > 0 ? 0.8 : 1.2)) { if (lives > 0) again(); else finish(false); }
+    }
+    const rest = hold > 0 || run.dead ? 0 : acc * run.course.v * run.speed * run.tempo;
+    view.draw(run.x + rest, dt);
+    drawHud(dt);
+    return true;
+  }
+
+  /* ---- HUD ---- */
+
+  function drawHud(dt) {
+    if (screen !== 'play') return;
+    if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.add('off');
+    const caps = lives > 9 ? '' : `<div class="gf-tag gf-lives" aria-label="${lives} Versuche">${endless ? (lives > 1 ? svg('muetze').repeat(lives) : '') : Array.from({ length: DIFFS[diff()].lives }, (_, i) => svg('muetze', i < lives ? '' : 'no')).join('')}</div>`;
+    const id = `${coins}|${lives}|${endless}`;
+    if (id !== shown) {
+      shown = id;
+      bar.innerHTML = endless
+        ? `<div class="gf-tag"><span class="gf-num" data-s></span></div><div class="gf-tag">${svg('muenze')}<span class="gf-num">${coins}</span></div>${lives > 1 ? caps : ''}`
+        : `<div class="gf-tag">${svg('muenze')}<span class="gf-num">${coins}</span></div><div class="gf-way"><u><i></i>${run.course.flags.map((f) => `<s style="left:${(f / run.course.goal) * 100}%"></s>`).join('')}<em></em></u></div>${caps}`;
+    }
+    if (endless) {
+      const s = score();
+      const n = bar.querySelector('[data-s]');
+      if (n.textContent !== fmt(s)) { n.textContent = fmt(s); onScore(s); }
+    } else {
+      const k = Math.max(0, Math.min(1, run.x / run.course.goal));
+      bar.querySelector('.gf-way i').style.transform = `scaleX(${k})`;
+      bar.querySelector('.gf-way em').style.left = `${k * 100}%`;
+    }
+  }
+  function say(text, seconds) {
+    hint.textContent = text;
+    hint.classList.remove('off');
+    hintT = seconds;
+  }
+  function banner(text, sub = '') {
+    ban.textContent = text;
+    if (sub) { const s = document.createElement('small'); s.textContent = sub; ban.appendChild(s); }
+    ban.classList.remove('go');
+    void ban.offsetWidth;
+    ban.classList.add('go');
+  }
+
+  /* ---- Screens ---- */
+
+  const stars = (n) => `<div class="gf-stars" role="img" aria-label="${n} von 3 Sternen">${[0, 1, 2].map((i) => svg('stern', i < n ? 'on' : '')).join('')}</div>`;
+  const mine = () => (save.stars[save.diff] ||= {});
+
+  function enter(name) {
+    screen = name;
+    ui.innerHTML = '';
+    hud.hidden = name !== 'play';
+    hint.classList.add('off');
+    ban.classList.remove('go');
+    if (name === 'play') plan = null;
+    view.menu = name !== 'play';
+    armedAt = performance.now() + (name === 'end' ? 450 : 0);
+  }
+
+  function showStart() {
+    enter('start');
+    if (!plan) demo();
+    const next = Math.min(save.next, LEVELS.length - 1);
+    const sum = Object.values(mine()).reduce((a, b) => a + b, 0);
+    const best = Math.max(save.best[diff()] || 0, net ? getBest?.() || 0 : 0);
+    ui.innerHTML = `<div class="gf-screen">
+      <div class="gf-title" role="heading" aria-level="1" aria-label="Gravity Flip"><span aria-hidden="true">Gravity</span><span aria-hidden="true">Flip</span></div>
+      <div class="gf-card">
+        ${net ? `<h2>Endlos-Rennen</h2><p>Alle laufen dieselbe Strecke. Dein bester Lauf zählt.</p>` : `
+        <div class="gf-two" role="group" aria-label="Spielart">
+          <button class="gf-mode" data-mode="reise" aria-pressed="${mode === 'reise'}"><b>Reise</b><small>${LEVELS.length} Stufen, ${sum} von ${LEVELS.length * 3} Sternen</small></button>
+          <button class="gf-mode" data-mode="endlos" aria-pressed="${mode === 'endlos'}"><b>Endlos</b><small>${best ? `Rekord ${fmt(best)}` : 'Immer neue Strecke, immer schneller'}</small></button>
+        </div>
+        <div class="gf-seg" role="group" aria-label="Schwierigkeit">${Object.entries(DIFFS).map(([id, d]) => `<button data-diff="${id}" aria-pressed="${save.diff === id}">${d.name}</button>`).join('')}</div>
+        <p class="gf-note">${mode === 'reise' ? DIFFS[save.diff].text : save.diff === 'leicht' ? 'Etwas langsamer, drei Versuche' : save.diff === 'normal' ? 'Ein Versuch' : 'Schneller, ein Versuch'}</p>`}
+        <button class="gf-main" data-go="start">${mode === 'endlos' ? 'Loslaufen' : `Stufe ${next + 1} spielen`}</button>
+        ${mode === 'reise' ? '<div class="gf-row"><button class="gf-quiet" data-go="map">Alle Stufen</button></div>' : ''}
+      </div></div>`;
+  }
+
+  function showMap() {
+    enter('map');
+    ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-map">
+      <header><button class="gf-quiet gf-back" data-go="menu" aria-label="Zurück">${svg('zurueck')}</button><h2>Stufen</h2><b>${DIFFS[save.diff].name}</b></header>
+      <div class="gf-worlds">${WORLDS.map((w, i) => {
+        const l = LOOKS[i];
+        const [li, de] = i === 3 ? ['#22300a', '#fff'] : ['#2a1052', '#fff'];
+        return `<section class="gf-world"><h3>${w.name}</h3><p>${w.text}</p><div class="gf-lvs" style="--wb:${l.bg};--wl:${l.light};--wd:${i === 3 ? '#526a08' : l.dark};--wi:${li};--we:${de}">${LEVELS.slice(i * PER, (i + 1) * PER).map((lv, k) => {
+          const id = i * PER + k;
+          const open = id < save.open;
+          return `<button class="gf-lv" data-level="${id}" ${open ? '' : 'disabled'} aria-label="Stufe ${id + 1}, ${lv.n}${open ? '' : ', noch zu'}">${open ? id + 1 + stars(mine()[id] || 0) : svg('schloss')}</button>`;
+        }).join('')}</div></section>`;
+      }).join('')}</div></div></div>`;
+    ui.querySelector(`[data-level="${Math.min(save.next, LEVELS.length - 1)}"]`)?.scrollIntoView({ block: 'center' });
+  }
+
+  function finish(won) {
+    if (endless) return endRun();
+    enter('end');
+    const need = COINS[level];
+    const n = won ? 1 + (coins >= need) + (falls === 0) : 0;
+    if (won) {
+      mine()[level] = Math.max(mine()[level] || 0, n);
+      save.open = Math.max(save.open, Math.min(LEVELS.length, level + 3));
+      save.next = Math.min(LEVELS.length - 1, level + 1);
+      onScore(score() + 100 * n);
+    }
+    persist();
+    const last = level === LEVELS.length - 1;
+    const row = (ok, text, value) => `${svg(ok ? 'haken' : 'kreuz', ok ? '' : 'no')}<span>${text}</span><b>${value}</b>`;
+    ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-end">
+      <h2>${won ? (last ? 'Du hast alles umgedreht!' : 'Im Ziel!') : 'Keine Versuche mehr'}</h2>
+      ${won ? stars(n) : ''}
+      <div class="gf-facts">${won ? row(true, 'Ins Ziel gelaufen', '') : row(false, 'Bis zum Ziel', `${Math.floor((run.x / run.course.goal) * 100)} %`)}${row(coins >= need, `Münzen, Ziel ${need}`, coins)}${row(won && falls === 0, 'Ohne Sturz', falls ? `${falls} ${falls === 1 ? 'Sturz' : 'Stürze'}` : '')}</div>
+      <button class="gf-main" data-go="${won && !last ? 'next' : 'again'}">${won && !last ? 'Nächste Stufe' : 'Noch einmal'}</button>
+      <div class="gf-row">${won && !last ? '<button class="gf-quiet" data-go="again">Noch einmal</button>' : ''}<button class="gf-quiet" data-go="map">Stufen</button><button class="gf-quiet" data-go="menu">Menü</button></div></div></div>`;
+  }
+
+  function endRun() {
+    const s = score();
+    enter('end');
+    const old = save.best[diff()] || 0;
+    save.best[diff()] = Math.max(old, s);
+    persist();
+    onScore(s);
+    ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-end">
+      <h2>${s > old && old ? 'Neuer Rekord!' : 'Ausgelaufen'}</h2><div class="gf-num gf-total">${fmt(s)}</div>
+      <div class="gf-facts">${svg('haken')}<span>Strecke</span><b>${fmt(run.x)} Klötze</b>${svg('muenze')}<span>Münzen</span><b>${coins}</b>${svg('stern')}<span>Rekord</span><b>${fmt(Math.max(old, s))}</b></div>
+      <button class="gf-main" data-go="again">Noch einmal</button><div class="gf-row"><button class="gf-quiet" data-go="menu">Menü</button></div></div></div>`;
+  }
+
+  function go(where) {
+    if (where === 'start') { endless = mode === 'endlos'; if (!endless) level = Math.min(save.next, LEVELS.length - 1); if (endless && !net) seed = (Math.random() * 2 ** 31) | 0; begin(); }
+    else if (where === 'next') { level += 1; begin(); }
+    else if (where === 'again') { if (endless && !net) seed = (Math.random() * 2 ** 31) | 0; begin(); }
+    else if (where === 'map') showMap();
+    else showStart();
+  }
+
+  /* ---- Input ---- */
+
+  function press() {
+    if (screen !== 'play' || paused || run.dead) return false;
+    tap(run);
+    return true;
+  }
+  function onDown(e) {
+    if (e.target.closest('button,.gf-card') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (press()) e.preventDefault();
+  }
+  function onClick(e) {
+    const b = e.target.closest('button');
+    if (!b || paused || performance.now() < armedAt) return;
+    sound.click();
+    const d = b.dataset;
+    if (d.mode || d.diff) {
+      if (d.mode) { mode = d.mode; save.mode = mode; } else save.diff = d.diff;
+      persist();
+      showStart();
+      ui.querySelector(d.mode ? `[data-mode="${mode}"]` : `[data-diff="${d.diff}"]`).focus({ preventScroll: true });
+    } else if (d.level) { level = Number(d.level); endless = false; begin(); } else go(d.go);
+  }
+  function onKey(e) {
+    if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const flipKey = k === ' ' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 's' || k === 'enter';
+    if (screen === 'play') {
+      if (!flipKey) return;
+      e.preventDefault();
+      if (!e.repeat) press();
       return;
     }
-    started = true;
-    player.buffer = BUFFER_TIME;
-  }
-
-  function flipFeedback(midAir) {
-    squashX = 0.76;
-    squashY = 1.28;
-    if (midAir) {
-      spawnRingWave(PLAYER_X + PLAYER_SIZE * 0.5, player.y + PLAYER_SIZE * 0.5, '#38bdf8');
-      sound.powerup();
-    } else {
-      sound.jump();
-    }
-  }
-
-  function scheduleNextWall() {
-    patternCount += 1;
-    const next = gflipMakePattern({
-      geom,
-      speed: speed * speedScale,
-      zone,
-      count: patternCount,
-      lastSide,
-      x: nextWallX,
-    });
-    walls.push(...next.walls);
-    coins.push(...next.coins);
-    polarityRings.push(...next.rings);
-    lastSide = next.lastSide;
-    nextWallX = next.nextX;
-  }
-
-  function restart() {
-    setupLayout();
-    Object.assign(player, { y: geom.MAX_Y, vy: 0, gravDir: 1, grounded: true, coyote: GFLIP.COYOTE_TIME, buffer: 0, air: 0 });
-    prevY = geom.MAX_Y;
-    speed = START_SPEED;
-    distance = 0;
-    prevDistance = 0;
-    bonus = 0;
-    score = 0;
-    zone = 1;
-    lastSide = 'bottom';
-    patternCount = 0;
-    walls = [];
-    coins = [];
-    polarityRings = [];
-    ringBursts = [];
-    dust = [];
-    trail = [];
-    panels = Array.from({ length: 8 }, (_, i) => ({ x: i * 118, w: 88 }));
-    squashX = 1;
-    squashY = 1;
-    shake = 0;
-    banner = 0;
-    padHeld = 0;
-    nextWallX = W + 220;
-    started = false;
-    gameOver = false;
-    deadTime = 0;
-    accumulator = 0;
-    bestAtStart = typeof getBest === 'function' ? getBest() : 0;
-    for (let i = 0; i < 4; i++) scheduleNextWall();
-    onScore(0);
-  }
-
-  function addScore() {
-    const nextScore = Math.floor(distance / 25) + bonus;
-    if (nextScore !== score) {
-      score = nextScore;
-      onScore(score);
-    }
-  }
-
-  function physicsStep(dt) {
-    prevY = player.y;
-    prevDistance = distance;
-    for (const w of walls) w.prevX = w.x;
-    for (const c of coins) c.prevX = c.x;
-    for (const r of polarityRings) r.prevX = r.x;
-
-    time += dt;
-    squashX += (1 - squashX) * Math.min(1, dt * 17);
-    squashY += (1 - squashY) * Math.min(1, dt * 17);
-    shake = Math.max(0, shake - dt * 26);
-    padHeld = Math.max(0, padHeld - dt);
-
-    for (let i = ringBursts.length - 1; i >= 0; i--) {
-      const rb = ringBursts[i];
-      rb.life -= dt;
-      rb.r = 10 + (rb.maxR - 10) * (1 - Math.max(0, rb.life / rb.maxLife));
-      if (rb.life <= 0) ringBursts.splice(i, 1);
-    }
-
-    if (gameOver) deadTime += dt;
-    if (!started || gameOver) return;
-
-    speed = gflipSpeedAfter(speed, dt);
-    distance += speed * dt;
-
-    addScore();
-    banner = Math.max(0, banner - dt);
-    const nextZone = 1 + Math.floor(score / 180);
-    if (nextZone > zone) {
-      zone = nextZone;
-      banner = 1.7;
-      sound.powerup();
-    }
-
-    const event = gflipStepPlayer(player, geom, dt);
-    if (event === 'flip' || event === 'airflip') flipFeedback(event === 'airflip');
-    else if (event === 'land') {
-      squashX = 1.24;
-      squashY = 0.78;
-      spawnLandingDust(player.gravDir === -1);
-      sound.place();
-    }
-
-    const dx = speed * speedScale * dt;
-    nextWallX -= dx;
-    for (const p of panels) {
-      p.x -= dx * 0.28;
-      if (p.x + p.w < -24) p.x = W + 40 + Math.random() * 50;
-    }
-    for (const w of walls) w.x -= dx;
-    for (const c of coins) c.x -= dx;
-    for (const r of polarityRings) {
-      r.x -= dx;
-      r.phase += dt * 4.5;
-    }
-    while (nextWallX < W + 380) scheduleNextWall();
-
-    // Motion trail
-    for (let i = trail.length - 1; i >= 0; i--) {
-      trail[i].x -= dx;
-      trail[i].life -= dt;
-      if (trail[i].life <= 0) trail.splice(i, 1);
-    }
-    trail.push({ x: PLAYER_X, y: player.y, life: 0.14, maxLife: 0.14 });
-
-    for (let i = walls.length - 1; i >= 0; i--) {
-      const w = walls[i];
-      if (gflipHitsWall(player.y, w, geom)) {
-        gameOver = true;
-        deadTime = 0;
-        shake = 11;
-        sound.gameover();
-        return;
-      }
-      if (w.x + w.w < -50) walls.splice(i, 1);
-    }
-
-    const pCX = PLAYER_X + PLAYER_SIZE * 0.5;
-    const pCY = player.y + PLAYER_SIZE * 0.5;
-
-    // Mid-air polarity rings: flip on contact and grant one backup flip
-    for (let i = polarityRings.length - 1; i >= 0; i--) {
-      const r = polarityRings[i];
-      if (gflipTouchesRing(player.y, r, geom)) {
-        bonus += 20;
-        addScore();
-        spawnRingWave(r.x, r.y, '#38bdf8');
-        if (gflipUseRing(player)) flipFeedback(true);
-        else sound.powerup();
-        polarityRings.splice(i, 1);
-      } else if (r.x < -40) {
-        polarityRings.splice(i, 1);
-      }
-    }
-
-    for (let i = coins.length - 1; i >= 0; i--) {
-      const c = coins[i];
-      if (Math.hypot(c.x - pCX, c.y - pCY) <= c.r + PLAYER_SIZE * 0.54) {
-        bonus += 15;
-        addScore();
-        spawnRingWave(c.x, c.y, '#fbbf24');
-        sound.score();
-        coins.splice(i, 1);
-      } else if (c.x < -30) {
-        coins.splice(i, 1);
-      }
-    }
-
-    for (let i = dust.length - 1; i >= 0; i--) {
-      const p = dust[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.life -= dt;
-      if (p.life <= 0) dust.splice(i, 1);
-    }
-  }
-
-  function drawExtrudedBarrier(w, wx, zPal) {
-    // 2.5D Corridor perspective: side face extrudes right by EXTRUDE_X and angles toward corridor vertical center
-    const isTop = w.y <= FLOOR_H + 2;
-    const capY = isTop ? w.y + w.h : w.y;
-    const capShiftY = ((H * 0.5 - capY) / (H * 0.5)) * 7; // Converges toward corridor eye-level!
-    const rootY = isTop ? FLOOR_H : H - FLOOR_H;
-    const rootShiftY = isTop ? DECK_DEPTH * 0.7 : -DECK_DEPTH * 0.7;
-
-    // 1. 3D Extruded right side wall face
-    ctx.fillStyle = zPal.wallSide;
-    ctx.beginPath();
-    if (isTop) {
-      ctx.moveTo(wx + w.w, rootY);
-      ctx.lineTo(wx + w.w + EXTRUDE_X, rootY + rootShiftY);
-      ctx.lineTo(wx + w.w + EXTRUDE_X, capY + capShiftY);
-      ctx.lineTo(wx + w.w, capY);
-    } else {
-      ctx.moveTo(wx + w.w, capY);
-      ctx.lineTo(wx + w.w + EXTRUDE_X, capY + capShiftY);
-      ctx.lineTo(wx + w.w + EXTRUDE_X, rootY + rootShiftY);
-      ctx.lineTo(wx + w.w, rootY);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    // 2. 3D End-cap face (underside of top barrier OR top face of bottom barrier)
-    if (Math.abs(capShiftY) > 0.6) {
-      ctx.fillStyle = zPal.wallCap;
-      ctx.beginPath();
-      ctx.moveTo(wx + 2, capY);
-      ctx.lineTo(wx + EXTRUDE_X, capY + capShiftY);
-      ctx.lineTo(wx + w.w + EXTRUDE_X, capY + capShiftY);
-      ctx.lineTo(wx + w.w, capY);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 3. Beveled lit front face
-    drawBevelBlock(ctx, wx, w.y, w.w, w.h, zPal.wall, 3.5, 0);
-
-    // Subtle machined hazard slits on front face
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-    for (let sy = w.y + 10; sy < w.y + w.h - 10; sy += 14) {
-      ctx.fillRect(wx + w.w * 0.2, sy, w.w * 0.6, 3);
-    }
-  }
-
-  function drawPolarityRing(r, rx) {
-    const pulse = 1 + Math.sin(r.phase * 1.4) * 0.08;
-    const rad = r.r * pulse;
-
-    ctx.save();
-    ctx.translate(rx, r.y);
-
-    // Soft outer halo
-    const glow = ctx.createRadialGradient(0, 0, rad * 0.3, 0, 0, rad * 1.65);
-    glow.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
-    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(0, 0, rad * 1.65, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 3D extruded back shadow torus
-    ctx.strokeStyle = '#0369a1';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.ellipse(3, 1.5, rad * 0.88, rad, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Bright cyan-blue front polarity ring
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rad * 0.88, rad, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Specular inner rim
-    ctx.strokeStyle = '#e0f2fe';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(-0.8, -0.8, rad * 0.72, rad * 0.84, 0, -1.8, 0.9);
-    ctx.stroke();
-
-    // Orbiting polarity nodes
-    for (let k = 0; k < 2; k++) {
-      const a = r.phase + k * Math.PI;
-      const nx = Math.cos(a) * rad * 0.88;
-      const ny = Math.sin(a) * rad;
-      ctx.fillStyle = '#f0f9ff';
-      ctx.beginPath();
-      ctx.arc(nx, ny, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Center polarity flip arrows (⇅)
-    ctx.fillStyle = '#e0f2fe';
-    ctx.beginPath();
-    ctx.moveTo(0, -6.5);
-    ctx.lineTo(4.2, -1.5);
-    ctx.lineTo(-4.2, -1.5);
-    ctx.closePath();
-    ctx.moveTo(0, 6.5);
-    ctx.lineTo(4.2, 1.5);
-    ctx.lineTo(-4.2, 1.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  function draw(alpha) {
-    const zPal = ZONES[(zone - 1) % ZONES.length];
-    const interpY = prevY + (player.y - prevY) * alpha;
-    const { gravDir, grounded, air: airFlips } = player;
-    const interpDist = prevDistance + (distance - prevDistance) * alpha;
-
-    ctx.save();
-    if (portrait) {
-      ctx.fillStyle = '#0a0c11';
-      ctx.fillRect(0, 0, CW, CH);
-    }
-    ctx.save();
-    ctx.translate(0, originY);
-    ctx.scale(zoom, zoom);
-    if (portrait) {
-      ctx.beginPath();
-      ctx.rect(0, 0, W, H);
-      ctx.clip();
-    }
-    if (shake > 0 && !paused) {
-      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    }
-
-    // Recessed corridor back wall gradient
-    const bgGrad = ctx.createLinearGradient(0, FLOOR_H, 0, H - FLOOR_H);
-    bgGrad.addColorStop(0, zPal.bgTop);
-    bgGrad.addColorStop(0.5, zPal.bgBot);
-    bgGrad.addColorStop(1, zPal.bgTop);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Recessed 3D industrial back-wall panels with inset bevels
-    const wallTop = FLOOR_H + DECK_DEPTH + 10;
-    const wallH = H - (FLOOR_H + DECK_DEPTH + 10) * 2;
-    for (const p of panels) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-      ctx.beginPath();
-      ctx.roundRect(p.x, wallTop, p.w, wallH, 6);
-      ctx.fill();
-
-      // Inner recessed bevel shadow & bottom highlight
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(p.x + 0.5, wallTop + 0.5, p.w - 1, wallH - 1, 6);
-      ctx.stroke();
-
-      // Subtle center ambient conduit line
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-      ctx.fillRect(p.x + 12, H * 0.5 - 1, p.w - 24, 2);
-    }
-
-    // 3D Angled Ceiling Underside Deck & Floor Top Deck (perspective depth strips)
-    const ceilDeck = ctx.createLinearGradient(0, FLOOR_H, 0, FLOOR_H + DECK_DEPTH);
-    ceilDeck.addColorStop(0, '#222b3b');
-    ceilDeck.addColorStop(1, '#101520');
-    ctx.fillStyle = ceilDeck;
-    ctx.fillRect(0, FLOOR_H, W, DECK_DEPTH);
-
-    const floorDeck = ctx.createLinearGradient(0, H - FLOOR_H - DECK_DEPTH, 0, H - FLOOR_H);
-    floorDeck.addColorStop(0, '#101520');
-    floorDeck.addColorStop(1, '#263042');
-    ctx.fillStyle = floorDeck;
-    ctx.fillRect(0, H - FLOOR_H - DECK_DEPTH, W, DECK_DEPTH);
-
-    // Perspective seam ribs across the 3D ceiling & floor decks
-    const seamOff = (interpDist * 1.0) % 56;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (let sx = -seamOff; sx < W + 24; sx += 56) {
-      // Ceiling underside perspective rib
-      ctx.moveTo(sx, FLOOR_H);
-      ctx.lineTo(sx + EXTRUDE_X, FLOOR_H + DECK_DEPTH);
-      // Floor top perspective rib
-      ctx.moveTo(sx, H - FLOOR_H);
-      ctx.lineTo(sx + EXTRUDE_X, H - FLOOR_H - DECK_DEPTH);
-    }
-    ctx.stroke();
-
-    // Beveled 3D Front Ceiling & Floor Rails
-    drawBevelBlock(ctx, -4, -4, W + 8, FLOOR_H + 4, '#18202e', 0, 0);
-    drawBevelBlock(ctx, -4, H - FLOOR_H, W + 8, FLOOR_H + 4, '#18202e', 0, 0);
-
-    // Active Polarity Magnetic Rail Trim
-    ctx.fillStyle = gravDir === -1 ? zPal.accent : '#334155';
-    ctx.fillRect(0, FLOOR_H - 2.5, W, 2.5);
-    ctx.fillStyle = gravDir === 1 ? zPal.accent : '#334155';
-    ctx.fillRect(0, H - FLOOR_H, W, 2.5);
-
-    // 3D Extruded Barrier Blocks
-    for (const w of walls) {
-      const wx = w.prevX + (w.x - w.prevX) * alpha;
-      drawExtrudedBarrier(w, wx, zPal);
-    }
-
-    // 3D Shaded Golden Energy Orbs
-    for (const c of coins) {
-      const cx = c.prevX + (c.x - c.prevX) * alpha;
-      draw3DSphere(ctx, cx, c.y, c.r, '#fbbf24', 3);
-    }
-
-    // Blue Mid-Air Polarity Ring Pickups
-    for (const r of polarityRings) {
-      const rx = r.prevX + (r.x - r.prevX) * alpha;
-      drawPolarityRing(r, rx);
-    }
-
-    // Ring pickup shockwaves
-    for (const rb of ringBursts) {
-      ctx.globalAlpha = Math.max(0, rb.life / rb.maxLife);
-      ctx.strokeStyle = rb.color;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(rb.x, rb.y, rb.r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    // Dust particles
-    for (const p of dust) {
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife) * 0.72;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x, p.y, p.size, p.size);
-    }
-    ctx.globalAlpha = 1;
-
-    // Player Contact Shadow on nearest rail (floor or ceiling)
-    const distToFloor = geom.MAX_Y - interpY;
-    const distToCeil = interpY - geom.MIN_Y;
-    if (distToFloor < 130) {
-      const t = Math.max(0, 1 - distToFloor / 130);
-      ctx.fillStyle = `rgba(0, 0, 0, ${(0.45 * t * t).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(PLAYER_X + PLAYER_SIZE * 0.5 + 3, H - FLOOR_H - 2, 14 * (0.4 + 0.6 * t), 3.2 * (0.4 + 0.6 * t), 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (distToCeil < 130) {
-      const t = Math.max(0, 1 - distToCeil / 130);
-      ctx.fillStyle = `rgba(0, 0, 0, ${(0.45 * t * t).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(PLAYER_X + PLAYER_SIZE * 0.5 + 3, FLOOR_H + 2, 14 * (0.4 + 0.6 * t), 3.2 * (0.4 + 0.6 * t), 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Player motion ghost trail
-    for (const tr of trail) {
-      ctx.globalAlpha = (tr.life / tr.maxLife) * 0.18;
-      ctx.fillStyle = zPal.accent;
-      ctx.beginPath();
-      ctx.roundRect(tr.x, tr.y, PLAYER_SIZE, PLAYER_SIZE, 6);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 3D Beveled Player Core with squash-and-stretch + 3D extruded side + directional chevron
-    const drawW = PLAYER_SIZE * squashX;
-    const drawH = PLAYER_SIZE * squashY;
-    const drawX = PLAYER_X + (PLAYER_SIZE - drawW) * 0.5;
-    const drawY = gravDir === 1 ? interpY + (PLAYER_SIZE - drawH) : interpY;
-
-    // Armed mid-air flip aura ring
-    if (airFlips > 0) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(drawX + drawW * 0.5, drawY + drawH * 0.5, PLAYER_SIZE * 0.78 + Math.sin(time * 9) * 2, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 3D extruded side of player core
-    const pShiftY = ((H * 0.5 - (drawY + drawH * 0.5)) / (H * 0.5)) * 4;
-    ctx.fillStyle = grounded ? 'rgba(15, 118, 110, 0.85)' : '#64748b';
-    ctx.beginPath();
-    ctx.moveTo(drawX + drawW - 2, drawY + 2);
-    ctx.lineTo(drawX + drawW + 5, drawY + 2 + pShiftY);
-    ctx.lineTo(drawX + drawW + 5, drawY + drawH - 2 + pShiftY);
-    ctx.lineTo(drawX + drawW - 2, drawY + drawH - 2);
-    ctx.closePath();
-    ctx.fill();
-
-    const bodyCol = grounded ? zPal.accent : '#f1f5f9';
-    drawBevelBlock(ctx, drawX, drawY, drawW, drawH, bodyCol, 6, 0);
-
-    // Directional gravity chevron
-    ctx.fillStyle = '#0b1018';
-    const cx = drawX + drawW * 0.5;
-    const cy = drawY + drawH * 0.5;
-    ctx.beginPath();
-    if (gravDir === 1) {
-      ctx.moveTo(cx - 5.5, cy - 2.5);
-      ctx.lineTo(cx + 5.5, cy - 2.5);
-      ctx.lineTo(cx, cy + 4.5);
-    } else {
-      ctx.moveTo(cx - 5.5, cy + 2.5);
-      ctx.lineTo(cx + 5.5, cy + 2.5);
-      ctx.lineTo(cx, cy - 4.5);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.restore(); // back to screen space
-    drawHud(zPal);
-    ctx.restore();
-  }
-
-  function drawHud(zPal) {
-    const { gravDir, air: airFlips } = player;
-    const size = portrait || touch ? 15 : 12.5;
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.86)';
-    ctx.font = `600 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillText(`ZONE ${zone} · ${zPal.name.toUpperCase()}`, 16, portrait ? 28 : 23);
-    if (airFlips > 0) {
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText(`AIR-FLIP ×${airFlips}`, portrait ? 172 : 175, portrait ? 28 : 23);
-    }
-    // Progress to the next zone
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
-    ctx.fillText(`${Math.round(speed / 9)} m/s`, CW - 16, portrait ? 28 : 23);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.fillRect(16, portrait ? 38 : 29, 110, 3);
-    ctx.fillStyle = zPal.accent;
-    ctx.fillRect(16, portrait ? 38 : 29, Math.max(3, 110 * Math.min(1, (score - (zone - 1) * 180) / 180)), 3);
-
-    const centerY = originY + (H * zoom) / 2;
-    if (banner > 0 && !gameOver) {
-      ctx.globalAlpha = Math.min(1, banner * 2);
-      ctx.fillStyle = zPal.accent;
-      ctx.font = '600 20px system-ui, -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`Zone ${zone} · ${zPal.name}`, CW / 2, originY + 74 * zoom + 16);
-      ctx.textAlign = 'left';
-      ctx.globalAlpha = 1;
-    }
-
-    const card = (opts) => {
-      // centre the card on the corridor, not on the whole canvas
-      const lift = Math.max(0, CH / 2 - centerY);
-      ctx.save();
-      ctx.fillStyle = 'rgba(10, 11, 14, 0.76)';
-      if (lift > 0) ctx.fillRect(0, CH - lift, CW, lift);
-      ctx.translate(0, -lift);
-      drawOverlayCard(ctx, CW, CH, opts);
-      ctx.restore();
-    };
-
-    if (!started && !gameOver) {
-      const best = typeof getBest === 'function' ? getBest() : 0;
-      card({
-        title: 'Gravity Flip',
-        subtitle: best > 0 ? `Rekord: ${best}` : 'Blaue Ringe = Flip in der Luft',
-        hint: touch ? 'Tippen = Schwerkraft wechseln' : 'Leertaste oder Klick = Schwerkraft wechseln',
-        accent: zPal.accent,
-      });
-    } else if (gameOver) {
-      card({
-        title: score > bestAtStart && bestAtStart > 0 ? 'Neuer Rekord' : 'Kollision',
-        subtitle: `${score} Punkte · Zone ${zone} · Rekord ${Math.max(score, bestAtStart)}`,
-        hint: deadTime >= GFLIP.RESTART_LOCK ? (touch ? 'Tippen für Neustart' : 'Leertaste oder Klick für Neustart') : ' ',
-        accent: zPal.accent,
-      });
-    }
-
-    if (pad) {
-      const active = padHeld > 0;
-      drawKey(ctx, pad, `${gravDir === 1 ? '▲' : '▼'}  FLIP`, { active, size: 16 });
-    }
-  }
-
-  function loop(now) {
-    if (!lastTime) lastTime = now;
-    const frameDt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
-
-    if (!paused) {
-      accumulator += frameDt;
-      while (accumulator >= FIXED_DT) {
-        physicsStep(FIXED_DT);
-        accumulator -= FIXED_DT;
-      }
-    }
-
-    draw(accumulator / FIXED_DT);
-    rafId = requestAnimationFrame(loop);
-  }
-
-  const onKeyDown = (e) => {
-    if (paused || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    const k = e.key.toLowerCase();
-    if (k === ' ' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 's') {
+    const inside = document.activeElement?.closest?.('.gf button');
+    if (k.startsWith('arrow')) {
+      const list = [...ui.querySelectorAll('button:not(:disabled)')];
+      const at = list.indexOf(document.activeElement);
+      list[(at + (k === 'arrowleft' || k === 'arrowup' ? -1 : 1) + list.length) % list.length]?.focus();
       e.preventDefault();
-      queueFlip();
-    } else if (gameOver && k === 'enter' && !e.target.closest?.('button')) {
+    } else if ((k === ' ' || k === 'enter') && !inside) {
       e.preventDefault();
-      queueFlip();
+      if (!e.repeat && performance.now() >= armedAt) ui.querySelector('.gf-main')?.click();
     }
-  };
-
-  // The whole canvas is the flip button
-  function onPointerDown(e) {
-    e.preventDefault();
-    if (paused) return;
-    padHeld = 0.12;
-    queueFlip();
   }
 
-  window.addEventListener('keydown', onKeyDown);
-
-  restart();
-  rafId = requestAnimationFrame(loop);
+  root.addEventListener('pointerdown', onDown);
+  root.addEventListener('click', onClick);
+  window.addEventListener('keydown', onKey);
+  view = createView($('.gf-stage'));
+  const observer = new ResizeObserver(layout);
+  observer.observe(root);
+  layout();
+  showStart();
+  if (net) {
+    if (seeded) race();
+    else {
+      // the host answers at once; if it is gone, everybody still gets to play
+      later(() => { if (!seeded) net.send('gf-ask', 0); }, 900);
+      later(() => { seeded = true; race(); }, 2500);
+    }
+  }
+  view.stage.onFrame(frame);
 
   return {
-    restart,
-    setPaused: (v) => {
-      paused = Boolean(v);
-      if (paused) player.buffer = 0;
-      else lastTime = 0;
+    restart() { if (screen === 'play' || screen === 'end') go('again'); },
+    setPaused(value) { paused = Boolean(value); view.stage.setPaused(paused); },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      persist();
+      offs.forEach((off) => off());
+      timers.forEach(clearTimeout);
+      observer.disconnect();
+      window.removeEventListener('keydown', onKey);
+      view.destroy();
+      root.remove();
     },
-    destroy: () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('keydown', onKeyDown);
-      canvas.removeEventListener('pointerdown', onPointerDown);
-    },
+    /** For the test scripts only. */
+    debug: { get run() { return run; }, get screen() { return screen; }, view, play(i) { level = i; endless = false; begin(); }, endless() { endless = true; begin(); }, auto(ahead = 1e9) { const r = solve(run, { slack: 4, width: 200, until: Math.min(run.course.goal, run.x + ahead) }); auto = { taps: r.taps || [], n: 0 }; return r.ok; } },
   };
 }

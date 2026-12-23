@@ -125,7 +125,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
       controls.clear();
       hideHint();
     }
-    if (html) requestAnimationFrame(() => !dead && el.panel.querySelector('[data-main]')?.focus({ preventScroll: true }));
+    if (html) requestAnimationFrame(() => !dead && el.panel.querySelector('[data-main]')?.focus({ preventScroll: true, focusVisible: false }));
     else root.focus({ preventScroll: true });
   }
 
@@ -405,7 +405,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
         snapAt = now - snapAt > SNAP * 2 ? now : snapAt + SNAP;
         net.sendVolatile('v:s', host.snap());
       }
-      if (now - newsAt > (host.urgent ? 60 : 330)) {
+      if (now - newsAt > (host.urgent ? 25 : 330)) {
         const n = host.news();
         if (n) {
           net.send('v:n', n);
@@ -658,7 +658,7 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
   if (window.__arenaDebug) {
     window.__arena = {
       go: (s) => { Object.assign(settings, s); match(); }, live: () => screen === 'play' && sim.t > 0.05 && !(sim.hold > 0.02), get sim() { return sim; }, get screen() { return screen; }, controls, scene, settings, brief, level, play, endless,
-      stat: () => ({ me: { ok: sim.me.alive, leben: sim.me.life }, verzug: mirror ? Math.round(mirror.stream.delay) : 0, korrekturen: host ? [...host.drivers.values()].map((d) => d.fixes) : undefined }),
+      heads: () => game.heads(sim), stat: () => ({ me: { ok: sim.me.alive, leben: sim.me.life }, verzug: mirror ? Math.round(mirror.stream.delay) : 0, korrekturen: host ? [...host.drivers.values()].map((d) => d.fixes) : undefined }),
     };
   }
 

@@ -88,7 +88,7 @@ export class Stream {
   }
 
   push(t, data, now, fresh = true) {
-    if (!Number.isFinite(t) || t <= this.newest) return false;
+    if (!Number.isFinite(t) || t <= this.newest + 5) return false;
     this.list.push({ t, data });
     if (this.list.length > 60) this.list.shift();
     if (fresh) this.arrived(t - now, now);

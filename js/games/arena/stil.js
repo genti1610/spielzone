@@ -54,7 +54,7 @@ export const BASE_CSS = `
 .ar.is-small .ar-board{width:128px;font-size:12px}
 .ar.is-small .ar-board li{padding:2px 6px}
 .ar.is-small .ar-me b{font-size:24px}
-.ar.is-low.is-small .ar-goal{top:104px;max-width:62%}
+.ar.is-low.is-small .ar-goal{top:70px;left:12px;transform:none;max-width:56%;text-align:left}
 .ar.is-low.is-small .ar-goal b{font-size:16px}
 .ar-toast{position:absolute;left:50%;top:21%;transform:translateX(-50%);z-index:3;text-align:center;animation:ar-toast .4s cubic-bezier(.2,1.6,.4,1);color:var(--ink);text-shadow:0 0 8px var(--glow),0 0 8px var(--glow),0 0 3px var(--glow);max-width:90%}
 .ar-toast b{display:block;font-size:clamp(32px,6vw,56px);font-weight:800;line-height:1;letter-spacing:-.03em}
