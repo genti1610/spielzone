@@ -1,4 +1,4 @@
-// Cover scenes: dark, tinted sets with directed light and real materials. No faces, no toys.
+// Cover scenes: dark, tinted sets with directed light and real materials. No faces, no toys, except Crate Combat: it shows the tin robots of the game.
 // Every ground follows the first colour of `tone` in js/games/index.js. The tile fades the lower third of the
 // picture into that tone and prints the title below it: the motif sits in the upper two thirds.
 import * as K from './kit.js';
@@ -47,22 +47,40 @@ scenes['chess-royal'] = (s) => {
   return view([-0.1, 1.05, 0.6], 4, 15, 12.2, '#3a0f1e', { keyColor: '#ffeee0', rimColor: '#ffd0c8', rim: 4, domeColor: '#e8a8b0' }, { focus: [0.9, 1.6, 1.6], lens: 0.09 });
 };
 
-/* ---- Crate Combat: container yard against floodlights ---- */
-function container(p, pos, rot, color, L = 5) { const g = grp(p, pos, rot), m = { color, kind: 7, coat: 0.55, coatRough: 0.4 }, w = 2.1, h = 2.2; add(g, box(L - 0.1, h - 0.16, w - 0.16), m);
-  const n = Math.round(L / 0.24); for (let i = 0; i < n; i++) for (const z of [-1, 1]) add(g, box(0.12, h - 0.24, 0.07), m, [-L / 2 + 0.16 + i * (L - 0.32) / (n - 1), 0, z * (w / 2 - 0.05)]);
-  for (const y of [-1, 1]) for (const z of [-1, 1]) add(g, box(L, 0.16, 0.14), m, [0, y * (h / 2 - 0.08), z * (w / 2 - 0.05)]); for (const x of [-1, 1]) for (const z of [-1, 1]) add(g, box(0.16, h, 0.16), m, [x * (L / 2 - 0.08), 0, z * (w / 2 - 0.06)]);
-  for (const x of [-1, 1]) { for (const z of [-0.5, 0.5]) add(g, box(0.06, h - 0.3, w / 2 - 0.12), m, [x * (L / 2 - 0.03), 0, z * (w / 2)]); for (const z of [-0.62, -0.22, 0.22, 0.62]) limb(g, [x * (L / 2 + 0.03), -h / 2 + 0.15, z], [x * (L / 2 + 0.03), h / 2 - 0.15, z], 0.025, steel('#8d8780', 0.4)); } return g; }
-function steelCrate(p, pos, ry, s, color) { const g = grp(p, pos, [0, ry, 0], s), m = { color, kind: 7, coat: 0.6, coatRough: 0.35 }, d = { color: '#17110d', coat: 0.5, coatRough: 0.4 }; add(g, box(0.94, 0.94, 0.94), m); for (const a of [-1, 1]) for (const b of [-1, 1]) { add(g, rb(0.14, 1, 0.14, 0.02, 2), d, [a * 0.44, 0, b * 0.44]); add(g, rb(1, 0.14, 0.14, 0.02, 2), d, [0, a * 0.44, b * 0.44]); add(g, rb(0.14, 0.14, 1, 0.02, 2), d, [a * 0.44, b * 0.44, 0]); } for (const z of [-1, 1]) add(g, box(1.1, 0.09, 0.05), d, [0, 0, z * 0.475], [0, 0, PI / 4]); for (const x of [-1, 1]) add(g, box(0.05, 0.09, 1.1), d, [x * 0.475, 0, 0], [PI / 4, 0, 0]); }
+/* ---- Crate Combat: the tin robots of the game in their block castle (sizes in metres, as in kistenkampf/figuren.js) ---- */
+const PAINT = { color: '#ff7a14', coat: 1, coatRough: 0.05 };
+function tinRobot(p, pos, ry, { big = false, color, arm = 0.35, tilt = 0, step = 0.12 } = {}) { // forward is +z
+  const g = grp(p, pos, [0, ry, tilt]), w = big ? 1.05 : 0.6, hh = big ? 1.75 : 1.32, hw = big ? 0.6 : 0.46, body = M.tin(color), tin = M.tin('#b4babd', { coatRough: 0.18 }), dark = lac('#1d1719', { coatRough: 0.2 }), yellow = M.tin('#ffb81c'), bolt = steel('#d8d2c4', 0.25);
+  for (const k of [-1, 1]) { const z = k * step; limb(g, [k * w * 0.27, hh * 0.42, 0], [k * w * 0.27, 0.12, z], w * 0.12, M.tin('#8b9194')); add(g, rb(w * 0.34, 0.17, w * 0.6, 0.045), dark, [k * w * 0.27, 0.085, z + 0.05]); }
+  add(g, rb(w, hh * 0.56, w * 0.68, 0.045, 6), body, [0, hh * 0.68, 0]); add(g, rb(w * 0.62, hh * 0.25, 0.05, 0.02), M.tin('#f5e2bd'), [0, hh * 0.73, w * 0.345]); add(g, rb(w * 0.44, 0.09, 0.04, 0.012), glow('#5fae35', 0.5), [-w * 0.03, hh * 0.69, w * 0.37]);
+  for (const x of [-1, 1]) for (const y of [-1, 1]) add(g, sph(0.018 * (big ? 1.5 : 1), 16, 12), bolt, [x * w * 0.43, hh * (0.68 + y * 0.245), w * 0.34]);
+  const key = grp(g, [0, hh * 0.7, -w * 0.34]); add(key, rcyl(0.035, 0.24, 0.01), yellow, [0, 0, -0.1], [PI / 2, 0, 0]); add(key, rb(0.4, 0.15, 0.05, 0.02), yellow, [0, 0, -0.24], [0, 0, 0.5]);
+  add(g, rcyl(hw * 0.3, 0.08, 0.01), dark, [0, hh - 0.01, 0]);
+  const h = grp(g, [0, hh + hw * 0.52, 0], [0, 0, 0]); add(h, rb(hw, hw * 0.92, hw, 0.05, 6), tin); add(h, rb(hw * 0.82, hw * 0.37, 0.06, 0.025), dark, [0, hw * 0.04, hw * 0.49]);
+  for (const k of [-1, 1]) { add(h, sph(1, 32, 24), glow('#ffc21f', 3.4), [k * hw * 0.2, hw * 0.04, hw * 0.545], [0, 0, 0], [hw * 0.115, hw * 0.115, 0.03]); add(h, rcyl(0.075, 0.1, 0.02), body, [k * hw * 0.56, 0, 0], [0, 0, PI / 2]); }
+  add(h, rcyl(0.018, 0.24, 0.004), dark, [0, hw * 0.6, 0]); add(h, sph(0.066, 32, 24), lac('#e0301f'), [0, hw * 0.6 + 0.16, 0]);
+  if (big) for (const k of [-1, 1]) { const c = grp(g, [k * 0.7, 1.24, 0.05], [PI / 2 - 0.12, 0, 0]); add(c, rcyl(0.155, 0.66, 0.03), tin); add(c, rcyl(0.2, 0.26, 0.03), yellow, [0, 0.42, 0]); add(c, rcyl(0.13, 0.03, 0.005), dark, [0, 0.55, 0]); }
+  else { limb(g, [0.33, 1.02, 0], [0.4, 0.8, 0.1], 0.07, tin); limb(g, [-0.33, 1.05, 0], [-0.4, 1.0, 0.24], 0.07, tin); limb(g, [0.4, 0.8, 0.1], [0.38, 0.74, 0.3], 0.06, tin); add(g, sph(0.08, 24, 18), dark, [0.38, 0.73, 0.34]);
+    const c = grp(g, [-0.4, 1.02, 0.28], [PI / 2 - arm * 0.2, 0, 0]); add(c, rcyl(0.1, 0.5, 0.02), dark, [0, 0.16, 0]); add(c, rcyl(0.118, 0.07, 0.015), yellow, [0, 0.38, 0]); add(c, rcyl(0.07, 0.03, 0.005), glow('#ffb52a', 4), [0, 0.415, 0]); }
+  return { g, h };
+}
+const hit = (p, R, seed, pos, rot, d = 0.035, n = 9) => { add(p, K.splat(R, seed, { n, depth: d }), PAINT, pos, rot); const q = rng(seed * 3); for (let i = 0; i < 6; i++) { const a = q(0, 6.28), e = R * q(1.05, 1.5); const m = grp(p, pos, rot); add(m, sph(R * q(0.05, 0.12), 20, 14), PAINT, [Math.cos(a) * e, Math.sin(a) * e, 0], [0, 0, 0], [1, 1, 0.35]); } };
 scenes.kistenkampf = (s) => {
-  set(s, '#3b1c10', { back: -11, rough: 0.16, gloss: 1 });
-  add(s, box(30, 9, 0.1), { color: '#5a2a14', rough: 1, glow: '#ff8a4a', glowPower: 0.42 }, [0, 4, -10.4]); container(s, [-3.3, 1.1, -1.4], [0, 1.25, 0], '#a63c1c'); container(s, [-3.5, 3.32, -1.7], [0, 1.18, 0], '#40352f'); container(s, [3.4, 1.1, -1.6], [0, -1.2, 0], '#4a4f52'); container(s, [3.6, 3.32, -1.9], [0, -1.3, 0], '#8f3318');
-  const lamp = glow('#ffc79a', 9); for (const x of [-1, 1]) { limb(s, [x * 1.5, 0, -8], [x * 1.5, 4.0, -8], 0.05, steel('#222', 0.5)); for (const y of [3.0, 3.55, 4.1]) for (const k of [-0.33, 0.33]) { add(s, box(0.56, 0.42, 0.1), lamp, [x * 1.5 + k, y, -7.9]); } }
-  add(s, box(4.6, 0.02, 0.02), glow('#ff7a3a', 2), [0, 0.03, -7]);
-  const suit = { color: '#241812', coat: 0.5, coatRough: 0.4 }; const q = person(s, suit, { chest: [0, 1.3, 0.06], neck: [0, 1.47, 0.08], head: [0.02, 1.65, 0.12], sl: [-0.2, 1.4, 0.06], sr: [0.2, 1.4, 0.04], el: [-0.33, 1.2, 0.26], er: [0.36, 1.14, 0.04], hl: [-0.02, 1.2, 0.5], hr: [0.16, 1.16, 0.28], kl: [-0.24, 0.52, 0.12], kr: [0.25, 0.5, -0.02], fl: [-0.32, 0.08, 0.08], fr: [0.36, 0.08, -0.2], tl: [-0.38, 0.04, 0.24], tr: [0.42, 0.04, -0.04] }, { p: [-0.15, 0, 0.1], r: [0, 0.85, 0], s: [1.95, 1.72, 1.95] });
-  add(q.g, clay(D.blend(0.03, D.ell(0.02, 1.7, 0.11, 0.13, 0.13, 0.145), D.box(0, 1.27, -0.12, 0.16, 0.2, 0.09, 0.04), D.box(0, 1.27, 0.13, 0.17, 0.17, 0.07, 0.05), D.ball(-0.23, 1.43, 0.05, 0.085), D.ball(0.23, 1.43, 0.03, 0.085)), [-0.4, 1, -0.3], [0.4, 1.95, 0.45], 0.014), suit); add(q.g, rb(0.17, 0.05, 0.06, 0.02), glow('#ff8a4a', 4), [0.02, 1.68, 0.235]);
-  const gun = grp(q.g, [0.08, 1.24, 0.42], [0.02, 0, 0]); add(gun, rb(0.09, 0.15, 0.6, 0.02), suit); add(gun, rcyl(0.03, 0.4, 0.01), suit, [0, 0.02, 0.45], [PI / 2, 0, 0]); add(gun, rb(0.06, 0.08, 0.16, 0.02), suit, [0, 0.12, 0]);
-  steelCrate(s, [1.75, 0.52, 0.55], 0.35, 1.04, '#8c3f1f'); steelCrate(s, [2.6, 0.6, 0.0], -0.2, 1.2, '#4a3a30'); steelCrate(s, [2.35, 1.62, 0.05], 0.3, 0.82, '#a0461f'); steelCrate(s, [-1.75, 0.45, 0.65], -0.4, 0.9, '#5a4334');
-  return view([0, 1.0, 0], 0, 7, 11, '#5a2a16', { key: 1.5, keyDir: [-0.6, 1.0, 0.9], keyColor: '#ffd2ae', rim: 4.6, rimDir: [0.15, 1.1, -1.05], rimColor: '#ffb380', dome: 0.16, domeColor: '#ffb48a' }, { lens: 0.03, exposure: 1.25 });
+  const q = rng(8), tile = 1.25; for (let x = -9; x < 9; x++) for (let z = -11; z < 4; z++) add(s, box(tile, 0.1, tile), (x + z) & 1 ? lac('#a87850', { coat: 0.6, coatRough: 0.25 }) : lac('#e2d0b0', { coat: 0.6, coatRough: 0.25 }), [(x + 0.35) * tile, -0.05, z * tile]);
+  // castle: cream wall with coloured blocks, tower with a red roof, giant pencils
+  const cream = M.satin('#ecd6a8'), C = { r: M.satin('#cf2c1d'), t: M.satin('#0b8a94'), y: M.satin('#f7ae17'), o: M.satin('#ee5a12'), c: cream };
+  const W = grp(s, [0, 0, -9.2]); for (let i = 0; i < 14; i++) for (let y = 0; y < 2; y++) add(W, rb(1.66, 0.82, 0.8, 0.05), cream, [(i - 6.5) * 1.7 + (y ? 0.4 : 0), 0.42 + y * 0.84, 0]); [...'r.tyo.rtcy.ort'].forEach((c, i) => { if (c !== '.') add(W, rb(q(0.9, 1.4), q(0.4, 0.75), 0.7, 0.05), C[c], [(i - 6.5) * 1.7, 1.98, 0], [0, q(-0.1, 0.1), 0]); });
+  const T = grp(s, [-2.75, 0, -6.4], [0, 0.35, 0]); add(T, rb(1.5, 1.5, 1.5, 0.06), C.y, [0, 0.75, 0]); add(T, rb(1.3, 1.9, 1.3, 0.06), cream, [0, 2.45, 0]); for (const x of [-1, 1]) for (const z of [-1, 1]) add(T, rb(0.36, 0.34, 0.36, 0.04), C.t, [x * 0.5, 3.56, z * 0.5]); add(T, turn([[0, 0], [0.95, 0, 0.06], [0, 1.5, 0.05]]), C.r, [0, 3.45, 0]); add(T, rb(0.4, 0.62, 0.06, 0.03), lac('#241a1c'), [0, 2.5, 0.64]);
+  for (let i = 0; i < 5; i++) add(s, rb(2.6, 0.34, 0.6, 0.04), i & 1 ? cream : C.y, [4.0, 0.17 + i * 0.34, -5.2 - i * 0.55]);
+  const wood = M.wood('#a5683a', '#5f3517'); K.crate(s, [1.72, 0.5, -0.35], [0, -0.35, 0], 1.0, wood); K.crate(s, [2.55, 0.5, -1.15], [0, 0.2, 0], 1.0, wood); K.crate(s, [2.2, 1.41, -0.85], [0, -0.1, 0], 0.82, wood); K.crate(s, [-2.05, 0.45, -1.2], [0, 0.45, 0], 0.9, wood);
+  // the robots, one of them freshly hit
+  const B = tinRobot(s, [0.85, 0, -0.95], 0.18, { big: true, color: '#4a6aa6', tilt: -0.05 }); hit(B.g, 0.34, 4, [0.2, 1.34, 0.375], [0, 0, 0.4]); hit(B.h, 0.15, 9, [0.17, 0.2, 0.3], [0, 0, 0], 0.03, 7);
+  const A = tinRobot(s, [-0.5, 0, 0.75], -0.5, { color: '#c93a25' }); hit(A.h, 0.12, 6, [0.13, 0.17, 0.225], [0, 0, 1], 0.03, 7);
+  hit(s, 0.55, 12, [0.75, 0.0, 0.75], [-PI / 2, 0, 0.3], 0.03, 11); hit(s, 0.4, 15, [-2.0, 0.0, 0.5], [-PI / 2, 0, 1.3], 0.03, 10); hit(s, 0.27, 5, [1.6, 0.62, 0.155], [0, -0.35, 0.2], 0.03);
+  for (const [x, y, z, r] of [[0.55, 1.75, 0.1, 0.075], [0.32, 1.98, 0.0, 0.045], [0.42, 2.2, -0.2, 0.045], [1.25, 1.85, -0.2, 0.06], [1.42, 2.1, -0.3, 0.035], [0.45, 1.5, 0.3, 0.035], [1.1, 2.28, -0.3, 0.03]]) add(s, sph(r, 32, 24), PAINT, [x, y, z]);
+  const sky = M.print((c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#0a3a86'); g.addColorStop(0.55, '#1f74c8'); g.addColorStop(1, '#8fd0ea'); c.fillStyle = g; c.fillRect(0, 0, w, h); }, { coat: 0, kind: 0 }); add(s, new THREE.PlaneGeometry(110, 27), sky, [0, 12, -44]);
+  const cloud = { color: '#ffffff', rough: 1, glow: '#cfe2f5', glowPower: 0.45 }; const c1 = grp(s, [0, 0, -22], [0, 0, 0], [1, 1, 0.4]); K.puff(c1, [[5.2, 8.0, 0, 1.0], [6.6, 8.3, 0, 1.4], [8.2, 7.9, 0, 1.1], [3.9, 7.7, 0, 0.6]], cloud, { k: 0.5, bump: 0.3, cell: 0.09 }); K.puff(c1, [[-1.6, 9.6, 0, 0.8], [-0.3, 9.9, 0, 1.1], [1.0, 9.5, 0, 0.7]], cloud, { k: 0.5, bump: 0.3, cell: 0.09 }); K.puff(c1, [[-10, 7.2, 0, 1.0], [-8.7, 7.5, 0, 1.2], [-7.5, 7.0, 0, 0.7]], cloud, { k: 0.5, bump: 0.3, cell: 0.09 });
+  return cam([0.18, 0.92, 0], 0, 5, 4.9, { fov: 38, lens: 0.03, vignette: 0.5, exposure: 0.96, back: '#1560b4', light: light({ key: 2.5, keyDir: [-0.95, 0.8, 0.6], keySize: [0.12, 0.12], keyColor: '#ffe8cc', rim: 3.2, rimDir: [0.9, 1.0, -0.8], rimColor: '#ffe0b8', dome: 0.2, domeColor: '#8fb4f0' }), focus: [-0.4, 1.4, 0.8] });
 };
 
 /* ---- Block Grid: enamelled steel blocks in a slate tray ---- */
@@ -158,13 +176,27 @@ scenes.snake = (s) => {
   return view([0, 0.1, 0.35], 0, 40, 10.6, '#15291a', { keyColor: '#fbffe8', key: 1.8, rimColor: '#c4ffd6', domeColor: '#a8dcb8' });
 };
 
-/* ---- Cell Rush: translucent cells above a lit microscope stage ---- */
+/* ---- Cell Rush: the patterned cells of the game from above, a big one on the hunt ---- */
+const cellSkin = (type, a, b) => M.print((c, w, h) => { // same formulas as js/games/zellkampf/skins.js
+  const second = (x, y) => { const d = Math.hypot(x, y); return { plain: false, rings: (d > 0.3 && d < 0.44) || (d > 0.62 && d < 0.72), dots: Math.hypot(((x * 3.2 + 40.5) % 1) - 0.5, ((y * 3.2 + 40.5) % 1) - 0.5) < 0.42 - d * 0.32, split: x * 0.8 + y * 0.6 > 0.14 * Math.sin((y * 0.8 - x * 0.6) * 5), stripes: Math.abs((((x + y) * 1.9 + 40) % 1) - 0.5) < 0.24, cross: Math.abs(d - 0.5) < 0.055 || (Math.min(Math.abs(x), Math.abs(y)) < 0.05 && d > 0.3 && d < 0.74) }[type]; };
+  const rgb = (t) => [1, 3, 5].map((i) => parseInt(t.slice(i, i + 2), 16)), A = rgb(a), B = rgb(b), img = c.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let k = 0; for (const o of [0.25, 0.75]) for (const e of [0.25, 0.75]) k += second(((x + o) / w * 2 - 1), ((y + e) / h * 2 - 1)) ? 0.25 : 0; const d = Math.hypot(x / w * 2 - 1, y / h * 2 - 1), m = 0.56 + 0.26 * d * d, i = (y * w + x) * 4; for (let n = 0; n < 3; n++) img.data[i + n] = (A[n] + (B[n] - A[n]) * k) * m; img.data[i + 3] = 255; }
+  c.putImageData(img, 0, 0); }, { coat: 0.7, coatRough: 0.07, bump: 0.1 });
+function gameCell(p, [x, z], r, type, a, b, { seed = 1, spin = 0, pull = 0, dir = 0 } = {}) { // pull stretches the membrane towards dir
+  const g = grp(p, [x, 0, z], [0, spin, 0]), R = (t) => r * (1 + 0.009 * Math.sin(t * 5 + seed) + 0.006 * Math.sin(t * 9 + seed * 2.3) + pull * Math.exp(-((((t - dir + 3 * PI) % (2 * PI)) - PI) ** 2) / 0.35)), N = 128, L = 14, pos = [0, r * 0.2 + 0.08, 0], uv = [0.5, 0.5], idx = [];
+  for (let l = 1; l <= L; l++) for (let i = 0; i < N; i++) { const t = i / N * 2 * PI, k = l / L, q = R(t) * k; pos.push(Math.cos(t) * q, 0.08 + r * 0.2 * Math.sqrt(1 - k * k * 0.96), -Math.sin(t) * q); uv.push(0.5 + Math.cos(t) * k / 2, 0.5 + Math.sin(t) * k / 2); }
+  for (let i = 0; i < N; i++) { const j = (i + 1) % N; idx.push(0, 1 + i, 1 + j); for (let l = 0; l < L - 1; l++) { const o = 1 + l * N, u = o + N; idx.push(o + i, u + i, u + j, o + i, u + j, o + j); } }
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); m.setIndex(idx); m.computeVertexNormals(); add(g, m, cellSkin(type, a, b));
+  const ring = Array.from({ length: 72 }, (_, i) => { const t = i / 72 * 2 * PI; return [Math.cos(t) * R(t), 0.1, -Math.sin(t) * R(t)]; }); add(g, sweep(ring, 0.034 + r * 0.03, { seg: 260, radial: 20, closed: true }), { color: a, coat: 0.7, coatRough: 0.12, glow: a, glowPower: 0.7 }); return g;
+}
 scenes.zellkampf = (s) => {
-  set(s, '#34102f', { back: -9, y: -0.7 }); add(s, new THREE.CylinderGeometry(3.3, 3.3, 0.04, 120), { color: '#5a1f4c', glow: '#c04a9c', glowPower: 0.12, coat: 1, coatRough: 0.2 }, [0, -0.35, 0]); add(s, new THREE.TorusGeometry(3.42, 0.09, 20, 140), steel('#6b4a66', 0.25), [0, -0.3, 0], [PI / 2, 0, 0]);
-  const cell = (p, r, col, core, seed, flat = 0.62, n = 7) => { const g = grp(s, p, [0, seed, 0]); add(g, lump((x, y, z) => r * (1 + 0.05 * Math.sin(5 * Math.atan2(z, x) + seed) * (1 - y * y) + 0.07 * (noise(x * 1.6 + seed + 9, y * 1.6 + 9, z * 1.6 + 9) - 0.5)), 150), M.glass(col, 0.36 / r, { ior: 1.16, rough: 0.03 }), [0, 0, 0], [0, 0, 0], [1, flat, 1]);
-    add(g, lump((x, y, z) => r * 0.36 * (1 + 0.25 * (noise(x * 2 + seed, y * 2 + 4, z * 2 + 4) - 0.5)), 80), lac(core), [r * 0.12, 0, -r * 0.05], [0, 0, 0], [1, 0.8, 1]); const q = rng(seed * 10 | 0); for (let i = 0; i < n; i++) { const a = q(0, 6.28), d = q(0.52, 0.76) * r; add(g, sph(q(0.035, 0.085) * r, 24, 18), lac(i % 3 ? core : '#ffe0c8'), [Math.sin(a) * d, q(-0.1, 0.14) * r, Math.cos(a) * d]); } };
-  cell([-0.75, 0.75, 0.05], 1.55, '#ffb4e2', '#8c1f78', 1.3, 0.62, 14); cell([1.55, 0.62, 0.75], 0.82, '#ffc09a', '#d1492a', 2.7); cell([1.75, 0.5, -1.25], 0.6, '#b9b0ff', '#4a35b8', 4.1); cell([-2.35, 0.45, -1.75], 0.42, '#ffc09a', '#d1492a', 5.5, 0.7, 4); cell([0.65, 0.4, 2.0], 0.34, '#b9b0ff', '#4a35b8', 6.2, 0.7, 3); cell([2.65, 0.4, 0.0], 0.28, '#ff9fd8', '#8c1f78', 7.9, 0.7, 3);
-  return view([-0.05, 0.05, 0.3], 0, 48, 11.0, '#34102f', { keyColor: '#fff2fb', key: 1.0, rimColor: '#ffc4ee', rim: 2.0, domeColor: '#ff9ade', dome: 0.3 }, { focus: [-0.4, 0.8, 0.6], lens: 0.07 });
+  set(s, '#1b0e23', { back: -14, y: -0.12, gloss: 0.6, rough: 0.35 }); const line = { color: '#5a3a68', rough: 1 }; for (let x = -3; x <= 3; x++) for (let z = -3; z <= 2; z++) for (const [w, d] of [[0.26, 0.018], [0.018, 0.26]]) add(s, box(w, 0.004, d), line, [x * 1.9 + 0.5, -0.115, z * 1.9 + 0.3]);
+  gameCell(s, [-1.75, -0.75], 1.62, 'dots', '#e0407f', '#5a1035', { seed: 1.4, pull: 0.07, dir: 0.12 });
+  gameCell(s, [1.35, -1.0], 0.66, 'stripes', '#f5c12c', '#2a2310', { seed: 2.2 }); gameCell(s, [2.75, -2.0], 0.5, 'split', '#efe7d8', '#c5323a', { seed: 3.1 }); gameCell(s, [2.75, -0.35], 0.42, 'rings', '#3f7fe0', '#a9c9ff', { seed: 4 }); gameCell(s, [0.45, -2.12], 0.34, 'dots', '#7fae3c', '#d9ee9a', { seed: 5 }); gameCell(s, [0.75, 0.45], 0.3, 'cross', '#7a5be0', '#e3d8ff', { seed: 6 }); gameCell(s, [3.6, -1.15], 0.24, 'plain', '#ee5d4c', '#ee5d4c', { seed: 7 });
+  // spiked disc
+  const v = grp(s, [2.2, 0, 0.85]), n = 22, bone = lac('#f1e8da', { glow: '#f1e8da', glowPower: 0.18 }); add(v, rcyl(0.5, 0.2, 0.06), lac('#2b2030'), [0, 0.08, 0]); add(v, new THREE.TorusGeometry(0.5, 0.045, 18, 90), bone, [0, 0.14, 0], [PI / 2, 0, 0]); add(v, new THREE.TorusGeometry(0.27, 0.018, 12, 70), lac('#8d8093'), [0, 0.185, 0], [PI / 2, 0, 0]); for (let i = 0; i < n; i++) { const a = i / n * 2 * PI; const k = grp(v, [0, 0.12, 0], [0, a, 0]); add(k, new THREE.ConeGeometry(0.062, 0.24, 20), bone, [0.63, 0, 0], [0, 0, -PI / 2]); }
+  const q = rng(17), F = ['#e0745c', '#d8a94e', '#86b678', '#5aa5b4', '#8b86d2', '#e8dcee'].map((c) => glow(c, 1.1)); for (let i = 0; i < 150; i++) { const x = q(-4.8, 4.8), z = q(-4.2, 3.4); add(s, sph(q(0.022, 0.044), 18, 12), F[i % 6], [x, -0.05, z]); }
+  return view([0.05, 0, 0.42], 0, 77, 11.4, '#1d0f26', { key: 2.0, keyDir: [-0.8, 1.2, -0.55], keySize: [0.07, 0.07], keyColor: '#fff2ee', rimColor: '#d9b8ff', rimSize: [0.1, 0.1], rim: 1.2, domeColor: '#c9a8ff', dome: 0.3 }, { lens: 0.02 });
 };
 
 /* ---- Card Storm: numbered cards caught in a whirl ---- */
