@@ -1,12 +1,12 @@
-// Skyline Tycoon: Gestaltung. Tiefes Tintengraphit, Messing als einziger Akzent, Grün und Rot nur für Geld. Präfix mk-.
+// Skyline Tycoon: Gestaltung. Papier und Tinte auf Holz, gebranntes Orange als einziger Akzent, Grün und Rot nur für Geld. Präfix mk-.
 export const CSS = `
 .mk-root {
-  --grund: #0c1018; --flaeche: #161b26; --flaeche-2: #1e2532; --flaeche-3: #283143; --linie: #303a4c;
-  --text: #f0ebe0; --text-2: #adb5c3; --gold: #eebb62; --gold-text: #1a1408; --plus: #7fd3a2; --minus: #f59aa5;
+  --grund: #fffcf4; --flaeche: #fbf4e6; --flaeche-2: #f2e7d1; --flaeche-3: #e8d9bc; --linie: #dccbaa;
+  --text: #2f2620; --text-2: #655444; --gold: #9a500f; --gold-text: #fffaf0; --plus: #2b6b45; --minus: #a5312b;
   --unten: env(safe-area-inset-bottom, 0px); --spalte: 340px;
   position: absolute; inset: 0; overflow: hidden; background: var(--grund); color: var(--text);
   font: 500 15px/1.4 "Figtree", system-ui, sans-serif; text-align: left; letter-spacing: normal;
-  -webkit-tap-highlight-color: transparent; outline: none; color-scheme: dark;
+  -webkit-tap-highlight-color: transparent; outline: none; color-scheme: light;
 }
 .mk-root *, .mk-root *::before, .mk-root *::after { box-sizing: border-box; }
 .mk-root [hidden] { display: none !important; }
@@ -56,11 +56,11 @@ export const CSS = `
 .mk-root .mk-wahl button:disabled { opacity: .75; }
 .mk-root .mk-wahl button:disabled[aria-pressed="true"] { opacity: 1; }
 .mk-schalter { flex: none; width: 52px; height: 44px; position: relative; }
-.mk-schalter::before { content: ""; position: absolute; inset: 8px 1px; border-radius: 20px; background: var(--grund); box-shadow: inset 0 0 0 1.5px #59667e; transition: background .15s; }
-.mk-schalter::after { content: ""; position: absolute; top: 13px; left: 6px; width: 18px; height: 18px; border-radius: 50%; background: #8c98ac; transition: transform .15s, background .15s; }
+.mk-schalter::before { content: ""; position: absolute; inset: 8px 1px; border-radius: 20px; background: var(--grund); box-shadow: inset 0 0 0 1.5px #8a7558; transition: background .15s; }
+.mk-schalter::after { content: ""; position: absolute; top: 13px; left: 6px; width: 18px; height: 18px; border-radius: 50%; background: #8a7558; transition: transform .15s, background .15s; }
 .mk-schalter[aria-checked="true"]::before { background: var(--gold); box-shadow: none; }
 .mk-schalter[aria-checked="true"]::after { transform: translateX(22px); background: var(--gold-text); }
-.mk-feld { min-height: 44px; width: 100%; padding: 6px 11px; border-radius: 8px; border: 1.5px solid #46536a; background: var(--grund); font-size: 16px; }
+.mk-feld { min-height: 44px; width: 100%; padding: 6px 11px; border-radius: 8px; border: 1.5px solid #a08a69; background: var(--grund); font-size: 16px; }
 .mk-figur { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--f); }
 .mk-figur svg { width: 23px; height: 23px; }
 .mk-figur.is-mini { width: 24px; height: 24px; border-radius: 7px; }
@@ -86,8 +86,8 @@ export const CSS = `
 .mk-besitz > span { display: flex; gap: 1.5px; padding: 1px; border-radius: 3px; }
 .mk-besitz > span.is-voll { box-shadow: 0 0 0 1px var(--g); }
 .mk-besitz i { width: 7px; height: 7px; border-radius: 1.5px; background: var(--g); }
-.mk-besitz i.is-leer { background: var(--grund); box-shadow: inset 0 0 0 1px #59667e; }
-.mk-besitz i.is-hypo { background: repeating-linear-gradient(135deg, var(--g) 0 1.5px, #10141d 1.5px 3px); }
+.mk-besitz i.is-leer { background: var(--grund); box-shadow: inset 0 0 0 1px #8a7558; }
+.mk-besitz i.is-hypo { background: repeating-linear-gradient(135deg, var(--g) 0 1.5px, #fbf4e6 1.5px 3px); }
 .mk-markt { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 .mk-markt button { display: flex; gap: 9px; min-height: 48px; padding: 7px 10px; border-radius: 10px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie); min-width: 0; }
 .mk-markt button > i { flex: none; width: 4px; border-radius: 2px; background: var(--g); }
@@ -96,7 +96,7 @@ export const CSS = `
 .mk-markt small { display: block; font-size: 12px; }
 .mk-prot { flex: 1 1 0; min-height: 0; overflow: hidden; border-radius: 12px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie); }
 .mk-prot-liste { height: 100%; overflow-y: auto; padding: 8px 12px; overscroll-behavior: contain; }
-.mk-prot-liste li { display: flex; font-size: 13.5px; line-height: 1.4; padding: 3px 0 3px 10px; color: #cfd4dc; position: relative; }
+.mk-prot-liste li { display: flex; font-size: 13.5px; line-height: 1.4; padding: 3px 0 3px 10px; color: #4a3c30; position: relative; }
 .mk-prot-liste li::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--f, transparent); }
 .mk-prot-liste li.mk-zugkopf { padding: 12px 0 3px; color: var(--gold); font-weight: 700; }
 .mk-prot-liste li.mk-zugkopf::before { display: none; }
@@ -111,12 +111,12 @@ export const CSS = `
 .mk-tun { display: flex; flex-direction: column; gap: 9px; }
 .mk-tun:empty { display: none; }
 .mk-uhr { min-width: 34px; padding: 4px 7px; border-radius: 7px; background: var(--flaeche-3); text-align: center; }
-.mk-uhr.is-knapp { background: var(--minus); color: #2a070c; }
+.mk-uhr.is-knapp { background: var(--minus); color: #fffaf0; }
 .mk-wuerfel { display: flex; gap: 4px; flex: none; }
-.mk-wuerfel > i { width: 28px; height: 28px; padding: 4px; border-radius: 6px; background: #2b303b; box-shadow: inset 0 0 0 1px #46536a; display: grid; grid-template-columns: repeat(3, 1fr); place-items: center; }
-.mk-wuerfel b { width: 5px; height: 5px; border-radius: 50%; background: #ffdca0; }
+.mk-wuerfel > i { width: 28px; height: 28px; padding: 4px; border-radius: 6px; background: #fffcf4; box-shadow: inset 0 0 0 1px #a08a69; display: grid; grid-template-columns: repeat(3, 1fr); place-items: center; }
+.mk-wuerfel b { width: 5px; height: 5px; border-radius: 50%; background: #234a54; }
 .mk-leiste { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-radius: 12px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie); }
-.mk-leiste button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; font-size: 11.5px; font-weight: 600; color: #cfd4dc; border-radius: 10px; }
+.mk-leiste button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; font-size: 11.5px; font-weight: 600; color: #4a3c30; border-radius: 10px; }
 .mk-leiste button[aria-expanded="true"] { background: var(--flaeche-3); color: var(--text); }
 .mk-leiste svg { width: 21px; height: 21px; }
 .mk-leiste em { position: absolute; top: 5px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--gold); color: var(--gold-text); font: 750 11px/17px "Figtree", sans-serif; text-align: center; }
@@ -124,28 +124,29 @@ export const CSS = `
 
 /* ---- Kamera ---- */
 .mk-kamera { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; border-radius: 12px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie); }
-.mk-kamera button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 62px; min-height: 54px; padding: 5px 4px; border-radius: 10px; font-size: 11.5px; font-weight: 600; line-height: 1.1; text-align: center; color: #cfd4dc; }
+.mk-kamera button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 62px; min-height: 54px; padding: 5px 4px; border-radius: 10px; font-size: 11.5px; font-weight: 600; line-height: 1.1; text-align: center; color: #4a3c30; }
 .mk-kamera button[aria-pressed="true"] { color: var(--gold); }
 .mk-kamera svg { width: 21px; height: 21px; }
 .mk-kamera b { font: 750 16px/21px "Bricolage Grotesque", sans-serif; }
 
+.mk-hilfe { position: absolute; z-index: 3; transform: translateX(-50%); width: max-content; padding: 10px 16px; border-radius: 10px; background: var(--flaeche); color: var(--text); box-shadow: 0 0 0 1px var(--linie), 0 8px 24px rgba(58,32,12,.3); font-size: 14.5px; text-align: center; pointer-events: none; }
 /* ---- Ereigniskarte ---- */
 .mk-buehne { position: absolute; display: grid; place-items: center; pointer-events: none; padding: 16px; }
-.mk-karte { pointer-events: auto; display: flex; flex-direction: column; gap: 12px; width: min(320px, 100%); padding: 18px 20px; border-radius: 14px; background: #f1ebdd; color: #1b1f28; box-shadow: 0 18px 50px rgba(0,0,0,.6); border-top: 6px solid #b8842c; animation: mk-karte .3s ease-out; }
-.mk-karte.is-chest { background: #1d2533; color: var(--text); border-top-color: var(--gold); box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 1px #46536a; }
+.mk-karte { pointer-events: none; display: flex; flex-direction: column; gap: 12px; width: min(320px, 100%); padding: 18px 20px; border-radius: 14px; background: #fffaf0; color: #2f2620; box-shadow: 0 18px 50px rgba(58,32,12,.6); border-top: 6px solid #5f8791; animation: mk-karte .3s ease-out; }
+.mk-karte.is-chest { background: #fbf0d8; color: var(--text); border-top-color: var(--gold); box-shadow: 0 18px 50px rgba(58,32,12,.6), 0 0 0 1px #a08a69; }
 .mk-karte h3 { display: flex; align-items: center; gap: 9px; font-size: 16px; }
 .mk-karte h3 svg { width: 24px; height: 24px; }
 .mk-karte p { font-size: 17px; line-height: 1.42; font-weight: 550; }
 .mk-karte footer { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 @keyframes mk-karte { from { opacity: 0; transform: translateY(18px) scale(.95); } }
 @keyframes mk-rein { from { opacity: 0; transform: translateY(8px); } }
-.mk-meldung { position: absolute; z-index: 9; transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100% - 32px)); padding: 11px 16px; border-radius: 10px; background: #f1ebdd; color: #1b1f28; font-weight: 600; font-size: 14.5px; line-height: 1.35; box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: mk-rein .2s ease-out; pointer-events: none; }
-.mk-flug { position: absolute; z-index: 4; font-size: 17px; color: var(--plus); text-shadow: 0 1px 3px #000, 0 0 8px #000; pointer-events: none; animation: mk-flug 1.5s ease-out forwards; }
+.mk-meldung { position: absolute; z-index: 9; transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100% - 32px)); padding: 11px 16px; border-radius: 10px; background: #fffaf0; color: #2f2620; font-weight: 600; font-size: 14.5px; line-height: 1.35; box-shadow: 0 10px 30px rgba(58,32,12,.5); animation: mk-rein .2s ease-out; pointer-events: none; }
+.mk-flug { position: absolute; z-index: 4; font-size: 17px; color: var(--plus); text-shadow: 0 0 3px #fffaf0, 0 0 8px #fffaf0, 0 0 14px #fffaf0; pointer-events: none; animation: mk-flug 1.5s ease-out forwards; }
 .mk-flug.is-minus { color: var(--minus); }
 @keyframes mk-flug { 0% { opacity: 0; transform: translateY(8px); } 15% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-26px); } }
 
 /* ---- Bogen ---- */
-.mk-bogen { position: absolute; z-index: 5; top: 10px; right: 10px; bottom: 10px; width: min(var(--bogen, 440px), calc(100% - 20px)); display: flex; flex-direction: column; border-radius: 14px; background: var(--flaeche); box-shadow: 0 0 0 1px #3b475c, 0 20px 60px rgba(0,0,0,.6); animation: mk-rein .18s ease-out; }
+.mk-bogen { position: absolute; z-index: 5; top: 10px; right: 10px; bottom: 10px; width: min(var(--bogen, 440px), calc(100% - 20px)); display: flex; flex-direction: column; border-radius: 14px; background: var(--flaeche); box-shadow: 0 0 0 1px #dccbaa, 0 20px 60px rgba(58,32,12,.6); animation: mk-rein .18s ease-out; }
 .mk-bogen-kopf { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 18px; border-bottom: 1px solid var(--linie); }
 .mk-bogen-kopf h2 { flex: 1; min-width: 0; font-size: 20px; }
 .mk-zu { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 9px; }
@@ -162,7 +163,7 @@ export const CSS = `
 .mk-besitzer.is-frei { box-shadow: inset 0 0 0 1.5px var(--linie); background: none; }
 .mk-da { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14.5px; }
 .mk-stufen { flex: none; display: inline-flex; align-items: flex-end; gap: 2px; height: 20px; }
-.mk-stufen i { width: 6px; border-radius: 1px; background: #46536a; height: 8px; }
+.mk-stufen i { width: 6px; border-radius: 1px; background: #a08a69; height: 8px; }
 .mk-stufen i:nth-child(2) { height: 11px; } .mk-stufen i:nth-child(3) { height: 14px; } .mk-stufen i:nth-child(4) { height: 17px; } .mk-stufen i:nth-child(5) { height: 20px; }
 .mk-stufen i.is-an { background: var(--gold); }
 .mk-urkunde { border-radius: 11px; overflow: hidden; box-shadow: 0 0 0 1px var(--linie); }
@@ -190,7 +191,7 @@ export const CSS = `
 .mk-feldzeile b { display: block; line-height: 1.25; font-weight: 650; }
 .mk-feldzeile small { display: block; }
 .mk-feldzeile .mk-besitz { flex: 0 1 110px; justify-content: flex-end; }
-.mk-leer { flex: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px dashed #59667e; }
+.mk-leer { flex: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px dashed #8a7558; }
 .mk-zettel { display: grid; grid-template-columns: 6px 1fr auto; column-gap: 11px; align-items: center; width: 100%; padding: 9px 12px 9px 9px; border-radius: 10px; background: var(--flaeche-2); }
 .mk-zettel > i { grid-row: 1 / 3; align-self: stretch; border-radius: 3px; background: var(--g); }
 .mk-zettel > b { font-size: 16px; }
@@ -215,16 +216,16 @@ export const CSS = `
 .mk-konto { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; font-size: 14px; color: var(--text-2); }
 .mk-konto b { color: var(--text); font-size: 17px; }
 .mk-bauzeile { display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 4px 6px; border-top: 1px solid var(--linie); }
-.mk-bauzeile.is-neu { background: linear-gradient(90deg, rgba(238,187,98,.13), transparent); }
+.mk-bauzeile.is-neu { background: linear-gradient(90deg, rgba(168,90,20,.14), transparent); }
 .mk-link { flex: 1 1 0; min-width: 0; min-height: 44px; }
 .mk-link b { display: block; line-height: 1.2; font-weight: 650; }
 .mk-link small { display: block; font-size: 12.5px; }
 .mk-stepper { flex: none; display: flex; align-items: center; gap: 7px; }
 .mk-stepper button { width: 44px; height: 44px; border-radius: 9px; background: var(--flaeche-3); font-size: 22px; font-weight: 600; text-align: center; line-height: 1; }
-.mk-loan { flex: none; min-width: 96px; min-height: 44px; padding: 4px 9px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px #46536a; font-size: 13.5px; font-weight: 650; text-align: center; line-height: 1.2; }
+.mk-loan { flex: none; min-width: 96px; min-height: 44px; padding: 4px 9px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px #a08a69; font-size: 13.5px; font-weight: 650; text-align: center; line-height: 1.2; }
 .mk-loan small { display: block; font-size: 12px; }
-.mk-loan[aria-pressed="true"] { background: #43222a; box-shadow: inset 0 0 0 1.5px var(--minus); }
-.mk-loan[aria-pressed="true"] small { color: #f3c9ce; }
+.mk-loan[aria-pressed="true"] { background: #f6dcd4; box-shadow: inset 0 0 0 1.5px var(--minus); }
+.mk-loan[aria-pressed="true"] small { color: #7c2a20; }
 .mk-bilanz { display: flex; gap: 8px 18px; flex-wrap: wrap; }
 .mk-bilanz > div { flex: 1 1 90px; }
 .mk-bilanz dt { font-size: 12.5px; color: var(--text-2); }
@@ -245,7 +246,7 @@ export const CSS = `
 .mk-posten > * > i { flex: none; align-self: stretch; width: 6px; border-radius: 3px; background: var(--g); }
 .mk-posten > * > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mk-posten small { display: block; font-size: 12px; }
-.mk-posten > button::after { content: ""; flex: none; width: 19px; height: 19px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px #6b7890; }
+.mk-posten > button::after { content: ""; flex: none; width: 19px; height: 19px; border-radius: 5px; box-shadow: inset 0 0 0 1.5px #8a7558; }
 .mk-posten > button[aria-pressed="true"] { background: var(--flaeche-3); box-shadow: inset 0 0 0 1.5px var(--gold); }
 .mk-posten > button[aria-pressed="true"]::after { background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.500l3 3 6-7' fill='none' stroke='%231a1408' stroke-width='2.2'/%3E%3C/svg%3E") center / 15px no-repeat; box-shadow: none; }
 
@@ -263,7 +264,7 @@ export const CSS = `
 .mk-legende { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; font-size: 13px; }
 .mk-legende li { display: flex; align-items: center; gap: 6px; }
 .mk-kurve :is(.mk-legende, .mk-tipp) svg { width: 24px; height: 8px; flex: none; }
-.mk-tipp { position: absolute; top: 34px; z-index: 2; padding: 9px 12px; border-radius: 9px; background: var(--grund); box-shadow: 0 0 0 1px #46536a; font-size: 13px; pointer-events: none; }
+.mk-tipp { position: absolute; top: 34px; z-index: 2; padding: 9px 12px; border-radius: 9px; background: var(--grund); box-shadow: 0 0 0 1px #a08a69; font-size: 13px; pointer-events: none; }
 .mk-tipp li { display: flex; align-items: center; gap: 7px; }
 .mk-tipp li b { margin-left: auto; padding-left: 12px; }
 .mk-saeulen button { display: grid; grid-template-columns: 116px 1fr auto; align-items: center; gap: 10px; width: 100%; min-height: 44px; font-size: 14px; }
@@ -282,7 +283,7 @@ export const CSS = `
 .mk-auftraege small { display: block; }
 .mk-auftraege li.is-fertig > span:last-child { color: var(--text-2); }
 .mk-auftraege b { color: var(--gold); }
-.mk-vor { position: absolute; top: 14px; right: 14px; bottom: 14px; width: min(410px, 46%); display: flex; flex-direction: column; border-radius: 16px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie), 0 20px 60px rgba(0,0,0,.5); }
+.mk-vor { position: absolute; top: 14px; right: 14px; bottom: 14px; width: min(410px, 46%); display: flex; flex-direction: column; border-radius: 16px; background: var(--flaeche); box-shadow: 0 0 0 1px var(--linie), 0 20px 60px rgba(58,32,12,.5); }
 .mk-vor-kopf { flex: none; padding: 22px 24px 4px; }
 .mk-vor-kopf h2 { font-size: 34px; font-weight: 800; line-height: 1; }
 .mk-vor-kopf h2 span { color: var(--gold); }
@@ -391,14 +392,14 @@ export const CSS = `
 [data-flach] .mk-vor-fuss { padding: 8px 16px 10px; }
 [data-flach] .mk-btn.is-riesig { min-height: 48px; }
 @media (hover: hover) {
-.mk-btn:not([aria-disabled="true"], .is-haupt):hover { background: #344056; }
-.mk-btn.is-haupt:not([aria-disabled="true"]):hover { background: #f7ca78; }
-.mk-mini:hover { background: #344056; }
+.mk-btn:not([aria-disabled="true"], .is-haupt):hover { background: #dfcca8; }
+.mk-btn.is-haupt:not([aria-disabled="true"]):hover { background: #7f400a; }
+.mk-mini:hover { background: #dfcca8; }
 .mk-chip:hover { background: var(--flaeche-2); }
 .mk-kamera button:hover { background: var(--flaeche-3); }
 .mk-zu:hover { background: var(--flaeche-3); }
 .mk-feldzeile:hover { background: var(--flaeche-2); }
-.mk-stepper button:not(:disabled):hover { background: #344056; }
+.mk-stepper button:not(:disabled):hover { background: #dfcca8; }
 .mk-leiste button:not(:disabled):hover { background: var(--flaeche-2); }
 }
 @media (prefers-reduced-motion: reduce) { .mk-root *, .mk-root { animation-duration: .01s !important; transition: none !important; } .mk-flug { animation-duration: 1.5s !important; animation-name: mk-still !important; } }

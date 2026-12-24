@@ -18,7 +18,7 @@ const wo = (i) => SPACES[i].name;
 export function schriftAuf(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.056 ? '#ffffff' : '#11151d';
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.056 ? '#ffffff' : '#2a1d12';
 }
 const gruppeStil = (group) => `--g:${GROUPS[group].color};--gt:${schriftAuf(GROUPS[group].color)}`;
 
@@ -35,6 +35,10 @@ const FIGUREN = {
   koffer: '<path d="M11 9V6.5A2.5 2.5 0 0 1 13.5 4h5A2.5 2.5 0 0 1 21 6.5V9h7a2 2 0 0 1 2 2v6H18v-1.5h-4V17H2v-6a2 2 0 0 1 2-2zm2.5 0h5V6.5h-5zM2 19.5h12V21h4v-1.5h12V26a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill-rule="evenodd"/>',
   globus: '<path d="M15 4a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2.5c-1.5 1.5-2.3 4-2.3 7s.8 5.5 2.3 7c1.5-1.5 2.3-4 2.3-7s-.8-5.5-2.3-7z" fill-rule="evenodd"/>' + strich('M24.5 5a13 13 0 0 1-9.5 22v2.5M9 30h12', 2.5),
   turm: '<path d="M15 1h2v5l3 3v4h2v6h2.5v8H27v3H5v-3h2.5v-8H10v-6h2V9l3-3zM12.5 21v6h2v-6zm5 0v6h2v-6zm-3-7v4h3v-4z" fill-rule="evenodd"/>',
+  kaktus: '<path d="M12.6 6.4a3.4 3.4 0 0 1 6.8 0V14.6h1.8a1.6 1.6 0 0 0 1.6-1.6v-2.6a2 2 0 0 1 4 0V13a5.6 5.6 0 0 1-5.6 5.6h-1.8v2.6h-6.8v-5H11a5.6 5.6 0 0 1-5.600-5.6V8.800a2 2 0 0 1 4 0v1.800A1.6 1.6 0 0 0 11 12.200h1.6z"/><path d="M8.500 22.800h15L21.800 30H10.200z"/>',
+  gitarre: '<path d="M24.500 2.500l5 5-2.800 1.400-7.300 7.300c1.400 2.400.7 4.300-1.300 5.300s-2.200 2-2.700 4C14.700 28.600 11.200 30 7.900 28.100S2.200 21.300 4 18.300c1-1.600 3-2.100 4.900-2.500s2.600-1.100 3.500-2.600 3.500-2.300 5.400-.8l7.300-7.300zM12.300 17.300a2.700 2.700 0 1 0 0 5.400 2.700 2.700 0 0 0 0-5.400z" fill-rule="evenodd"/>',
+  sofa: '<path d="M8 7h16a3 3 0 0 1 3 3v3.500a4.500 4.500 0 0 0-3.500 4.300V18h-15v-.2A4.500 4.500 0 0 0 5 13.500V10a3 3 0 0 1 3-3z"/><path d="M4.200 15.200a2.600 2.600 0 0 1 2.600 2.600V20h18.400v-2.200a2.600 2.600 0 0 1 5.200 0v5.700a2 2 0 0 1-2 2H27V28h-3v-2.500H8V28H5v-2.500H3.600a2 2 0 0 1-2-2v-5.700a2.600 2.600 0 0 1 2.600-2.600z"/>',
+  rakete: '<path d="M16 1.500c3.500 3 5 7 5 11V22H11v-9.500c0-4 1.500-8 5-11zm0 8a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600z" fill-rule="evenodd"/><path d="M6 14.500c2 1 3 3 3 5V25H4v-5.500c0-2 .5-3.800 2-5zM26 14.500c-2 1-3 3-3 5V25h5v-5.500c0-2-.5-3.800-2-5zM13 23.500h6l-3 7zM5 26.500h3l-1.500 3.500zM24 26.500h3l-1.500 3.500z"/>',
 };
 const feldIcon = (i) => `<svg viewBox="-21 -21 42 42" aria-hidden="true"><path d="${iconPath(SPACES[i])}" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 export const ZEICHEN = {
@@ -66,8 +70,8 @@ const schalter = (tu, an, label, aus = false) => `<button type="button" class="m
 
 /* ---------- Sätze zum Geschehen ---------- */
 
-export const stufeText = (n) => (n === 5 ? 'Skyscraper' : n ? `Stufe ${n}` : 'unbebaut');
-const marktText = (id, group) => `${MARKETS[id].name}${group ? ` in ${GROUPS[group].name}` : ''}`;
+export const stufeText = (n) => (n === 5 ? 'Wolkenkratzer' : n ? `Stufe ${n}` : 'unbebaut');
+const marktText = (id, group) => `${MARKETS[id].name}${group ? ` (${GROUPS[group].name})` : ''}`;
 
 /** Ein Satz je Ereignis. ich = Person vor dem Bildschirm (Du-Form) oder null. */
 export function erzaehle(e, S, ich) {
@@ -85,9 +89,9 @@ export function erzaehle(e, S, ich) {
       return `${v(e.pid, 'landest', 'landet')} auf ${wo(e.to)}${SPACES[e.to].type === 'jail' ? ', nur zu Besuch' : eigen}.`;
     }
     case 'money':
-      if (e.reason === 'los') return `${v(e.pid, 'bekommst', 'bekommt')} ${geld(e.delta)} Kapital am Gründerplatz.`;
+      if (e.reason === 'los') return `${v(e.pid, 'bekommst', 'bekommt')} ${geld(e.delta)} Kapital am Stadttor.`;
       if (e.reason === 'pot') return `${v(e.pid, 'gewinnst', 'gewinnt')} den Jackpot: ${geld(e.delta)}.`;
-      if (e.reason === 'jail') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} und ${e.pid === ich ? 'verlässt' : 'verlässt'} das Prüfamt.`;
+      if (e.reason === 'jail') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} und ${e.pid === ich ? 'verlässt' : 'verlässt'} die Amtsstube.`;
       if (e.reason === 'interest') return `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)} Gebühr für übernommene Hypotheken.`;
       if (e.reason === 'card') return e.delta > 0 ? `${v(e.pid, 'bekommst', 'bekommt')} ${geld(e.delta)}.` : `${v(e.pid, 'zahlst', 'zahlt')} ${geld(-e.delta)}.`;
       return null;
@@ -98,11 +102,11 @@ export function erzaehle(e, S, ich) {
     case 'build': return strasse(e.space) ? `${v(e.pid, 'baust', 'baut')} ${wo(e.space)} aus: ${stufeText(e.houses)}.` : `${v(e.pid, 'erweiterst', 'erweitert')} ${wo(e.space)}. Die Miete verdoppelt sich.`;
     case 'sell': return `${v(e.pid, 'baust', 'baut')} ${wo(e.space)} zurück, jetzt ${stufeText(e.houses)}.`;
     case 'mortgage': return e.on ? `${v(e.pid, 'beleihst', 'beleiht')} ${wo(e.space)}.` : `${v(e.pid, 'löst', 'löst')} die Hypothek auf ${wo(e.space)} ab.`;
-    case 'jail': return e.in ? `${v(e.pid, 'sitzt', 'sitzt')} jetzt im Prüfamt fest.` : `${v(e.pid, 'bist', 'ist')} wieder frei.`;
-    case 'auctionStart': return e.kind === 'space' ? `${wo(e.space)} wird versteigert.` : `Um ${e.kind === 'hotel' ? 'den letzten Skyscraper' : 'die letzte Ausbaustufe'} der Bank wird geboten.`;
+    case 'jail': return e.in ? `${v(e.pid, 'sitzt', 'sitzt')} jetzt in der Amtsstube fest.` : `${v(e.pid, 'bist', 'ist')} wieder frei.`;
+    case 'auctionStart': return e.kind === 'space' ? `${wo(e.space)} wird versteigert.` : `Um ${e.kind === 'hotel' ? 'den letzten Wolkenkratzer' : 'die letzte Ausbaustufe'} der Bank wird geboten.`;
     case 'bid': return `${v(e.pid, 'bietest', 'bietet')} ${geld(e.amount)}.`;
     case 'pass': return e.auto ? `${v(e.pid, 'kannst', 'kann')} nicht mehr mitbieten.` : `${v(e.pid, 'steigst', 'steigt')} aus.`;
-    case 'auctionEnd': return e.winner ? `Zuschlag: ${v(e.winner, 'bekommst', 'bekommt')} ${e.kind === 'space' ? wo(e.space) : e.kind === 'hotel' ? 'den Skyscraper' : 'die Ausbaustufe'} für ${geld(e.amount)}.` : `Niemand bietet auf ${wo(e.space)}, es bleibt bei der Bank.`;
+    case 'auctionEnd': return e.winner ? `Zuschlag: ${v(e.winner, 'bekommst', 'bekommt')} ${e.kind === 'space' ? wo(e.space) : e.kind === 'hotel' ? 'den Wolkenkratzer' : 'die Ausbaustufe'} für ${geld(e.amount)}.` : `Niemand bietet auf ${wo(e.space)}, es bleibt bei der Bank.`;
     case 'trade': {
       if (e.status === 'offered') return e.counter ? null : `${v(e.from, 'bietest', 'bietet')} ${wem(e.to)} einen Handel an.`;
       if (e.status === 'accepted') return `Handel abgeschlossen: ${e.from === ich ? 'du' : name(e.from)} und ${e.to === ich ? 'du' : name(e.to)}.`;
@@ -129,14 +133,14 @@ export function lage(S, wer, ich) {
   const feld = SPACES[p.pos];
   switch (S.phase) {
     case 'roll':
-      if (p.jail) return du ? `Du sitzt im Prüfamt, Versuch ${p.jail} von 3.` : `${p.name} sitzt im Prüfamt.`;
+      if (p.jail) return du ? `Du sitzt in der Amtsstube, Versuch ${p.jail} von 3.` : `${p.name} sitzt in der Amtsstube.`;
       if (S.canRollAgain) return du ? 'Pasch! Du würfelst noch einmal.' : `${p.name} hatte einen Pasch und würfelt noch einmal.`;
       return du ? 'Du bist dran.' : `${p.name} ist dran.`;
     case 'buy':
       if (!du) return `${feld.name} ist frei. ${p.name} überlegt.`;
       return p.money >= feld.price ? `${feld.name} ist frei. Kaufen?` : `${feld.name} ist frei, dir fehlen ${geld(feld.price - p.money)}.`;
     case 'auction': {
-      const was = S.auction.kind === 'space' ? wo(S.auction.space) : S.auction.kind === 'hotel' ? 'der letzte Skyscraper' : 'die letzte Ausbaustufe';
+      const was = S.auction.kind === 'space' ? wo(S.auction.space) : S.auction.kind === 'hotel' ? 'der letzte Wolkenkratzer' : 'die letzte Ausbaustufe';
       return du ? `Dein Gebot: ${was}` : `${p.name} überlegt ein Gebot: ${was}`;
     }
     case 'card': return du ? `${DECKS[S.card.deck].name}: Lies deine Karte.` : `${p.name} liest eine Karte.`;
@@ -161,7 +165,7 @@ const balken = (S, pid) => Object.keys(GROUPS).map((g) => {
 export function spielerleiste(S, { ich, wer, weg = {} }) {
   return S.order.map((pid) => {
     const p = S.players[pid];
-    const marke = p.out ? 'raus' : weg[pid] ? 'getrennt' : p.jail ? 'Prüfamt' : p.bot ? 'Bot' : '';
+    const marke = p.out ? 'raus' : weg[pid] ? 'getrennt' : p.jail ? 'Amtsstube' : p.bot ? 'Bot' : '';
     const besitz = propsOf(S, pid).length;
     return `<button type="button" class="mk-chip ${wer === pid ? 'is-dran' : ''} ${p.out ? 'is-raus' : ''} ${marke === 'Bot' ? 'is-bot' : ''}" style="--f:${esc(p.color)}" data-tu="spieler" data-pid="${esc(pid)}" data-k="chip${esc(pid)}" aria-label="${esc(p.name)}${p.bot ? ', Bot' : ''}, ${p.out ? 'ausgeschieden' : `${geld(p.money)}, ${mehrzahl(besitz, 'Grundstück', 'Grundstücke')}`}${wer === pid ? ', ist dran' : ''}. Besitz ansehen">
       ${figur(p)}<span class="mk-chip-name"><span>${pid === ich ? 'Du' : esc(p.name)}</span>${symbol(p.color)}${marke ? `<em class="${p.jail || weg[pid] ? 'is-rot' : ''}">${marke}</em>` : ''}</span><span class="mk-zahl mk-chip-geld" data-geld="${esc(pid)}"></span>
@@ -203,8 +207,8 @@ export function urkunde(i, S) {
     for (let n = 1; n <= 5; n += 1) if (!(kurz && n === 4)) mieten += zeile(stufeText(n), geld(f.rent[n]), offen && prop.houses === n);
     bau = zeile('Jede Stufe kostet', geld(buildCost(S, i)));
   } else if (f.type === 'station') {
-    mieten = f.rent.map((r, n) => zeile(`mit ${mehrzahl(n + 1, 'Knoten', 'Knoten')}`, geld(r), offen && hat === n + 1)).join('');
-  } else mieten = f.rent.map((r, n) => zeile(n ? 'mit beiden Versorgern' : 'mit einem Versorger', `${r} × Augen`, offen && hat === n + 1)).join('');
+    mieten = f.rent.map((r, n) => zeile(`mit ${mehrzahl(n + 1, 'Bahnhof', 'Bahnhöfen')}`, geld(r), offen && hat === n + 1)).join('');
+  } else mieten = f.rent.map((r, n) => zeile(n ? 'mit beiden Stadtwerken' : 'mit einem Stadtwerk', `${r} × Augen`, offen && hat === n + 1)).join('');
   if (!strasse(i) && S.rules.projects) bau = zeile('Erweiterung, verdoppelt die Miete', prop?.houses ? 'gebaut' : geld(buildCost(S, i)), Boolean(prop?.houses));
   return `<article class="mk-urkunde" style="${gruppeStil(f.group)}"><header>${strasse(i) ? '' : feldIcon(i)}<div><small>${GROUPS[f.group].name}</small><h3>${esc(f.name)}</h3></div><span class="mk-zahl">${geld(f.price)}</span></header>
     <table><tbody>${mieten}</tbody><tbody>${bau}${zeile('Hypothek bringt', geld(f.mortgage))}</tbody></table></article>`;
@@ -213,10 +217,10 @@ export function urkunde(i, S) {
 const FELDTEXT = {
   go: (S) => `Wer hier vorbeikommt, bekommt ${geld(SPACES[0].amount)} Kapital.${S.rules.doubleOnGo ? ` Wer genau hier landet, bekommt ${geld(SPACES[0].amount * 2)}.` : ''}`,
   jail: () => `Wer hier landet, ist nur zu Besuch. Wer vorgeladen wird, sitzt fest: Raus kommst du mit einem Pasch, ${geld(JAIL_FINE)} oder einer Freikarte. Nach dem dritten Versuch musst du zahlen.`,
-  parking: (S) => (S.rules.freeParkingPot ? `Im Jackpot liegen ${geld(S.pot)}. Wer hier landet, bekommt alles.` : 'Eine Pause über den Dächern. Hier passiert nichts.'),
-  gotojail: () => 'Du gehst direkt ins Prüfamt. Kapital vom Gründerplatz gibt es auf dem Weg nicht.',
-  chance: () => 'Zieh eine Schlagzeile. Sie gilt sofort.',
-  chest: () => 'Zieh eine Insider-Karte. Sie gilt sofort.',
+  parking: (S) => (S.rules.freeParkingPot ? `Im Jackpot liegen ${geld(S.pot)}. Wer hier landet, bekommt alles.` : 'Eine Pause über den Dächern der Stadt. Hier passiert nichts.'),
+  gotojail: () => 'Du gehst direkt in die Amtsstube. Kapital vom Stadttor gibt es auf dem Weg nicht.',
+  chance: () => 'Zieh eine Meldung aus dem Stadtanzeiger. Sie gilt sofort.',
+  chest: () => 'Zieh eine Karte: Was erzählt man sich im Flur? Sie gilt sofort.',
 };
 
 export function feldBogen(i, S, { ich, darfHandeln }) {
@@ -306,7 +310,7 @@ export function aktionen(S, ich, can, { gebot = '', auto = null } = {}) {
 /** Versteigerung, auch für alle, die nur zuschauen. */
 export function versteigerung(S, ich) {
   const a = S.auction;
-  const was = a.kind === 'space' ? zettel(a.space, S) : `<p class="mk-gut">${a.kind === 'hotel' ? 'Der letzte Skyscraper' : 'Die letzte Ausbaustufe'} der Bank, wird sofort gebaut.</p>`;
+  const was = a.kind === 'space' ? zettel(a.space, S) : `<p class="mk-gut">${a.kind === 'hotel' ? 'Der letzte Wolkenkratzer' : 'Die letzte Ausbaustufe'} der Bank, wird sofort gebaut.</p>`;
   const bar = ich && S.players[ich] && !S.players[ich].out ? `<span class="mk-bar"><small>Du hast</small><b class="mk-zahl">${geld(S.players[ich].money)}</b></span>` : '';
   const hoch = a.highBy
     ? `<div class="mk-gebot">${figur(S.players[a.highBy])}<span><small>${a.highBy === ich ? 'Dein Höchstgebot' : `Höchstgebot von ${esc(S.players[a.highBy].name)}`}</small><span class="mk-zahl mk-hammer">${geld(a.high)}</span></span>${bar}</div>`
@@ -362,7 +366,7 @@ export function protokoll(S, viel = false) {
   return zeilen.map((z) => {
     const kopf = viel && z.turn !== zug ? `<li class="mk-zugkopf">Zug ${z.turn}</li>` : '';
     zug = z.turn;
-    return `${kopf}<li style="--f:${esc(S.players[z.pid]?.color || '#5d6676')}"><span>${mitNB(z.text)}</span></li>`;
+    return `${kopf}<li style="--f:${esc(S.players[z.pid]?.color || '#8a7558')}"><span>${mitNB(z.text)}</span></li>`;
   }).join('');
 }
 
@@ -393,7 +397,7 @@ export function bauBogen(S, pid, { plan, vorschau, schuldner }) {
       const stepper = baubar && !beliehen(i) ? `<span class="mk-stepper"><button type="button" data-tu="stufe" data-i="${i}" data-n="-1" data-k="sm${i}" aria-label="${esc(wo(i))} eine Stufe weniger" ${n ? '' : 'disabled'}>−</button>${stufen(n, max)}<button type="button" data-tu="stufe" data-i="${i}" data-n="1" data-k="sp${i}" aria-label="${esc(wo(i))} eine Stufe mehr" ${n < max && !schuldner ? '' : 'disabled'}>+</button></span>` : '';
       const loan = !bebaut && !(n && !strassen) ? `<button type="button" class="mk-loan" data-tu="beleihen" data-i="${i}" data-k="bl${i}" aria-pressed="${beliehen(i)}">${beliehen(i) ? 'Beliehen' : 'Beleihen'}<small>${beliehen(i) && S.props[i].mortgaged ? `ablösen ${geld(unmortgageCost(S, i))}` : `+${geld(SPACES[i].mortgage)}`}</small></button>` : '';
       const miete = beliehen(i) ? 'keine Miete' : SPACES[i].type === 'utility' ? 'Miete nach Augen' : `Miete ${geld(rentFor(vorschau.ok ? vorschau.state : S, i, 7))}`;
-      return `<div class="mk-bauzeile ${neu ? 'is-neu' : ''}"><button type="button" class="mk-link" data-tu="feld" data-i="${i}" data-k="bf${i}"><b>${esc(wo(i))}</b><small>${miete}${strassen && n ? `, ${n > top ? 'Skyscraper' : `Stufe ${n}`}` : ''}</small></button>${stepper}${loan}</div>`;
+      return `<div class="mk-bauzeile ${neu ? 'is-neu' : ''}"><button type="button" class="mk-link" data-tu="feld" data-i="${i}" data-k="bf${i}"><b>${esc(wo(i))}</b><small>${miete}${strassen && n ? `, ${n > top ? 'Wolkenkratzer' : `Stufe ${n}`}` : ''}</small></button>${stepper}${loan}</div>`;
     }).join('');
     const alleHoch = strassen && voll && !schuldner ? `<button type="button" class="mk-mini" data-tu="viertelhoch" data-g="${g}" data-k="vh${g}">Alle +1 für ${geld(felder.reduce((sum, i) => sum + buildCost(S, i), 0))}</button>` : '';
     return `<section class="mk-viertel" style="${gruppeStil(g)}"><h3><i></i>${GROUPS[g].name}<span>${voll ? 'komplett' : `${felder.length} von ${alle.length}`}</span>${alleHoch}</h3>${zeilen}${!voll && strassen ? `<p class="mk-hinweis">Zum Bauen fehlt: ${fehlt}</p>` : ''}</section>`;
@@ -406,7 +410,7 @@ export function bauBogen(S, pid, { plan, vorschau, schuldner }) {
   const sperre = S.phase === 'auction' ? '<p class="mk-warn">Während der Versteigerung kannst du nur verkaufen und beleihen.</p>' : '';
   return {
     titel: schuldner ? 'Geld auftreiben' : 'Bauen und beleihen',
-    leib: `<p class="mk-konto"><span>Bargeld <b class="mk-zahl">${geld(p.money)}</b></span>${schuldner ? `<span>Schulden <b class="mk-zahl is-minus">${geld(schuld)}</b></span>` : `<span>Vorrat der Bank: ${S.bank.houses} Stufen, ${S.bank.hotels} Skyscraper</span>`}</p>${sperre}${leib || '<p class="mk-hinweis">Du besitzt noch nichts. Lande auf einem freien Feld und kauf es, oder mach jemandem ein Angebot.</p>'}`,
+    leib: `<p class="mk-konto"><span>Bargeld <b class="mk-zahl">${geld(p.money)}</b></span>${schuldner ? `<span>Schulden <b class="mk-zahl is-minus">${geld(schuld)}</b></span>` : `<span>Vorrat der Bank: ${S.bank.houses} Stufen, ${S.bank.hotels} Wolkenkratzer</span>`}</p>${sperre}${leib || '<p class="mk-hinweis">Du besitzt noch nichts. Lande auf einem freien Feld und kauf es, oder mach jemandem ein Angebot.</p>'}`,
     fuss: gruppen.length ? `${geaendert ? (vorschau.ok ? bilanz : `<p class="mk-warn">${esc(vorschau.message)}</p>`) : `<p class="mk-hinweis">${schuldner ? 'Stell zusammen, was du verkaufst oder beleihst.' : 'Stell mit + und − einen Plan zusammen. Gebaut wird erst, wenn du bestätigst.'}</p>`}<div class="mk-reihe">${knopf('planjetzt', 'Plan ausführen', { klasse: 'is-haupt', aus: !vorschau.ok, daten: 'data-haupt' })}${geaendert ? knopf('planweg', 'Zurücksetzen') : ''}</div>` : '',
   };
 }
@@ -539,7 +543,7 @@ export function menueBogen(S, { opt, ich, online, host, restMin, bestaetigen }) 
       <div class="mk-zeile"><div><b>Zug von selbst beenden</b><small>Wenn du nichts bauen oder ablösen kannst</small></div>${schalter('autoende', opt.autoende, 'Zug von selbst beenden')}</div>
       <div class="mk-zeile"><div><b>Regeln dieser Partie</b><small>${regelnKurz(S.rules)}${restMin !== null ? `. Noch etwa ${mehrzahl(restMin, 'Minute', 'Minuten')}, dann zählt das Vermögen.` : ''}${S.rules.speed === 'kurz' ? `. Runde ${S.round} von ${SHORT_ROUNDS}.` : ''}</small></div></div>
       ${S.market || S.missions ? `<div class="mk-zeile"><div><b>Markt und Aufträge</b><small>${S.market ? esc(marktText(S.market.id, S.market.group)) : `${S.missions.open.length} Aufträge offen`}</small></div>${knopf('markt', 'Ansehen', { klasse: 'is-klein', k: 'markt2' })}</div>` : ''}
-      <div class="mk-zeile"><div><b>Kamera</b><small>Ziehen verschiebt, zwei Finger zoomen und drehen. Mit der Maus: Rad zoomt, rechte Taste dreht. Die Leertaste drückt immer den wichtigsten Knopf.</small></div></div>
+      <div class="mk-zeile"><div><b>Kamera</b><small>Ziehen dreht und neigt das Brett. Mausrad oder zwei Finger zoomen, rechte Taste oder zwei Finger verschieben. Die Leertaste drückt immer den wichtigsten Knopf.</small></div></div>
     </div>${bestaetigen ? `<div class="mk-warn"><p>${bestaetigen === 'aufgeben' ? 'Wirklich aufgeben? Dein Besitz geht an die Bank.' : online ? 'Partie für alle abbrechen und zurück zur Vorbereitung?' : 'Zurück zum Start? Der Spielstand bleibt gespeichert.'}</p><div class="mk-reihe">${knopf(`${bestaetigen}ja`, 'Ja')}${knopf('menuenein', 'Nein')}</div></div>` : ''}`,
     fuss: `<div class="mk-reihe">${lebt ? knopf('aufgeben', 'Aufgeben') : ''}${!online || host ? knopf('neu', online ? 'Neue Partie' : 'Zum Start') : ''}</div>`,
   };
@@ -566,7 +570,7 @@ export function kurve(S, verlauf, breite = 460) {
   const x = (z) => L + ((z - z0) / (z1 - z0)) * (B - L - R);
   const y = (w) => O + (1 - w / oben) * (H - O - U);
   let gitter = '';
-  for (let w = 0; w <= oben; w += schritt) gitter += `<path d="M${L} ${y(w).toFixed(1)}H${B - R}" stroke="#2f3848"/><text x="${L - 7}" y="${(y(w) + 4).toFixed(1)}" text-anchor="end">${zahl(w)}</text>`;
+  for (let w = 0; w <= oben; w += schritt) gitter += `<path d="M${L} ${y(w).toFixed(1)}H${B - R}" stroke="#dccbaa"/><text x="${L - 7}" y="${(y(w) + 4).toFixed(1)}" text-anchor="end">${zahl(w)}</text>`;
   const linien = S.order.map((pid, n) => `<path d="${verlauf.map((v, i) => `${i ? 'L' : 'M'}${x(v.z).toFixed(1)} ${y(v.w[pid] ?? 0).toFixed(1)}`).join('')}" fill="none" stroke="${esc(S.players[pid].color)}" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="${MUSTER[n % 6]}"/>`).join('');
   return `<div class="mk-kurve" data-kurve data-l="${L}" data-r="${R}" data-b="${B}"><ul class="mk-legende">${S.order.map((pid, n) => `<li>${linie(S.players[pid].color, n)}${esc(S.players[pid].name)}</li>`).join('')}</ul><svg viewBox="0 0 ${B} ${H}" role="img" aria-label="Verlauf des Vermögens über ${z1} Züge">${gitter}${linien}<path data-faden d="" stroke="#8a94a6"/><text x="${L}" y="${H - 5}">Zug ${z0}</text><text x="${B - R}" y="${H - 5}" text-anchor="end">Zug ${z1}</text></svg><div class="mk-tipp" hidden></div></div>`;
 }
@@ -655,11 +659,11 @@ export function vorbereitung({ plaetze, regeln, zugzeit }, { online, host, ich, 
       ${breit('Startkapital', wahl('r-startMoney', [[1200, '1.200'], [1600, '1.600'], [2000, '2.000'], [2600, '2.600']], r.startMoney, { aus, label: 'Startkapital', breit: true }))}
       ${zeile('Marktlage', 'Alle zwei Runden verändert sich der Markt, mit Ankündigung.', 'r-market', r.market)}
       ${zeile('Aufträge', 'Drei offene Ziele. Wer zuerst fertig ist, bekommt die Prämie.', 'r-missions', r.missions)}
-      ${zeile('Erweiterungen', 'Verkehrsknoten und Versorger lassen sich einmal ausbauen.', 'r-projects', r.projects)}
+      ${zeile('Erweiterungen', 'Bahnhöfe und Stadtwerke lassen sich einmal ausbauen.', 'r-projects', r.projects)}
       ${zeile('Versteigern', 'Wer ein freies Feld nicht kauft, gibt es zur Versteigerung frei.', 'r-auction', r.auction)}
       ${zeile('Gleichmäßig bauen', 'Kein Grundstück darf seinem Viertel um mehr als eine Stufe voraus sein.', 'r-evenBuild', r.evenBuild)}
-      ${zeile('Jackpot', 'Abgaben und Strafen sammeln sich. Wer auf dem Rooftop landet, bekommt sie.', 'r-freeParkingPot', r.freeParkingPot)}
-      ${zeile('Doppeltes Kapital', 'Wer genau auf dem Gründerplatz landet, bekommt das Doppelte.', 'r-doubleOnGo', r.doubleOnGo)}
+      ${zeile('Jackpot', 'Abgaben und Strafen sammeln sich. Wer im Dachgarten landet, bekommt sie.', 'r-freeParkingPot', r.freeParkingPot)}
+      ${zeile('Doppeltes Kapital', 'Wer genau am Stadttor landet, bekommt das Doppelte.', 'r-doubleOnGo', r.doubleOnGo)}
       ${regelnKurz(r) !== 'Klassisch' && darf ? knopf('regelnreset', 'Auf Klassisch zurücksetzen', { klasse: 'is-klein' }) : ''}</div></details>`,
     fuss: darf ? `${knopf('start', start, { klasse: 'is-haupt is-riesig', aus: Boolean(fehlt), daten: 'data-haupt' })}${fehlt ? `<p class="mk-hinweis">${esc(fehlt)}</p>` : ''}` : '<p class="mk-hinweis">Der Host startet die Partie. Figur und Farbe änderst du unter Mitspieler.</p>',
   };
@@ -690,13 +694,18 @@ export function createFlatBoard(container, { onSpace, onDiceClick } = {}) {
       const [x, y, w, h] = ort(i);
       const prop = S.props[i];
       const farbe = f.group ? GROUPS[f.group].color : null;
-      return `<g data-feld="${i}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${prop?.mortgaged ? '#3a1f26' : '#1b222f'}" stroke="${marken.includes(i) ? '#ffd27a' : '#3a4557'}" stroke-width="${marken.includes(i) ? 0.8 : 0.25}"/>${farbe ? `<rect x="${x + 0.4}" y="${y + 0.4}" width="${w - 0.8}" height="2.4" fill="${farbe}"/>` : ''}<text x="${x + w / 2}" y="${y + h / 2 + 0.8}" font-size="2.3" font-weight="700" text-anchor="middle" fill="#f1ece1">${esc(f.code)}</text>${prop ? `<rect x="${x + 0.6}" y="${y + h - 2}" width="${w - 1.2}" height="1.4" fill="${S.players[prop.owner].color}"/>${prop.houses ? `<text x="${x + w / 2}" y="${y + h - 2.7}" text-anchor="middle" font-size="1.9" font-weight="700" fill="#eebb62">${prop.houses === 5 ? 'SKY' : `+${prop.houses}`}</text>` : ''}` : ''}</g>`;
+      const rund = i % SIDE === 0;
+      const rand = marken.includes(i) ? 'stroke="#c8601c" stroke-width=".8"' : 'stroke="#c9b48e" stroke-width=".25"';
+      const grund = prop?.mortgaged ? '#ead9cd' : '#fffcf4';
+      const form = rund ? `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${w / 2 - 0.4}" fill="${grund}" ${rand}/>` : `<rect x="${x + 0.25}" y="${y + 0.25}" width="${w - 0.5}" height="${h - 0.5}" rx=".9" fill="${grund}" ${rand}/>`;
+      const schild = farbe ? `<rect x="${x + w / 2 - 4}" y="${y + h / 2 - 2.1}" width="8" height="4.2" rx=".8" fill="${farbe}"/>` : '';
+      return `<g data-feld="${i}" style="cursor:pointer">${form}${schild}<text x="${x + w / 2}" y="${y + h / 2 + 0.8}" font-size="2.2" font-weight="700" text-anchor="middle" fill="${farbe ? schriftAuf(farbe) : '#2f2620'}">${esc(f.code)}</text>${prop ? `<rect x="${x + 0.9}" y="${y + h - 1.9}" width="${w - 1.8}" height="1.2" rx=".4" fill="${S.players[prop.owner].color}"/>${prop.houses ? `<text x="${x + w - 1}" y="${y + 2.3}" text-anchor="end" font-size="1.9" font-weight="700" fill="#9a500f">${prop.houses === 5 ? 'SKY' : `+${prop.houses}`}</text>` : ''}` : ''}</g>`;
     }).join('');
     const figuren = S.order.filter((pid) => !S.players[pid].out).map((pid, n) => {
       const [x, y, w, h] = ort(S.players[pid].pos);
       return `<circle cx="${x + w / 2 - 2 + (n % 3) * 2}" cy="${y + h / 2 + 2.4 + Math.floor(n / 3) * 2}" r="1.4" fill="${S.players[pid].color}" stroke="#fff" stroke-width=".3"/>`;
     }).join('');
-    el.innerHTML = `<svg viewBox="0 0 100 100" style="width:100%;height:100%;font-family:'Bricolage Grotesque',sans-serif"><rect width="100" height="100" fill="#10151e"/>${felder}<text x="50" y="42" text-anchor="middle" font-size="7" font-weight="800" fill="#f1ece1">SKYLINE <tspan fill="#eebb62">TYCOON</tspan></text><g data-wurf style="cursor:pointer"><rect x="36" y="50" width="28" height="13" rx="2" fill="#262e3c" stroke="#eebb62" stroke-width=".4"/><text x="50" y="58.5" text-anchor="middle" font-size="5" fill="#f1ece1">${S.dice ? S.dice.join(' + ') : 'Würfel'}</text></g>${figuren}</svg>`;
+    el.innerHTML = `<svg viewBox="0 0 100 100" style="width:100%;height:100%;font-family:'Bricolage Grotesque',sans-serif"><rect width="100" height="100" rx="1.5" fill="#6a4630"/><rect x="15.6" y="15.6" width="68.8" height="68.8" rx="1" fill="#efe3c8"/>${felder}<text x="50" y="42" text-anchor="middle" font-size="7" font-weight="800" fill="#2f2620">SKYLINE <tspan fill="#a85a14">TYCOON</tspan></text><g data-wurf style="cursor:pointer"><rect x="36" y="50" width="28" height="13" rx="2" fill="#fbf4e6" stroke="#a85a14" stroke-width=".4"/><text x="50" y="58.5" text-anchor="middle" font-size="5" fill="#2f2620">${S.dice ? S.dice.join(' + ') : 'Würfel'}</text></g>${figuren}</svg>`;
   };
   const klick = (e) => {
     const f = e.target.closest('[data-feld]');

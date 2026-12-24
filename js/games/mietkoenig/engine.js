@@ -3,7 +3,7 @@
 import { SPACES, SIZE, GROUPS, CARDS, MARKETS, MISSIONS, TOKENS, COLORS, CURRENCY } from "./data.js";
 
 export const HOUSES = 36; // Vorrat an Ausbaustufen
-export const HOTELS = 10; // Vorrat an Skyscrapern
+export const HOTELS = 10; // Vorrat an Wolkenkratzern
 export const JAIL_FINE = 60;
 export const MIN_BID = 20;
 export const BID_STEP = 5;
@@ -25,7 +25,7 @@ const MESSAGES = {
   turn: "Du bist gerade nicht dran.",
   phase: "Das geht gerade nicht.",
   hidden: "Das kann nur der Gastgeber ausrechnen.",
-  "not-jailed": "Du bist nicht im Prüfamt.",
+  "not-jailed": "Du bist nicht in der Amtsstube.",
   "no-card": "Du hast keine Freikarte.",
   money: "Dafür reicht dein Geld nicht.",
   space: "Dieses Feld gibt es dafür nicht.",
@@ -37,7 +37,7 @@ const MESSAGES = {
   "even-sell": "Gleichmäßig zurückbauen: Erst sind die höheren Gebäude des Viertels dran.",
   full: "Hier ist schon alles ausgebaut.",
   "no-houses": "Die Bank hat keine Ausbaustufen mehr.",
-  "no-hotels": "Die Bank hat keinen Skyscraper mehr.",
+  "no-hotels": "Die Bank hat keinen Wolkenkratzer mehr.",
   "no-building": "Hier steht nichts, was du verkaufen kannst.",
   mortgaged: "Das Grundstück ist beliehen.",
   "not-mortgaged": "Das Grundstück ist nicht beliehen.",
@@ -199,7 +199,7 @@ function drawMarket(s, last) {
 
 const nameOf = (s, pid) => (has(s.players, pid) ? s.players[pid].name : pid === "pot" ? "Jackpot" : "Bank");
 const alive = (s) => s.order.filter((pid) => !s.players[pid].out);
-const maxHouses = (s) => (s.rules.speed === "kurz" ? 3 : 4); // im Kurzspiel genügen drei Stufen für den Skyscraper
+const maxHouses = (s) => (s.rules.speed === "kurz" ? 3 : 4); // im Kurzspiel genügen drei Stufen für den Wolkenkratzer
 const levelOf = (s, houses) => (houses === 5 ? maxHouses(s) + 1 : houses);
 const housesAt = (s, level) => (level > maxHouses(s) ? 5 : level);
 export const loanFee = (i) => Math.ceil(SPACES[i].mortgage * FEE);
@@ -234,7 +234,7 @@ export function rentFor(state, spaceIndex, diceSum = 0) {
     const base = prop.houses ? space.rent[prop.houses] : space.rent[0] * (groupOwned(state, prop.owner, space.group) ? 2 : 1);
     return market && market.rent && state.market.group === space.group ? Math.round(base * market.rent) : base;
   }
-  // Beliehene Verkehrsknoten und Versorger bringen selbst nichts, zählen aber weiter mit.
+  // Beliehene Bahnhöfe und Stadtwerke bringen selbst nichts, zählen aber weiter mit.
   const count = GROUPS[space.group].spaces.filter((i) => state.props[i] && state.props[i].owner === prop.owner).length;
   const rent = space.rent[count - 1] * (prop.houses ? 2 : 1);
   return space.type === "station" ? rent * ((market && market.hub) || 1) : rent * diceSum;
@@ -440,7 +440,7 @@ function nextTurn(ctx) {
     const now = s.market.next;
     s.market = { ...now, until: s.round + 1, next: drawMarket(s, now.id) };
     emit(ctx, { t: "market", id: now.id, group: now.group });
-    log(ctx, `Marktlage: ${MARKETS[now.id].name}${now.group ? ` in ${GROUPS[now.group].name}` : ""}. ${MARKETS[now.id].text}.`);
+    log(ctx, `Marktlage: ${MARKETS[now.id].name}${now.group ? ` (${GROUPS[now.group].name})` : ""}. ${MARKETS[now.id].text}.`);
   }
 }
 
@@ -514,7 +514,7 @@ function walk(ctx, steps, landing = {}) {
   if (dir > 0 && path.includes(0)) {
     const amount = player.pos === 0 && s.rules.doubleOnGo ? GO_MONEY * 2 : GO_MONEY;
     money(ctx, player.id, amount, "los", "bank");
-    log(ctx, `${player.name} bekommt ${cr(amount)} Kapital am Gründerplatz.`, player.id);
+    log(ctx, `${player.name} bekommt ${cr(amount)} Kapital am Stadttor.`, player.id);
   }
   s.after = settled(s);
   land(ctx, landing);
@@ -553,7 +553,7 @@ function land(ctx, { rentFactor = 1 }) {
     const amount = s.pot;
     s.pot = 0;
     money(ctx, player.id, amount, "pot", "pot");
-    log(ctx, `${player.name} gewinnt auf dem Rooftop den Jackpot: ${cr(amount)}.`, player.id);
+    log(ctx, `${player.name} gewinnt im Dachgarten den Jackpot: ${cr(amount)}.`, player.id);
   }
 }
 
@@ -571,7 +571,7 @@ function toJail(ctx) {
   s.after = "end";
   emit(ctx, { t: "jump", pid: player.id, from, to: JAIL_POS });
   emit(ctx, { t: "jail", pid: player.id, in: true });
-  log(ctx, `${player.name} muss ins Prüfamt.`, player.id);
+  log(ctx, `${player.name} muss in die Amtsstube.`, player.id);
 }
 
 function leaveJail(ctx) {
@@ -596,7 +596,7 @@ function roll(ctx) {
       leaveJail(ctx);
       walk(ctx, sum);
     } else if (player.jail < 3) {
-      log(ctx, `${player.name} würfelt keinen Pasch und bleibt im Prüfamt.`, player.id);
+      log(ctx, `${player.name} würfelt keinen Pasch und bleibt in der Amtsstube.`, player.id);
       player.jail += 1;
       s.after = "end";
     } else {
@@ -714,7 +714,7 @@ function putBuilding(ctx, pid, i, price, reason) {
   prop.houses = plan.houses;
   money(ctx, pid, -price, reason, "bank");
   emit(ctx, { t: "build", space: i, houses: prop.houses, pid });
-  const what = plan.kind === "hotel" ? "errichtet einen Skyscraper" : plan.kind === "project" ? "erweitert" : `baut Stufe ${plan.houses}`;
+  const what = plan.kind === "hotel" ? "errichtet einen Wolkenkratzer" : plan.kind === "project" ? "erweitert" : `baut Stufe ${plan.houses}`;
   log(ctx, `${nameOf(s, pid)} ${what}${plan.kind === "project" ? "" : ":"} ${SPACES[i].name}.`, pid);
 }
 
@@ -736,7 +736,7 @@ function build(ctx, pid, i) {
         kind: plan.kind, space: i, high: 0, highBy: null, min: MIN_BID, active: [...rivals, pid], turn: pid, by: pid, place: { [pid]: i },
       };
       emit(ctx, { t: "auctionStart", kind: plan.kind, space: i, by: pid, min: MIN_BID });
-      log(ctx, `${plan.kind === "hotel" ? "Der letzte Skyscraper" : "Die letzte Ausbaustufe"} der Bank wird versteigert.`, pid);
+      log(ctx, `${plan.kind === "hotel" ? "Der letzte Wolkenkratzer" : "Die letzte Ausbaustufe"} der Bank wird versteigert.`, pid);
       auctionStep(ctx);
       proceed(ctx);
       return;
@@ -1221,7 +1221,7 @@ export function act(state, playerId, action) {
       if (player.money < JAIL_FINE) fail("money");
       pay(ctx, playerId, JAIL_FINE, fineTo(s), "jail");
       leaveJail(ctx);
-      log(ctx, `${player.name} zahlt ${cr(JAIL_FINE)} und verlässt das Prüfamt.`, playerId);
+      log(ctx, `${player.name} zahlt ${cr(JAIL_FINE)} und verlässt die Amtsstube.`, playerId);
       break;
     case "useJailCard": {
       if (!player.jail) fail("not-jailed");

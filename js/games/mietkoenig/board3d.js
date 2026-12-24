@@ -4,14 +4,15 @@
 // ausschließlich aus `model` und den flüchtigen Animationswerten `fx` auf. Ein Ereignis animiert über `fx`, danach
 // trägt commit() es ins Modell ein. Deshalb entspricht das Bild nach play() immer dem von sync().
 //
-// Kamera: 'ganz' (ganzes Feld), 'figur' (eigene Figur), 'feld' (ein Grundstück) oder 'frei'. Jede Berührung macht die
-// Kamera frei, und frei bleibt sie, bis jemand einen der Knöpfe drückt. Das Spiel selbst bewegt sie nie.
+// Kamera: 'ganz' (ganzes Feld), 'figur' (eigene Figur), 'feld' (ein Grundstück) oder 'frei'. Ziehen dreht und neigt.
+// In 'ganz' bleibt das Brett dabei immer vollständig im Bild, jede andere Geste macht die Kamera frei. Das Spiel selbst
+// bewegt sie nie.
 import { THREE, createStage, canvasTexture, createDie, setDie, rollDice, disposeTree } from '../three-kit.js';
 import { SPACES, SIZE, SIDE } from './data.js';
 import {
-  createToken, metalMaterial, buildingMaterial, levelGeometries, cityGeometry, HEIGHTS, createNightEnvironment, drawPlayerSymbol, symbolIndex, inkOn,
+  createToken, metalMaterial, buildingMaterial, levelGeometries, cityGeometry, HEIGHTS, createRoomEnvironment, drawPlayerSymbol, symbolIndex, inkOn,
 } from './pieces.js';
-import { paintStrip, paintCorner, paintCentre, paintCity, paintLoan, NIGHT } from './boardart.js';
+import { paintStrip, paintCorner, paintCentre, paintWood, paintLoan, cityPlan, ROOM, PAPER } from './boardart.js';
 
 const CORNER = 1.6; // Feldtiefe und Eckenmaß
 const INNER = (SIDE - 1) / 2; // halbe Kantenlänge der Mitte
@@ -22,6 +23,7 @@ const LOT = 0.5;
 const TOKEN = 0.5;
 const DIE = 0.62;
 const PLAZA = { x: 0, z: 2.35, r: 1.12 };
+const PLAZA_PRINT = [400 + PLAZA.x * 100, 400 + PLAZA.z * 100, PLAZA.r * 100]; // Würfelplatz im Maß der Zeichnung
 const JAIL = SPACES.findIndex((s) => s.type === 'jail');
 const QUARTER = Math.PI / 2;
 const FLAT = QUARTER; // Draufsicht
@@ -69,16 +71,15 @@ function standing(i, n, jailed) {
     const [cx, cz] = spaceCentre(i);
     const [ix, iz] = [-Math.sign(cx), -Math.sign(cz)];
     if (i === JAIL && !jailed) {
-      // Besuch steht auf dem Gehweg an der Außenkante, zu beiden Seiten der Ecke
-      const gap = Math.min(0.5, 1.9 / Math.max(1, n - 1));
+      // Besuch steht auf dem Flur, im Bogen an der Außenseite des runden Platzes
+      const out = Math.atan2(-ix, -iz);
       return Array.from({ length: n }, (_, k) => {
-        const t = (k - (n - 1) / 2) * gap + (n === 1 ? 0.55 : 0);
-        return { x: cx - ix * 0.55 + (t > 0 ? ix * t : 0), z: cz - iz * 0.55 + (t < 0 ? iz * -t : 0), s: n > 4 ? 0.7 : 0.82 };
+        const a = out + (k - (n - 1) / 2) * Math.min(0.72, 4 / n);
+        return { x: cx + Math.sin(a) * 0.62, z: cz + Math.cos(a) * 0.62, s: n > 4 ? 0.62 : 0.72 };
       });
     }
-    const list = i === JAIL ? grid(n > 4 ? 3 : 2, 0.36, 0.42, n > 2 ? 0.62 : 0.78) : grid(n > 4 ? 3 : 2, 0.56, 0.62, n > 4 ? 0.82 : 0.95);
-    const shift = i === JAIL ? 0.24 : 0;
-    return list.map((p) => ({ x: cx + ix * shift + p.x, z: cz + iz * shift + p.z, s: p.s }));
+    const list = i === JAIL ? grid(n > 4 ? 3 : 2, 0.36, 0.4, n > 2 ? 0.6 : 0.74) : grid(n > 4 ? 3 : 2, 0.5, 0.56, n > 4 ? 0.76 : 0.9);
+    return list.map((p) => ({ x: cx + p.x, z: cz + p.z, s: p.s }));
   }
   const s = [0, 1, 0.84, 0.8, 0.76, 0.66, 0.66][n] ?? 0.6;
   const list = n < 3 ? grid(1, 0, 0.52, s) : grid(2, 0.46, n > 4 ? 0.38 : 0.5, s);
@@ -96,14 +97,14 @@ export function createBoard(container, options = {}) {
   const calmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const touch = window.matchMedia('(pointer: coarse)').matches;
   const small = touch && Math.min(window.screen.width, window.screen.height) < 700;
-  const stage = createStage(container, { background: NIGHT, fov: 28, environment: 0, maxDpr: 2 });
+  const stage = createStage(container, { background: ROOM, fov: 28, environment: 0, maxDpr: 2 });
   const { scene, camera, renderer, canvas } = stage;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.shadowMap.autoUpdate = false;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', 'Spielbrett Skyline Tycoon. Alle Felder stehen auch in der Übersicht Grundstücke.');
   canvas.style.cursor = 'grab';
-  scene.fog = new THREE.Fog(NIGHT, 34, 78);
+  scene.fog = new THREE.Fog(ROOM, 34, 78);
 
   let destroyed = false;
   let paused = false;
@@ -112,11 +113,11 @@ export function createBoard(container, options = {}) {
   const on = (target, type, fn, extra = {}) => target.addEventListener(type, fn, { signal: listeners.signal, ...extra });
 
   /* ---- Licht ---- */
-  let environment = createNightEnvironment(renderer);
+  let environment = createRoomEnvironment(renderer);
   scene.environment = environment.texture;
-  scene.environmentIntensity = 1.1;
-  const lamp = new THREE.SpotLight('#fff0dc', 1500, 0, 0.6, 1, 2);
-  lamp.position.set(-6, 17, 6);
+  scene.environmentIntensity = 0.66;
+  const lamp = new THREE.SpotLight('#fff1de', 1180, 0, 0.62, 1, 2);
+  lamp.position.set(-8, 16, 5);
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(2048, 2048);
   lamp.shadow.camera.near = 6;
@@ -144,37 +145,50 @@ export function createBoard(container, options = {}) {
   const board = new THREE.Group();
   scene.add(board);
 
-  // Umgebung: die Stadt weit unter dem Brett
-  const cityMap = canvasTexture(1024, 1024, paintCity);
-  cityMap.wrapS = THREE.RepeatWrapping;
-  cityMap.wrapT = THREE.RepeatWrapping;
-  cityMap.repeat.set(9, 9);
-  cityMap.anisotropy = maxAniso;
-  const ground = new THREE.Mesh(flat(170, 170), new THREE.MeshBasicMaterial({ map: cityMap, color: '#b9bfcc' }));
-  ground.position.y = -3.2;
-  ground.rotation.y = 0.35;
-  scene.add(ground);
+  // Tisch: breite Dielen, nach außen im Halbdunkel der Stube
+  const wood = (w, h, options, x = 1, y = 1) => {
+    const t = canvasTexture(w, h, (g) => paintWood(g, w, h, options));
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(x, y);
+    t.anisotropy = maxAniso;
+    return t;
+  };
+  const table = new THREE.Mesh(flat(110, 110), new THREE.MeshStandardMaterial({ map: wood(1024, 1024, { planks: 5, tones: ['#9c7252', '#6f4a33'], seed: 5 }, 7, 7), roughness: 0.62 }));
+  table.position.y = -0.62;
+  table.rotation.y = 0.12;
+  table.receiveShadow = true;
+  scene.add(table);
 
-  // Sockel aus dunklem Stein mit Messingkante
-  const slab = new THREE.Mesh(new THREE.RoundedBoxGeometry(EDGE * 2, 0.5, EDGE * 2, 3, 0.05), new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.35, metalness: 0.3 }));
-  slab.position.y = -0.256;
+  // Brett: dunkles Nussholz mit gerundeter Kante, darauf einzeln eingelegte Feldplatten
+  const walnut = wood(1024, 1024, { planks: 9, tones: ['#6a4630', '#452c1e'], seed: 12 });
+  const slab = new THREE.Mesh(new THREE.RoundedBoxGeometry(EDGE * 2 + 0.12, 0.56, EDGE * 2 + 0.12, 4, 0.13), new THREE.MeshStandardMaterial({ map: walnut, roughness: 0.42 }));
+  slab.position.y = -0.33;
+  slab.castShadow = true;
   slab.receiveShadow = true;
   board.add(slab);
-  const brass = new THREE.MeshStandardMaterial({ color: '#e2ae5a', metalness: 1, roughness: 0.3, envMap: environment.texture, envMapIntensity: 2 });
-  const frame = (half, w, y) => {
-    const ring = (r) => [[-r, -r], [r, -r], [r, r], [-r, r]].map((p) => new THREE.Vector2(...p));
-    const s = new THREE.Shape(ring(half + w));
-    s.holes.push(new THREE.Path(ring(half).reverse()));
-    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 0.014, bevelEnabled: false }), brass);
-    mesh.rotation.x = -QUARTER;
-    mesh.position.y = y;
-    return mesh;
-  };
-  board.add(frame(EDGE - 0.03, 0.045, -0.02), frame(HALF, 0.022, 0), frame(INNER - 0.022, 0.022, 0));
+  const card = new THREE.MeshStandardMaterial({ color: PAPER, roughness: 0.7 });
+  const slabs = new THREE.InstancedMesh(new THREE.RoundedBoxGeometry(0.97, 0.07, CORNER - 0.03, 2, 0.03), card, SIZE - 4);
+  const discs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.785, 0.785, 0.07, 56), card, 4);
+  const sheet = new THREE.Mesh(new THREE.RoundedBoxGeometry(INNER * 2 - 0.08, 0.07, INNER * 2 - 0.08, 2, 0.03), card);
+  sheet.position.y = -0.047;
+  for (const [mesh, corner] of [[slabs, false], [discs, true]]) {
+    let n = 0;
+    for (let i = 0; i < SIZE; i += 1) {
+      if (isCorner(i) !== corner) continue;
+      const [x, z] = spaceCentre(i);
+      mesh.setMatrixAt(n++, new THREE.Matrix4().makeRotationY(-sideOf(i) * QUARTER).setPosition(x, -0.047, z));
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    board.add(mesh);
+  }
+  sheet.receiveShadow = true;
+  board.add(sheet);
 
   // Felder: vier Seitenstreifen und vier Ecken. Die Schrift dreht sich mit der Kamera, am kleinen Bild stehen Kürzel.
   const look = { quarter: 0, compact: small };
-  const tileMaterial = (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.6, metalness: 0.1 });
+  const tileMaterial = (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.74, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   const prints = [];
   for (let s = 0; s < 4; s += 1) {
     const p = print((SIDE - 1) * 100, 160, unit / 100, (g) => paintStrip(g, s, look.quarter, look.compact));
@@ -195,7 +209,7 @@ export function createBoard(container, options = {}) {
     mesh.receiveShadow = true;
     board.add(mesh);
   }
-  const middle = print(800, 800, (small ? 1280 : 1800) / 800, (g) => paintCentre(g, { plaza: [400 + PLAZA.x * 100, 400 + PLAZA.z * 100, PLAZA.r * 100] }));
+  const middle = print(800, 800, (small ? 1280 : 1800) / 800, (g) => paintCentre(g, { plaza: PLAZA_PRINT }));
   prints.push(middle);
   const centre = new THREE.Mesh(flat(INNER * 2, INNER * 2), tileMaterial(middle.texture));
   centre.receiveShadow = true;
@@ -209,9 +223,10 @@ export function createBoard(container, options = {}) {
     stage.invalidate();
   }
 
-  /* ---- Gebäude, Innenstadt, Besitzmarken ---- */
-  const glass = buildingMaterial(canvasTexture);
-  const city = new THREE.Mesh(cityGeometry((x, z) => z > PLAZA.z - PLAZA.r - 0.55), glass);
+  /* ---- Gebäude, Altstadt, Besitzmarken ---- */
+  const plaster = buildingMaterial(canvasTexture);
+  const plan = cityPlan(PLAZA_PRINT).map((b) => ({ ...b, x: b.x / 100 - 4, z: b.y / 100 - 4, r0: b.r0 / 100, r1: b.r1 / 100 }));
+  const city = new THREE.Mesh(cityGeometry(plan, PLAZA), plaster);
   city.castShadow = true;
   city.receiveShadow = true;
   board.add(city);
@@ -224,8 +239,10 @@ export function createBoard(container, options = {}) {
     board.add(mesh);
     return mesh;
   };
-  const towers = levelGeometries().map((g) => instanced(g, glass, 32));
-  for (const mesh of towers) mesh.setColorAt(0, new THREE.Color('#ffffff'));
+  const levels = levelGeometries();
+  const towers = levels.map((g) => instanced(g.walls, plaster, 32));
+  const roofs = levels.map((g) => instanced(g.roof, plaster, 32));
+  for (const mesh of roofs) mesh.setColorAt(0, new THREE.Color('#ffffff'));
   const plateGeometry = new THREE.RoundedBoxGeometry(0.88, 0.06, 0.25, 2, 0.025);
   const plateFace = flat(0.86, 0.23);
   const plates = new Map(); // pid -> { body, top, frame, color }
@@ -238,9 +255,9 @@ export function createBoard(container, options = {}) {
     board.add(mesh);
     return mesh;
   };
-  const marks = overlay('#ffd98a', 1);
-  const tint = overlay('#ffd98a', 0.2);
-  const hover = overlay('#ffffff', 0.85);
+  const marks = overlay('#c8601c', 1);
+  const tint = overlay('#f2a93b', 0.26);
+  const hover = overlay('#234a54', 0.9);
 
   /** Rahmen (w > 0) oder Flächen (w = 0) um Felder. */
   function outline(indices, w, y) {
@@ -250,7 +267,17 @@ export function createBoard(container, options = {}) {
       for (const k of [0, 1, 2, 0, 2, 3]) pos.push(c[k][0], y, c[k][1]);
     };
     for (const i of indices) {
-      const half = isCorner(i) ? CORNER / 2 : 0.5;
+      if (isCorner(i)) { // runder Platz
+        const [cx, cz] = spaceCentre(i);
+        const [r1, r0] = [0.775, w ? 0.775 - w : 0];
+        for (let n = 0; n < 40; n += 1) {
+          const [a, b] = [(n / 40) * Math.PI * 2, ((n + 1) / 40) * Math.PI * 2];
+          const p = (r, t) => [cx + Math.sin(t) * r, y, cz + Math.cos(t) * r];
+          for (const q of [p(r1, a), p(r1, b), p(r0, b), p(r1, a), p(r0, b), p(r0, a)]) pos.push(...q);
+        }
+        continue;
+      }
+      const half = 0.5;
       const [x0, x1, z0, z1] = [localX(i) - half + 0.012, localX(i) + half - 0.012, INNER, HALF];
       if (!w) quad(i, x0, z0, x1, z1);
       else {
@@ -272,17 +299,16 @@ export function createBoard(container, options = {}) {
 
   /* ---- Würfel ---- */
   const dice = [0, 1].map((k) => {
-    const die = createDie({ size: DIE, color: '#23262e', pip: '#ffd592' });
+    const die = createDie({ size: DIE, color: '#fbf3df', pip: '#234a54' });
     setDie(die, k ? 5 : 3, k ? -0.35 : 0.3);
     die.position.set(PLAZA.x + (k ? 0.44 : -0.44), DIE / 2 + 0.002, PLAZA.z + (k ? 0.16 : -0.14));
-    // Helle Augen auf dunklem Stein: das Baukasten-Muster zeichnet sie mit schwarzem Kern, hier flächig neu.
     die.material.forEach((m, f) => {
       const value = [2, 5, 1, 6, 3, 4][f];
       const at = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 3, 6, 2, 5, 8] }[value];
       m.map.dispose();
       m.map = canvasTexture(192, 192, (g) => {
-        g.fillStyle = '#262a33'; g.fillRect(0, 0, 192, 192);
-        g.fillStyle = '#ffdca0';
+        g.fillStyle = '#fbf3df'; g.fillRect(0, 0, 192, 192);
+        g.fillStyle = '#234a54';
         for (const n of at) { g.beginPath(); g.arc(48 + (n % 3) * 48, 48 + Math.floor(n / 3) * 48, value === 1 ? 24 : 17, 0, 7); g.fill(); }
       });
       m.map.anisotropy = maxAniso;
@@ -293,7 +319,7 @@ export function createBoard(container, options = {}) {
   });
   const diceRest = dice.map((d) => d.position.clone());
   const ringMesh = (r0, r1) => {
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.95, depthWrite: false }));
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), new THREE.MeshBasicMaterial({ color: '#c8601c', transparent: true, opacity: 0.95, depthWrite: false }));
     mesh.rotation.x = -QUARTER;
     mesh.visible = false;
     board.add(mesh);
@@ -305,7 +331,7 @@ export function createBoard(container, options = {}) {
   /* ---- Figuren ---- */
   const metal = metalMaterial();
   metal.envMap = environment.texture;
-  metal.envMapIntensity = 2.6;
+  metal.envMapIntensity = 1.5;
   const tokens = new Map(); // pid -> { group, id, color }
   const activeRing = ringMesh(0.68, 0.84);
   const beam = new THREE.Mesh(
@@ -452,7 +478,7 @@ export function createBoard(container, options = {}) {
 
   function placeProps() {
     for (const p of plates.values()) { p.body.count = 0; p.top.count = 0; p.list = []; }
-    for (const mesh of towers) mesh.count = 0;
+    for (const mesh of [...towers, ...roofs]) mesh.count = 0;
     loans.count = 0;
     const put = (mesh, side, x, y, z, sx = 1, sy = sx, sz = sx, color = null) => {
       if (mesh.count >= mesh.instanceMatrix.count) return;
@@ -476,7 +502,9 @@ export function createBoard(container, options = {}) {
       if (t.level) {
         const street = SPACES[i].type === 'street';
         const s = street ? 1 : 0.62;
-        put(towers[t.level - 1], side, street ? x : x - 0.24, 0.002, INNER + LOT / 2 - 0.03, s, Math.max(0.001, s * t.k), s, model.players[prop.owner]?.color ?? '#ffffff');
+        const at = [side, street ? x : x - 0.24, 0.002, INNER + LOT / 2, s, Math.max(0.001, s * t.k), s];
+        put(towers[t.level - 1], ...at);
+        put(roofs[t.level - 1], ...at, model.players[prop.owner]?.color ?? '#ffffff');
       }
     }
     for (const p of plates.values()) {
@@ -485,7 +513,7 @@ export function createBoard(container, options = {}) {
       p.body.instanceMatrix.needsUpdate = true;
       p.top.instanceMatrix.needsUpdate = true;
     }
-    for (const mesh of [...towers, loans]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+    for (const mesh of [...towers, ...roofs, loans]) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
   }
 
   function placeDice() {
@@ -514,12 +542,15 @@ export function createBoard(container, options = {}) {
   let mode = 'ganz';
   let target = null; // pid bei 'figur', Feld bei 'feld'
   let flatView = false;
-  let turn = 0; // Vierteldrehungen des ganzen Bretts
+  let turn = 0; // Drehung des ganzen Bretts im Bogenmaß
+  let tilt = null; // selbst gewählte Neigung, null = passend zum Format
+  let spin = null; // Nachlauf nach dem Loslassen: { az, el } je Sekunde
   let attract = false;
   let drift = 0;
   let insets = { top: 0, right: 0, bottom: 0, left: 0 };
   let settled = false;
   let snap = true;
+  let quarter = 0; // Leserichtung der Schrift, in Vierteldrehungen
   let dragging = false;
   const TAN = Math.tan((28 * Math.PI) / 360);
 
@@ -563,8 +594,8 @@ export function createBoard(container, options = {}) {
     const tx = (TAN * r.fw) / r.h;
     const ty = (TAN * r.fh) / r.h;
     const tall = clamp((1.35 - r.fw / r.fh) / 0.6, 0, 1); // 0 = breit, 1 = Hochformat
-    const g = { az: turn * QUARTER, el: flatView ? FLAT : lerp(0.98, 1.2, tall), ox: r.ox, oy: r.oy };
-    if (attract) { g.az = drift; g.el = lerp(0.6, 0.85, tall); }
+    const g = { az: turn, el: flatView ? FLAT : tilt ?? lerp(0.98, 1.2, tall), ox: r.ox, oy: r.oy };
+    if (attract) { g.az = drift; g.el = tilt ?? lerp(0.6, 0.85, tall); }
     let spot = null;
     if (!attract && mode === 'feld') { const [x, z] = spaceCentre(target); spot = { x: x * 0.94, z: z * 0.94 }; }
     else if (!attract && mode === 'figur' && tokens.get(target)?.group.visible) {
@@ -580,14 +611,25 @@ export function createBoard(container, options = {}) {
   function moveCamera(dt) {
     const g = goal();
     const calm = calmQuery.matches;
-    const k = snap || calm || (dragging && mode === 'frei') ? 1 : 1 - Math.exp(-dt * 6);
     let moving = false;
+    if (spin) {
+      orbit(spin.az * dt, spin.el * dt);
+      const fade = Math.exp(-dt * 4.5);
+      spin.az *= fade;
+      spin.el *= fade;
+      if (Math.hypot(spin.az, spin.el) < 0.03) spin = null;
+      moving = true;
+      Object.assign(g, goal());
+    }
+    const k = snap || calm || dragging || moving ? 1 : 1 - Math.exp(-dt * 6);
     const go = (key, to, eps) => {
       const diff = to - view[key];
       if (Math.abs(diff) < eps || k === 1) view[key] = to;
       else { view[key] += diff * k; moving = true; }
     };
-    view.az = g.az + wrap(view.az - g.az);
+    const wrapped = g.az + wrap(view.az - g.az);
+    quarter += Math.round((wrapped - view.az) / QUARTER);
+    view.az = wrapped;
     go('az', g.az, 0.0004);
     go('el', g.el, 0.0004);
     go('x', g.x, 0.002);
@@ -596,7 +638,8 @@ export function createBoard(container, options = {}) {
     go('ox', g.ox, 0.3);
     go('oy', g.oy, 0.3);
     // Figuren und Schrift richten sich in Vierteldrehungen zur Kamera aus.
-    const quarter = Math.round(view.az / QUARTER);
+    // Erst deutlich hinter der Diagonale umschlagen, damit nichts flackert.
+    if (Math.abs(view.az / QUARTER - quarter) > 0.58) quarter = Math.round(view.az / QUARTER);
     const before = view.figures;
     const facing = quarter * QUARTER;
     view.figures = facing + wrap(view.figures - facing);
@@ -604,7 +647,7 @@ export function createBoard(container, options = {}) {
     if (view.figures !== before) { placeTokens(); renderer.shadowMap.needsUpdate = true; }
     const pixels = container.clientHeight / (2 * TAN * view.dist); // Bildpunkte je Feldbreite
     const compact = look.compact ? pixels < 58 : pixels < 50;
-    if (!attract && !(moving && mode !== 'frei')) setLook(((quarter % 4) + 4) % 4, compact);
+    if (!(moving && !dragging && !spin && mode !== 'frei' && !attract)) setLook(((quarter % 4) + 4) % 4, compact);
     snap = false;
     const ce = Math.cos(view.el);
     camera.up.set(-Math.sin(view.az), 0, -Math.cos(view.az)).lerp(UP, view.el > 1.5 ? 0 : 1).normalize();
@@ -627,9 +670,18 @@ export function createBoard(container, options = {}) {
   }
   /** Ab jetzt steuert die Hand: aktuelle Ansicht einfrieren. */
   function takeOver() {
-    if (mode === 'frei' && dragging) return;
+    spin = null;
+    if (mode === 'frei') return;
     Object.assign(free, view);
-    if (mode !== 'frei') setMode('frei');
+    setMode('frei');
+  }
+  /** Dreht und neigt um das, was gerade in der Bildmitte liegt. Im ganzen Feld bleibt alles im Bild. */
+  function orbit(az, el) {
+    const lean = (from) => clamp(from + el, 0.42, 1.5);
+    if (attract) { drift += az; tilt = lean(tilt ?? view.el); }
+    else if (mode === 'ganz') { turn += az; if (!flatView) tilt = lean(tilt ?? view.el); }
+    else { free.az += az; if (!flatView) free.el = lean(free.el); }
+    stage.invalidate();
   }
 
   /* ---- Animation ---- */
@@ -669,7 +721,7 @@ export function createBoard(container, options = {}) {
       renderer.shadowMap.needsUpdate = true;
     }
     if (rolling) { busy = true; renderer.shadowMap.needsUpdate = true; }
-    if (attract && !calmQuery.matches) { drift += dt * 0.05; busy = true; }
+    if (attract && !dragging && !spin && !calmQuery.matches) { drift += dt * 0.05; busy = true; }
     const moving = moveCamera(dt);
     if (repaints.length) { repaints.shift().repaint(); if (!repaints.length) placeTokens(); busy = true; }
     if (!busy && !moving) {
@@ -894,7 +946,7 @@ export function createBoard(container, options = {}) {
     placeAll();
   }
 
-  /* ---- Bedienung: ziehen verschiebt, zwei Finger zoomen und drehen, rechte Maustaste dreht und neigt ---- */
+  /* ---- Bedienung: ziehen dreht und neigt, rechte Taste oder Umschalt verschiebt, Rad und zwei Finger zoomen ---- */
   const pointers = new Map();
   let gesture = null;
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -939,14 +991,15 @@ export function createBoard(container, options = {}) {
   }
   const pair = () => {
     const [a, b] = [...pointers.values()];
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) };
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
   };
 
   on(canvas, 'pointerdown', (e) => {
     if (e.button > 2) return;
     try { canvas.setPointerCapture(e.pointerId); } catch { /* Zeiger schon weg */ }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) gesture = { x: e.clientX, y: e.clientY, far: false, orbit: e.button !== 0 || e.shiftKey, limit: e.pointerType === 'mouse' ? 5 : 10 };
+    spin = null;
+    if (pointers.size === 1) gesture = { x: e.clientX, y: e.clientY, far: false, shift: e.button !== 0 || e.shiftKey, limit: e.pointerType === 'mouse' ? 6 : 9, az: 0, el: 0, time: performance.now() };
     else if (gesture) { gesture.far = true; gesture.pair = pair(); if (!attract) { takeOver(); dragging = true; } }
     setHover(null);
   });
@@ -959,33 +1012,48 @@ export function createBoard(container, options = {}) {
     const [dx, dy] = [e.clientX - p.x, e.clientY - p.y];
     p.x = e.clientX;
     p.y = e.clientY;
-    if (!gesture || attract) return;
+    if (!gesture) return;
     if (pointers.size >= 2) {
+      if (attract) return;
       const now = pair();
-      const old = gesture.pair ?? now;
+      const old = gesture.pair?.d ? gesture.pair : now;
       gesture.pair = now;
       if (old.d > 10 && now.d > 10) zoomAt(now.d / old.d, now.x, now.y);
       pan(now.x - old.x, now.y - old.y);
-      const twist = wrap(now.a - old.a);
-      if (Math.abs(twist) < 0.5) free.az += twist;
       return;
     }
     if (!gesture.far && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < gesture.limit) return;
-    if (!gesture.far || !dragging) { gesture.far = true; takeOver(); dragging = true; canvas.style.cursor = 'grabbing'; }
-    if (gesture.orbit) {
-      free.az -= dx * 0.0062;
-      if (!flatView) free.el = clamp(free.el + dy * 0.0048, 0.35, 1.45);
-      stage.invalidate();
-    } else pan(dx, dy);
+    const pans = gesture.shift && !attract;
+    if (!gesture.far || !dragging) {
+      gesture.far = true;
+      if (pans || (mode !== 'ganz' && !attract)) takeOver();
+      dragging = true;
+      canvas.style.cursor = 'grabbing';
+      options.onDrag?.();
+    }
+    if (pans) { pan(dx, dy); return; }
+    const [az, el] = [-dx * 0.0062, dy * 0.0046];
+    orbit(az, el);
+    // Geschwindigkeit fürs Nachlaufen, geglättet über die letzten Bewegungen
+    const now = performance.now();
+    const dt = Math.max(0.004, (now - gesture.time) / 1000);
+    const mix = Math.min(1, dt * 22);
+    gesture.az = lerp(gesture.az, az / dt, mix);
+    gesture.el = lerp(gesture.el, el / dt, mix);
+    gesture.time = now;
   });
   const release = (e) => {
     if (!pointers.delete(e.pointerId)) return;
-    if (pointers.size) { if (gesture) gesture.pair = null; return; }
+    if (pointers.size) { if (gesture) { gesture.pair = pointers.size > 1 ? null : 'war'; gesture.az = 0; gesture.el = 0; } return; }
     const g = gesture;
     gesture = null;
     dragging = false;
     canvas.style.cursor = 'grab';
-    if (!g || g.far || e.type !== 'pointerup' || g.orbit) return;
+    if (g?.far && !g.shift && !g.pair && !calmQuery.matches && performance.now() - g.time < 70) {
+      spin = { az: clamp(g.az, -4, 4) * 0.8, el: clamp(g.el, -2, 2) * 0.6 };
+      stage.invalidate();
+    }
+    if (!g || g.far || e.type !== 'pointerup' || g.shift || attract) return;
     const what = hit(e.clientX, e.clientY);
     if (what === 'dice') options.onDiceClick?.();
     else if (what !== null) options.onSpace?.(what);
@@ -998,6 +1066,7 @@ export function createBoard(container, options = {}) {
   on(canvas, 'wheel', (e) => {
     e.preventDefault();
     if (attract) return;
+    options.onDrag?.();
     takeOver();
     zoomAt(Math.exp(-clamp(e.deltaY * (e.deltaMode ? 16 : 1), -120, 120) * (e.ctrlKey ? 0.008 : 0.0022)), e.clientX, e.clientY);
     Object.assign(view, free);
@@ -1016,7 +1085,7 @@ export function createBoard(container, options = {}) {
   on(canvas, 'webglcontextlost', (e) => { e.preventDefault(); if (!destroyed && flush(true)) placeAll(); });
   on(canvas, 'webglcontextrestored', () => {
     if (destroyed) return;
-    environment = createNightEnvironment(renderer);
+    environment = createRoomEnvironment(renderer);
     scene.environment = environment.texture;
     metal.envMap = environment.texture;
     touchScene();
@@ -1040,7 +1109,9 @@ export function createBoard(container, options = {}) {
     skip,
     /** 'ganz' | 'figur' (mit pid) | 'feld' (mit Feldnummer) */
     setCamera(name, to = null) {
-      if (name === 'ganz' && mode === 'frei') turn = Math.round(free.az / QUARTER);
+      spin = null;
+      if (name === 'ganz') { turn = Math.round((mode === 'frei' ? free.az : turn) / QUARTER) * QUARTER; tilt = null; }
+      else if (mode === 'ganz') turn = Math.round(turn / QUARTER) * QUARTER;
       setMode(name, to);
     },
     getCamera: () => mode,
@@ -1052,8 +1123,9 @@ export function createBoard(container, options = {}) {
     },
     /** Vierteldrehung, auch in der freien Ansicht. */
     rotate(step = 1) {
+      spin = null;
       if (mode === 'frei') free.az = (Math.round(free.az / QUARTER) + step) * QUARTER;
-      else { turn += step; if (mode !== 'ganz') setMode('ganz'); }
+      else { turn = (Math.round(turn / QUARTER) + step) * QUARTER; if (mode !== 'ganz') setMode('ganz'); }
       stage.invalidate();
     },
     highlight(indices = []) {
@@ -1077,6 +1149,8 @@ export function createBoard(container, options = {}) {
       if (attract === Boolean(value)) return;
       attract = Boolean(value);
       drift = view.az;
+      tilt = null;
+      spin = null;
       if (!attract) { mode = 'ganz'; turn = 0; }
       stage.invalidate();
     },

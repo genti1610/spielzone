@@ -112,6 +112,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     <div class="mk-board"></div>
     <div class="mk-buehne"></div>
     <div class="mk-kamera" role="group" aria-label="Kamera" hidden></div>
+    <p class="mk-hilfe" role="status" hidden></p>
     <div class="mk-spalte" hidden>
       <div class="mk-kopf"><div class="mk-spieler" role="group" aria-label="Spielerinnen und Spieler"></div><div class="mk-markt"></div></div>
       <div class="mk-fuss">
@@ -128,7 +129,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   container.appendChild(root);
   const $ = (sel) => root.querySelector(sel);
   const el = {
-    board: $('.mk-board'), buehne: $('.mk-buehne'), kamera: $('.mk-kamera'), spalte: $('.mk-spalte'), kopf: $('.mk-kopf'), spieler: $('.mk-spieler'), markt: $('.mk-markt'), fuss: $('.mk-fuss'),
+    board: $('.mk-board'), buehne: $('.mk-buehne'), kamera: $('.mk-kamera'), hilfe: $('.mk-hilfe'), spalte: $('.mk-spalte'), kopf: $('.mk-kopf'), spieler: $('.mk-spieler'), markt: $('.mk-markt'), fuss: $('.mk-fuss'),
     protListe: $('.mk-prot-liste'), eingang: $('.mk-eingang'), aktion: $('.mk-aktion'), lage: $('.mk-lage'), tun: $('.mk-tun'), leiste: $('.mk-leiste'), vor: $('.mk-vor'), vorLeib: $('.mk-vor-leib'), vorFuss: $('.mk-vor-fuss'),
     bogen: $('.mk-bogen'), bogenTitel: $('#mk-bogen-titel'), bogenDran: $('.mk-bogen-dran'), bogenLeib: $('.mk-bogen-leib'), bogenFuss: $('.mk-bogen-fuss'), meldung: $('.mk-meldung'), live: $('[aria-live]'),
   };
@@ -1004,6 +1005,19 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     dranZeigen();
     messenBald();
   }
+  // Einmaliger Hinweis zur Bedienung des Bretts, verschwindet mit der ersten Geste
+  let hilfeUhr = null;
+  function hilfeZeigen() {
+    if (opt.hinweis || !board?.rotate || el.kamera.style.display === 'none') return;
+    const finger = window.matchMedia('(pointer: coarse)').matches;
+    el.hilfe.innerHTML = finger ? '<b>Ziehen dreht das Brett.</b> Zwei Finger zoomen und verschieben.' : '<b>Ziehen dreht das Brett.</b> Mausrad zoomt, rechte Taste verschiebt.';
+    el.hilfe.hidden = false;
+    hilfeUhr = spaeter(12000, hilfeWeg);
+  }
+  function hilfeWeg() {
+    timers = timers.filter((t) => t !== hilfeUhr);
+    el.hilfe.hidden = true;
+  }
   let kamera = 'ganz';
   function kameraZeichnen() {
     const eintrag = (tu, text, bild, an) => `<button type="button" data-tu="${tu}" data-k="${tu}" ${an === undefined ? '' : `aria-pressed="${an}"`} aria-label="${text}">${bild}<span>${text}</span></button>`;
@@ -1050,6 +1064,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
       letzteInsets = s;
       board?.setInsets?.(ins);
       Object.assign(el.meldung.style, { left: `${Math.round((ins.left + w - ins.right) / 2)}px`, top: `${hoch ? ins.top + 8 : 14}px` });
+      Object.assign(el.hilfe.style, { left: `${Math.round((ins.left + w - ins.right) / 2)}px`, bottom: `${ins.bottom + 14}px`, maxWidth: `${w - ins.left - ins.right - 24}px` });
       Object.assign(el.buehne.style, { top: `${ins.top}px`, right: `${ins.right}px`, bottom: `${ins.bottom}px`, left: `${ins.left}px` });
     }
   }
@@ -1181,7 +1196,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     el.spalte.hidden = !spiel;
     el.spalte.style.display = spiel ? '' : 'none';
     el.kamera.hidden = !spiel;
-    if (!spiel) { setze(el.buehne, ''); el.bogen.hidden = true; bogen = null; }
+    if (!spiel) { setze(el.buehne, ''); el.bogen.hidden = true; bogen = null; hilfeWeg(); }
     letzteInsets = '';
     messen();
     board?.setAttract?.(!spiel);
@@ -1238,6 +1253,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
     ansicht();
     board?.sync(S);
     root.focus({ preventScroll: true });
+    hilfeZeigen();
     ruhe();
   }
 
@@ -1384,6 +1400,7 @@ export function mountMietkoenig(container, { onScore = () => {}, sound, net } = 
   const brettOptionen = {
     onSpace: (i) => { if (!paused && modus === 'spiel' && S) { sound?.click(); umschalten({ art: 'feld', i }); } },
     onDiceClick: () => { const b = el.tun.querySelector('[data-typ="roll"]'); if (b && !paused && !bogen) b.click(); else if (laeuft) ueberspringen(); },
+    onDrag: () => { if (modus === 'spiel' && !opt.hinweis) { opt.hinweis = true; schreiben(lokal, OPTIONEN, opt); hilfeWeg(); } },
     onCamera: (m) => { kamera = m; if (modus === 'spiel') kameraZeichnen(); },
     onStep: () => { if (!hurtig()) ton.schritt(); },
     onFx: (name) => { if (!hurtig() && ['haus', 'marke'].includes(name)) sound?.place(); },

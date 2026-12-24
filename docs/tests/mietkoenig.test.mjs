@@ -117,7 +117,7 @@ const tests = {
     assert.equal(paid.players.b.money, 1600 + rent(3, 5));
     assert.deepEqual([paid.stats.earned[3], paid.stats.income.b, paid.stats.spent.a, paid.stats.visits[3]], [rent(3, 5), rent(3, 5), rent(3, 5), 1]);
   },
-  "Verkehrsknoten und Versorger zählen beliehene mit"() {
+  "Bahnhöfe und Stadtwerke zählen beliehene mit"() {
     const s = game(3, {}, (x) => own(x, "b", [4, 21, 12]));
     assert.equal(rentFor(s, 4), 75);
     s.props[21].mortgaged = true;
@@ -127,15 +127,15 @@ const tests = {
     own(s, "b", [30], { mortgaged: true });
     assert.equal(rentFor(s, 12, 8), 96);
     s.players.b.jail = 2;
-    assert.equal(rolled(s, 1, 3).state.players.b.money, 1675, "Miete auch im Prüfamt");
+    assert.equal(rolled(s, 1, 3).state.players.b.money, 1675, "Miete auch in der Amtsstube");
   },
-  "Gründerplatz: Kapital beim Überqueren, Hausregel doppelt beim Landen"() {
+  "Stadttor: Kapital beim Überqueren, Hausregel doppelt beim Landen"() {
     const at = (pos, rules) => game(3, rules, (x) => { x.players.a.pos = pos; });
     assert.equal(rolled(at(35), 1, 4).state.players.a.money, 1820);
     assert.equal(rolled(at(33), 1, 2).state.players.a.money, 1820);
     assert.equal(rolled(at(33, { doubleOnGo: true }), 1, 2).state.players.a.money, 2040);
   },
-  "Pasch: nochmal würfeln, dritter Pasch ins Prüfamt"() {
+  "Pasch: nochmal würfeln, dritter Pasch in die Amtsstube"() {
     const s = rolled(game(3, {}, (x) => { x.players.a.pos = 5; }), 2, 2).state;
     assert.equal(s.phase, "roll");
     assert.equal(s.canRollAgain, true);
@@ -145,7 +145,7 @@ const tests = {
     assert.deepEqual([r.state.players.a.pos, r.state.players.a.jail, r.state.phase], [9, 1, "end"]);
     assert.ok(!r.events.some((e) => e.t === "move"));
   },
-  "Prüfamt: zahlen, Freikarte, Pasch ohne Extrawurf, drei Versuche"() {
+  "Amtsstube: zahlen, Freikarte, Pasch ohne Extrawurf, drei Versuche"() {
     const s = game(3, {}, (x) => { Object.assign(x.players.a, { pos: 9, jail: 1 }); });
     denied(s, "a", "useJailCard", "no-card");
     denied(game(), "a", "payJail", "not-jailed");
@@ -175,7 +175,7 @@ const tests = {
     assert.deepEqual([sent.players.a.pos, sent.players.a.jail, sent.players.a.money], [9, 1, 1600]);
   },
   "Karten: alle Wirkungen"() {
-    // Schlagzeile von Feld 14 aus mit 1+1 auf 16, Insider von 5 auf 7
+    // Stadtanzeiger von Feld 14 aus mit 1+1 auf 16, Flurfunk von 5 auf 7
     const draw = (id, change = () => {}) => {
       const deck = id[0] === "n" ? "chance" : "chest";
       const s = game(3, {}, (x) => { x.players.a.pos = deck === "chance" ? 14 : 5; topCard(x, deck, id); change(x); });
@@ -217,7 +217,7 @@ const tests = {
     assert.deepEqual([s.pot, s.players.b.money], [0, 1660]);
     assert.equal(rolled(game(3, {}, (x) => { x.players.a.pos = 31; }), 1, 2).state.players.a.money, 1480);
   },
-  "Bauen: Viertel, gleichmäßig, Hypothek, Geld, Skyscraper"() {
+  "Bauen: Viertel, gleichmäßig, Hypothek, Geld, Wolkenkratzer"() {
     const s = game(3, {}, (x) => own(x, "a", [5, 6]));
     const b = (space) => ({ type: "build", space });
     denied(s, "a", b(5), "group");
@@ -280,7 +280,7 @@ const tests = {
     own(s, "b", [10, 11, 13]);
     denied(s, "a", plan({ 5: 1, 6: 1 }), "batch-last");
   },
-  "Gebäudevorrat: Knappheit und Rückbau vom Skyscraper"() {
+  "Gebäudevorrat: Knappheit und Rückbau vom Wolkenkratzer"() {
     const s = game(3, {}, (x) => { own(x, "a", [5, 6, 8]); for (const i of [5, 6, 8]) houses(x, i, 5); own(x, "b", [1, 3]); x.bank.houses = 0; });
     denied(s, "b", { type: "build", space: 1 }, "no-houses");
     const entry = can(s, "a", "sell").find((e) => e.space === 5);

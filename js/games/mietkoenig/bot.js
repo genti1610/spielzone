@@ -5,7 +5,7 @@
 import { SPACES, SIZE, GROUPS } from "./data.js";
 import { legal, checkTrade, groupOwned, loanFee, maxRaise, propsOf, rentFor, taxFor, tradesTo, BID_STEP } from "./engine.js";
 
-// Wie oft ein Zug auf dem Feld endet, in Prozent (Prüfamt, Karten und Pasch eingerechnet).
+// Wie oft ein Zug auf dem Feld endet, in Prozent (Amtsstube, Karten und Pasch eingerechnet).
 const VISITS = [
   2.83, 2.88, 2.5, 2.54, 2.71, 2.49, 2.47, 2.65, 2.44, 6.33, 2.38, 2.56, 3.01, 2.75, 2.77, 3.0, 3.05, 3.07,
   2.96, 2.98, 2.83, 3.3, 3.07, 2.69, 2.75, 2.81, 3.24, 0.0, 2.89, 2.8, 2.86, 2.59, 2.49, 2.44, 2.5, 2.39,
@@ -410,7 +410,7 @@ function decideBuild(s, me, kind, can) {
   if (kind === "leicht") return whim(s, me, 5) > 0.35 ? payable[Math.floor(whim(s, me, 6) * payable.length)] : null;
   if (kind === "mittel") return payable.reduce((a, b) => (SPACES[b.space].price > SPACES[a.space].price ? b : a));
   const rivalNeeds = rivalsOf(s, me).some((pid) => STREET_GROUPS.some((group) => groupOwned(s, pid, group)));
-  // Beim Ausbau von Knoten und Versorgern verdoppelt sich die Miete, die Differenz ist also die jetzige Miete.
+  // Beim Ausbau von Bahnhöfen und Stadtwerken verdoppelt sich die Miete, die Differenz ist also die jetzige Miete.
   const rate = ({ space, houses, cost }) => (VISITS[space] * (isStreet(space) ? SPACES[space].rent[houses] - rentFor(s, space, 7) : rentFor(s, space, 7))) / cost;
   let best = null;
   for (const entry of payable) {

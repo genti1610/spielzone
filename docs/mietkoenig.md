@@ -1,6 +1,6 @@
 # Skyline Tycoon: Bauplan
 
-Immobilienspiel in einer erfundenen Metropole bei Nacht. ID und Export heißen weiter `mietkoenig` / `mountMietkoenig`.
+Immobilienspiel als Stadtplan auf dem Holztisch: warm, hell, erwachsen. ID und Export heißen weiter `mietkoenig` / `mountMietkoenig`.
 Das Spielprinzip (würfeln, kaufen, Miete, ausbauen, handeln) ist bekannt, die Ausgestaltung ist eigen: Rundkurs, Viertel,
 Namen, Preis- und Mietwerte, Kartentexte und -wirkungen, Eckfelder, Figuren und Brettbild. Bitte nichts davon wieder an ein
 bekanntes Brett annähern. Währung: `Cr`.
@@ -18,10 +18,18 @@ Tests: `node docs/tests/mietkoenig.test.mjs`, große Läufe `… sim 900 0` (Anz
 
 ## Brett
 
-36 Felder, 9 je Seite mit Ecke. Ecken: 0 Gründerplatz (220 Kapital), 9 Prüfamt, 18 Rooftop, 27 Vorladung. Sieben Viertel: Docks (2),
-Campus (3), Riverside (3), Nachtmarkt (3), Downtown (3), Atelierviertel (4), Panorama (3). Dazu drei Verkehrsknoten und zwei
-Versorger. Teure und günstige Viertel wechseln sich ab. Mieten entstehen aus Preis und Baukosten (`LADDER` in `data.js`).
-Je 14 Karten „Schlagzeile“ und „Insider“.
+36 Felder, 9 je Seite mit Ecke. Ecken: 0 Stadttor (220 Kapital), 9 Amtsstube, 18 Dachgarten, 27 Vorladung. Sieben Viertel:
+Hafenkante (2), Lindenhof (3), Theaterviertel (3), Gewürzmarkt (3), Goldene Meile (3), Brauereiviertel (4), Seeblick (3). Dazu drei Bahnhöfe
+und zwei Stadtwerke, Pflastergeld (20 je Grundstück) und Laternengeld (120). Teure und günstige Viertel wechseln sich ab. Mieten entstehen
+aus Preis und Baukosten (`LADDER` in `data.js`). Je 14 Karten „Stadtanzeiger“ und „Flurfunk“.
+
+Gestaltung, bitte so eigen lassen:
+- Jedes Feld ist eine eingelegte Papierplatte: innen der Bauplatz mit gezeichnetem Motiv (`MOTIF` in `boardart.js`), darunter ein Straßenschild in
+  Viertelfarbe, dann der Preis. Keine Farbbalken. Die Ecken sind runde Plätze.
+- Die Mitte ist ein Stadtplan mit Ring- und Strahlenstraßen um den Würfelplatz. `cityPlan()` liefert die Blöcke für Druck und Häuser gemeinsam.
+  Der Schriftzug läuft um den Würfelplatz und ist von jeder Seite lesbar. Keine Kartenstapel, kein Schriftzug quer übers Brett.
+- Gebäude: Stadthaus, Doppelhaus, Kontorhaus, Eckhaus mit Rundturm, Wolkenkratzer. Helle Wände, nur das Dach trägt die Farbe des Besitzers.
+  Unter den Spielerfarben sind bewusst weder Rot noch Grün.
 
 `SPACES[i]`: `{ i, type, name, lines, code, group?, price?, rent?, house?, mortgage?, amount?, each? }`. `lines` ist der Aufdruck mit
 Trennstrich, `code` das Kürzel für kleine Darstellung. `type`: `go street station utility tax chance chest jail parking gotojail`.
@@ -31,11 +39,11 @@ Trennstrich, `code` das Kürzel für kleine Darstellung. `type`: `go street stat
 `startMoney 1600, auction true, freeParkingPot false, doubleOnGo false, evenBuild true, speed 'normal'|'kurz', timeLimitMin 0,
 market false, missions false, projects false`. Die letzten drei sind die Zusatzregeln, „Tycoon“ schaltet alle ein.
 
-- Ausbau in vier Stufen plus Skyscraper (`houses` 1–4, 5). Vorrat der Bank 36 und 10, bei Knappheit wird geboten.
-- Hypothek 55 % des Preises, Gebühr 12 % beim Ablösen und beim Übernehmen. Prüfamt: Pasch, 60 Cr oder Freikarte, höchstens drei Versuche.
-- `kurz`: drei Grundstücke zum Start, Skyscraper nach drei Stufen, Ende bei der ersten Insolvenz oder nach 15 Runden.
+- Ausbau in vier Stufen plus Wolkenkratzer (`houses` 1–4, 5). Vorrat der Bank 36 und 10, bei Knappheit wird geboten.
+- Hypothek 55 % des Preises, Gebühr 12 % beim Ablösen und beim Übernehmen. Amtsstube: Pasch, 60 Cr oder Freikarte, höchstens drei Versuche.
+- `kurz`: drei Grundstücke zum Start, Wolkenkratzer nach drei Stufen, Ende bei der ersten Insolvenz oder nach 15 Runden.
 - `market`: alle zwei Runden eine neue Marktlage, die nächste ist angekündigt. `missions`: drei offene Aufträge, die Prämie bekommt, wer zuerst
-  fertig ist. `projects`: Knoten und Versorger lassen sich einmal erweitern, die Miete verdoppelt sich.
+  fertig ist. `projects`: Bahnhöfe und Stadtwerke lassen sich einmal erweitern, die Miete verdoppelt sich.
 - Insolvenz geht erst, wenn Verkaufen und Beleihen nicht reichen. Der Besitz geht an den Gläubiger oder die Bank.
 
 ## engine.js
@@ -66,11 +74,14 @@ market false, missions false, projects false`. Die letzten drei sind die Zusatzr
 
 ## board3d.js
 
-`createBoard(container, { onSpace, onDiceClick, onStep, onBounce, onFx, onCamera })` liefert `sync play skip highlight setInsets setDiceReady setAttract
+`createBoard(container, { onSpace, onDiceClick, onStep, onBounce, onFx, onCamera, onDrag })` liefert `sync play skip highlight setInsets setDiceReady setAttract
 setSpeed setPaused setCamera getCamera setFlat rotate screenPoint inspect destroy`. Wirft ohne WebGL, dann nimmt `index.js` `createFlatBoard` aus `ui.js`.
 
-- `setCamera('ganz' | 'figur', pid | 'feld', nummer)`. Jede Geste macht die Kamera `frei`, und frei bleibt sie bis zum nächsten Knopfdruck. Das Spiel
-  bewegt sie nie von sich aus.
-- Ein Finger oder linke Maustaste verschiebt, zwei Finger zoomen und drehen, Rad zoomt, rechte Taste oder Umschalt dreht und neigt.
+- Linke Maustaste oder ein Finger dreht (waagerecht) und neigt (senkrecht) mit kurzem Nachlauf, auch auf dem Startbildschirm. Rechte Taste oder
+  Umschalt verschiebt, Rad zoomt zum Zeiger, zwei Finger zoomen und verschieben. Unter 6 px (Finger 9 px) zählt es als Klick aufs Feld.
+- `setCamera('ganz' | 'figur', pid | 'feld', nummer)`. In `ganz` bleibt das Brett beim Drehen vollständig im Bild. Verschieben und Zoomen machen die
+  Kamera `frei`, und frei bleibt sie bis zum nächsten Knopfdruck. Das Spiel bewegt sie nie von sich aus.
+- Was über dem Brett liegt und keine Knöpfe hat (Ereigniskarte, Hinweis), lässt Zeiger durch, damit Ziehen überall geht.
+- Der Bedienhinweis erscheint, bis zum ersten Mal gezogen oder gezoomt wurde (`hinweis` in den Einstellungen).
 - Die Schrift dreht sich in Viertelschritten zur Kamera. Ist ein Feld schmaler als etwa 52 px, stehen Kürzel statt Namen.
 - `play()` hängt nie: `skip()`, Pause, verdeckter Tab und eine Notuhr lösen alles auf. Nach jeder Ereignisliste einmal `sync()`.
