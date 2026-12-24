@@ -96,6 +96,23 @@ export function createRun(course) {
   return { course, x: 0, y: 0, vy: 0, v: paceAt(0), ground: true, held: 0, buf: 0, t: 0, dead: null };
 }
 
+/* ---- The runners of the others: [time in ms, x, y, vy, on the ground] ---- */
+
+export const FIRST = [0, 0, 0, 1];
+export const sampleOf = (run) => [Math.round(run.x * 100) / 100, Math.round(run.y * 1000) / 1000, Math.round(run.vy * 100) / 100, run.ground ? 1 : 0];
+/** State between two samples. Start, cut, top and end of a jump always are samples, so the way between them is a plain parabola. */
+export function between(a, b, k, ms) {
+  const s = (k * ms) / 1000;
+  const x = a[1] + (b[1] - a[1]) * k;
+  const o = { x, y: a[2], vy: a[3], ground: Boolean(a[4]), v: paceAt(x) };
+  if (o.ground || !ms) return o;
+  // falling to the ground: the last sample only knows that it is over
+  const pull = b[4] ? (a[3] > 0 ? RUN.up : RUN.fall) : ((a[3] - b[3]) / ms) * 1000;
+  o.y = Math.max(0, a[2] + a[3] * s - (pull / 2) * s * s);
+  o.vy = a[3] - pull * s;
+  return o;
+}
+
 export function touches(o, x, y) {
   const at = placeOf(o, x);
   const l = x - RUN.w / 2 - at;

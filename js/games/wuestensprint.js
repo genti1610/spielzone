@@ -1,6 +1,7 @@
 // Sandline: an endless run with one button. Rules: wuestensprint/sim.js, picture: wuestensprint/view.js.
-import { DT, createCourse, createRun, extend, step, trim } from './wuestensprint/sim.js';
+import { DT, FIRST, between, createCourse, createRun, extend, paceAt, sampleOf, step, trim } from './wuestensprint/sim.js';
 import { createView } from './wuestensprint/view.js';
+import { createTogether } from '../net/ghosts.js';
 import { addStrings, locale, onLang, t } from '../i18n.js';
 
 const SAVE = 'spielzone_sandline';
@@ -19,6 +20,8 @@ addStrings({
 
 const CSS = `
 .sl{position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;color:#fff3e4;font:500 16px/1.4 "Figtree",system-ui,sans-serif;background:#24101d;text-align:left}
+
+.sl{--gst-go:#fff0dc;--gst-ink:#2a0f0d;--gst-panel:#2b1019}
 .sl [hidden]{display:none!important}
 .sl p,.sl h2{margin:0}
 .sl-stage{position:absolute;inset:0}
@@ -59,16 +62,15 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   const bestBox = $('.sl-best');
   const panel = $('.sl-panel');
   const veil = $('.sl-veil');
-  const view = createView($('.sl-stage'));
+  const view = createView($('.sl-stage'), Boolean(net));
 
   let stored = {};
   try { stored = JSON.parse(localStorage.getItem(SAVE)) || {}; } catch { /* private mode or broken entry */ }
   // In a race the best run of this round counts, otherwise the best ever.
   let best = net ? 0 : Math.max(0, Math.floor(Number(stored.best) || 0));
   let mark = 0; // best before this run, it stands in the desert as a line
-  let screen = 'start'; // start | run | over
+  let screen = 'start'; // start | run | over, together also: ready | watch
   let seed = (Math.random() * 2 ** 31) | 0;
-  let tries = 0;
   let course = createCourse(1);
   course.end = Infinity;
   let run = createRun(course);
@@ -82,6 +84,9 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   let raf = 0;
   let last = 0;
   let slow = 0;
+  let party = null; // the common race, only online
+  let film = null; // course and runner one watches
+  const crowd = new Map(); // id -> runner of a ghost
   const inp = { press: false, held: false };
   const holds = new Set(); // keys and fingers that are down
   const events = [];
@@ -91,11 +96,9 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
 
   /* ---- Course of the game ---- */
 
-  function begin() {
-    if (!net) seed = (Math.random() * 2 ** 31) | 0;
-    // In a race the first run is the same for everybody, the second run too, and so on.
-    course = createCourse((seed + tries * 7919) | 0);
-    tries += 1;
+  function begin(common = null) {
+    seed = common ?? (Math.random() * 2 ** 31) | 0;
+    course = createCourse(seed);
     run = createRun(course);
     extend(course, 80);
     mark = best;
@@ -133,6 +136,7 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   }
 
   function over() {
+    party?.finish(metres(), sampleOf(run), run.t);
     screen = 'over';
     still = 0;
     holds.clear();
@@ -146,6 +150,7 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   }
 
   function showPanel() {
+    if (party) return;
     hud.hidden = screen !== 'run';
     panel.hidden = screen === 'run';
     veil.hidden = screen !== 'over';
@@ -169,6 +174,89 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
     timers.add(id);
   }
 
+  /* ---- Together: everybody on the same course ---- */
+
+  if (net) {
+    party = createTogether({
+      root, net, sound, first: FIRST, mix: between, unit: (n) => `${fmt(n)} m`,
+      onPrepare(round) {
+        letGo();
+        begin(round.seed);
+        crowd.clear();
+        film = null;
+        screen = 'ready';
+      },
+      onGo(late) {
+        screen = 'run';
+        acc = Math.min(late, 0.25);
+      },
+      onWatch() { screen = 'watch'; },
+      onLost() { run.dead = run.dead || {}; screen = 'over'; still = 0; },
+    });
+  }
+  let wasUp = false;
+  let wasRising = false;
+  function tell() {
+    const up = !run.ground && Boolean(run.up);
+    const rising = run.vy > 0;
+    party.record(run.t, sampleOf(run), metres(), events.length > 0 || up !== wasUp || rising !== wasRising);
+    wasUp = up;
+    wasRising = rising;
+  }
+  /**
+   * The pace depends on the way only, so all are in the same place at the same time. The others are shown as they were
+   * a moment ago, exactly, and so run right behind; each one a little later than the one before.
+   */
+  function others(x, skip = null) {
+    const all = party.ghosts().filter((q) => q.id !== skip);
+    const room = Math.max(0, view.behind - 0.9);
+    return all.map((q, i) => {
+      const late = Math.min(70, Math.max(0, (room / paceAt(x)) * 1000 - 200) / Math.max(1, all.length)) * (i + 1);
+      const o = q.dead ? q.s : q.at(Math.max(0, q.time - late));
+      let r = crowd.get(q.id);
+      if (!r) crowd.set(q.id, (r = {}));
+      Object.assign(r, o);
+      r.dead = q.dead;
+      if (q.dead) slump(r, o.x, o.y, q.gone);
+      // side by side at the start
+      else r.x -= Math.min(0.85, room / Math.max(1, all.length)) * (i + 1) * Math.max(0, 1 - o.x / 14);
+      return { id: q.id, run: r, color: q.color, alpha: q.alpha, dead: q.dead, now: q.s.x + (paceAt(q.s.x) * q.lag) / 1000 };
+    });
+  }
+  /** The body falls to the sand and slides to a halt. */
+  function slump(r, x, y, time) {
+    r.x = x + (y > 0.9 ? 1.6 : -0.5) * (1 - Math.exp(-time * 5));
+    r.y = Math.max(0, y - 31 * time * time);
+  }
+  function names(list, x) {
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    party.labels(view.marks.flatMap((m, i) => {
+      const { now: real, dead } = list[i];
+      const far = `${fmt(Math.abs(real - x))} m`;
+      if (m.x < 8 || m.x > w - 8) return dead ? [] : [{ id: m.id, x: m.x < 8 ? 10 : w - 10, y: h * 0.46, edge: m.x < 8 ? -90 : 90, far: Math.abs(real - x), text: far }];
+      return [{ ...m, text: !dead && screen !== 'ready' && Math.abs(real - x) > 4 ? far : '' }];
+    }));
+  }
+  function watch(dt) {
+    const q = party.watched();
+    if (!q) return false;
+    if (!film || film.id !== q.id || q.s.x < film.x - 5) {
+      if (film && film.id !== q.id) crowd.clear();
+      film = { id: q.id, course: createCourse(seed) };
+      view.reset();
+    }
+    Object.assign(film, q.s, { dead: q.dead });
+    extend(film.course, q.s.x + 80);
+    trim(film.course, q.s.x - 40);
+    if (q.dead) slump(film, q.s.x, q.s.y, q.gone);
+    const list = others(q.s.x, q.id);
+    now.textContent = fmt(q.s.x);
+    view.draw(film, film.x, film.y, dt, { ghosts: list, cloth: q.color });
+    names(list, q.s.x + (paceAt(q.s.x) * q.lag) / 1000);
+    return true;
+  }
+
   /* ---- Loop ---- */
 
   function frame(stamp) {
@@ -178,6 +266,8 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
     const dt = Math.min(raw, 0.05);
     slow = raw > 0.027 && raw < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
     if (slow > 45) { slow = 0; view.lower(); }
+    party?.tick();
+    if (screen === 'watch' && watch(dt)) return;
     if (screen === 'run') {
       acc += dt;
       let x = run.x;
@@ -188,6 +278,7 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
         y = run.y;
         events.length = 0;
         step(run, inp, events);
+        if (party && !run.dead) tell();
         for (const e of events) {
           view.event(e, run);
           if (e === 'jump') sound.tone(210, 0.13, 'sine', 0.09, 400);
@@ -207,14 +298,18 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
       // the body falls to the sand and slides to a halt
       const before = still;
       still += dt;
-      px = run.x + (run.y > 0.9 ? 1.6 : -0.5) * (1 - Math.exp(-still * 5));
-      py = Math.max(0, run.y - 31 * still * still);
+      const body = {};
+      slump(body, run.x, run.y, still);
+      px = body.x;
+      py = body.y;
       if (before < AGAIN && still >= AGAIN) showPanel();
     } else {
       px = 0;
       py = 0;
     }
-    view.draw(run, px, py, dt, { idle: screen === 'start', best: mark, label: `${t('Highscore')} ${fmt(mark)} m` });
+    const list = party && others(run.x);
+    view.draw(run, px, py, dt, { idle: screen === 'start' || screen === 'ready', best: mark, label: `${t('Highscore')} ${fmt(mark)} m`, ghosts: list });
+    if (party) names(list, run.x);
   }
 
   /* ---- Input: everything is the same button ---- */
@@ -225,7 +320,11 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
       holds.add(id);
       inp.press = true;
       inp.held = true;
-    } else if (screen === 'start' ? !net : still >= AGAIN) begin(); // a race waits for the common seed
+      party?.input();
+    } else if (party) {
+      if (party.phase === 'end') party.next();
+      else if (party.phase === 'watch') party.switchTo(1);
+    } else if (screen === 'start' || still >= AGAIN) begin();
   }
   function release(id) {
     holds.delete(id);
@@ -233,7 +332,10 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   }
   const isJump = (e) => e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || (e.key === 'Enter' && screen !== 'run');
   function onKeyDown(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !isJump(e) || paused) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || paused) return;
+    const side = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (side && party?.switchTo(side)) { e.preventDefault(); return; }
+    if (!isJump(e)) return;
     // a button outside of the game keeps its own Space and Enter
     if (e.target.closest?.('button, input, textarea, a') && !root.contains(e.target)) return;
     e.preventDefault();
@@ -242,6 +344,7 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   const onKeyUp = (e) => release(e.code);
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('.gst-end')) return;
     e.preventDefault();
     press(e.pointerId);
   }
@@ -270,28 +373,18 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   showPanel();
   raf = requestAnimationFrame(frame);
 
-  // Race: the seed comes from the host and everybody runs at once.
-  if (net) {
-    panel.hidden = true;
-    if (net.isHost) {
-      offs.push(net.on('sl-ask', (_, from) => net.send('sl-seed', seed, from)));
-      net.send('sl-seed', seed);
-      begin();
-    } else {
-      const go = () => { if (screen === 'start' && !destroyed) begin(); };
-      offs.push(net.on('sl-seed', (value) => { if (Number.isInteger(value) && screen === 'start') { seed = value; go(); } }));
-      net.send('sl-ask', 0);
-      later(() => { if (screen === 'start') net.send('sl-ask', 0); }, 900);
-      later(go, 2500); // the host is gone: play anyway
-    }
-  }
+  if (party) panel.hidden = true;
 
   return {
-    restart() { if (screen !== 'start') begin(); },
+    restart() {
+      if (party) party.restart();
+      else if (screen !== 'start') begin();
+    },
     setPaused(value) {
       if (paused === Boolean(value)) return;
       paused = Boolean(value);
       letGo();
+      party?.setPaused(paused);
       cancelAnimationFrame(raf);
       last = 0;
       if (!paused && !destroyed) raf = requestAnimationFrame(frame);
@@ -300,6 +393,7 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
       if (destroyed) return;
       destroyed = true;
       cancelAnimationFrame(raf);
+      party?.destroy();
       timers.forEach(clearTimeout);
       offs.forEach((off) => off());
       observer.disconnect();
@@ -311,6 +405,6 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
       root.remove();
     },
     /** For the test scripts only. */
-    debug: { get run() { return run; }, get screen() { return screen; }, get seed() { return seed; }, inp, begin, jump(x) { run.x = x; course.list.length = 0; course.end = x + 26; } },
+    debug: { get run() { return run; }, get screen() { return screen; }, get seed() { return seed; }, get party() { return party; }, get film() { return film; }, inp, begin: () => begin(), jump(x) { run.x = x; course.list.length = 0; course.end = x + 26; } },
   };
 }

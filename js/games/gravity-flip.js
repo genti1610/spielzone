@@ -1,9 +1,10 @@
 // Gravity Flip: screens, input, sound and progress. Rules: gravity-flip/sim.js, courses: chunks.js, picture: view.js.
-import { DT, DIFFS, buildLevel, clone, createCourse, createRun, extendEndless, rng, solve, step, tap } from './gravity-flip/sim.js';
+import { DT, DIFFS, FIRST, between, buildLevel, clone, createCourse, createRun, extendEndless, follow, paceAt, rng, sampleOf, solve, step, tap } from './gravity-flip/sim.js';
 import { LEVELS, WORLDS, COINS } from './gravity-flip/chunks.js';
 import { createView, LOOKS } from './gravity-flip/view.js';
 import { CSS, svg } from './gravity-flip/style.js';
 import { EN } from './gravity-flip/texts.js';
+import { createTogether } from '../net/ghosts.js';
 import { addStrings, locale, onLang, t } from '../i18n.js';
 
 addStrings(EN);
@@ -70,24 +71,86 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
   const offs = [];
   const diff = () => (net ? 'normal' : save.diff);
 
-  let seeded = !net || net.isHost;
-  /** In a race the endless game starts by itself. */
-  function race() { if (!destroyed && screen === 'start') { endless = true; begin(); } }
+  let party = null; // the common race, only online
+  let film = null; // run and course one watches
+  /* ---- Together: everybody in the same course ---- */
 
-  // A race is fair when everybody runs the same course.
-  if (net) {
-    if (net.isHost) {
-      offs.push(net.on('gf-ask', (_, from) => net.send('gf-seed', seed, from)));
-      net.send('gf-seed', seed);
-    } else {
-      offs.push(net.on('gf-seed', (value) => {
-        if (!Number.isInteger(value) || seeded) return;
-        seed = value;
-        seeded = true;
-        if (screen === 'start' && view) race();
-      }));
-      net.send('gf-ask', 0);
+  function open() {
+    party = createTogether({
+      root, net, sound, first: FIRST, mix: between, unit: fmt,
+      onPrepare(round) {
+        seed = round.seed;
+        endless = true;
+        film = null;
+        begin();
+        hold = Infinity;
+        view.waiting = true;
+      },
+      onGo(late) {
+        hold = 0;
+        acc = Math.min(late, 0.25);
+        view.waiting = false;
+      },
+      onWatch() { view.waiting = false; },
+      onLost() { run.dead = run.dead || 'wand'; },
+    });
+  }
+  let was = '';
+  function tell() {
+    const now = sampleOf(run);
+    // a turn, a landing or another fall
+    const id = [3, 4, 5, 8, 9, 10].map((i) => now[i]).join();
+    party.record(run.t, now, score(), id !== was);
+    was = id;
+  }
+  /** All have the same pace. The others are shown as they were a moment ago, exactly, and so run right behind. */
+  function others(x, skip = null) {
+    const all = party.ghosts().filter((q) => q.id !== skip);
+    const room = Math.max(0, view.behind - 0.8);
+    return all.map((q, i) => {
+      const late = Math.min(70, Math.max(0, (room / paceAt(x)) * 1000 - 200) / Math.max(1, all.length)) * (i + 1);
+      const o = q.dead ? q.s : q.at(Math.max(0, q.time - late));
+      const start = Math.min(0.65, 1.3 / all.length) * (i + 1) * Math.max(0, 1 - (o.x - 1.5) / 10);
+      return { id: q.id, color: q.color, alpha: q.alpha, ...o, x: q.dead ? o.x : o.x - start, v: paceAt(o.x), dead: q.dead, now: q.s.x + (paceAt(q.s.x) * q.lag) / 1000 };
+    });
+  }
+  function names(list, x) {
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    const up = view.upright;
+    party.labels(view.marks.flatMap((m, i) => {
+      const { now, dead } = list[i];
+      const d = now - x;
+      const far = `${fmt(Math.abs(d))} m`;
+      const back = up ? m.y > h - 6 : m.x < 6;
+      if (!back && !(up ? m.y < 6 : m.x > w - 6)) return [{ ...m, text: !dead && hold !== Infinity && Math.abs(d) > 4 ? far : '' }];
+      if (dead) return [];
+      const place = up ? { x: w / 2, y: back ? h - (party.phase === 'watch' ? 92 : 20) : 66, edge: back ? 180 : 0 } : { x: back ? 10 : w - 10, y: Math.max(66, h * 0.13), edge: back ? -90 : 90 };
+      return [{ id: m.id, ...place, far: Math.abs(d), text: far }];
+    }));
+  }
+  function watch(dt) {
+    const q = party.watched();
+    if (!q) return false;
+    if (!film || film.id !== q.id || q.s.x < film.run.x - 5) {
+      const course = createCourse(7.2);
+      course.endless = true;
+      film = { id: q.id, rand: rng(seed), run: createRun(course), dead: false };
+      film.run.ev = [];
+      extendEndless(course, film.rand);
+      view.setRun(film.run);
     }
+    const r = film.run;
+    while (r.course.w < q.s.x + 60) extendEndless(r.course, film.rand);
+    if (!film.dead) follow(r, q.s);
+    if (q.dead && !film.dead) { film.dead = true; r.dead = 'wand'; r.ev.push({ k: 'dead', why: 'wand' }); }
+    for (const e of r.ev.splice(0)) view.event(e);
+    const list = others(q.s.x, q.id);
+    view.draw(r.x, dt, { others: list, tint: q.color });
+    names(list, q.s.x + (paceAt(q.s.x) * q.lag) / 1000);
+    const id = `film ${q.score}`;
+    if (id !== shown) { shown = id; bar.innerHTML = `<div class="gf-tag"><span class="gf-num" data-s>${fmt(q.score)}</span></div>`; }
+    return true;
   }
 
   function layout() {
@@ -156,6 +219,11 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     sound.noise(0.18, 0.12, 700);
     [0, 70, 130, 210].forEach((d, i) => later(() => sound.tone(300 + ((i * 137) % 260), 0.05, 'triangle', 0.07, 160), 120 + d));
     if (navigator.vibrate) navigator.vibrate(40);
+    if (party) {
+      party.finish(score(), sampleOf(run), run.t);
+      save.best[diff()] = Math.max(save.best[diff()] || 0, score());
+      persist();
+    }
     if (lives > 0) banner(t(WHY[run.dead]), lives > 50 ? '' : lives === 1 ? t('Letzter Versuch') : t('Noch {n} Versuche', { n: lives }));
     else banner(t(WHY[run.dead]));
   };
@@ -199,6 +267,7 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     }
     if (auto && auto.taps.includes(auto.n++)) tap(run);
     step(run);
+    if (party && !run.dead) tell();
     if (!plan) {
       const { course } = run;
       if (endless) {
@@ -220,6 +289,8 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
 
   function frame(dt) {
     if (destroyed || !run) return true;
+    const phase = party?.tick();
+    if ((phase === 'watch' || (phase === 'end' && film)) && watch(dt)) return true;
     const live = screen === 'play' || plan;
     if (live && hold > 0 && !plan) hold -= dt;
     else if (live && !run.dead) {
@@ -228,12 +299,14 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     } else if (live) {
       deadT += dt;
       acc = 0;
-      if (plan) { if (deadT > 1) { deadT = 0; demo(); } }
+      if (party) { /* the common round goes on */ } else if (plan) { if (deadT > 1) { deadT = 0; demo(); } }
       else if (run.dead === 'ziel') { if (deadT > 1.1) finish(true); }
       else if (deadT > (lives > 0 ? 0.8 : 1.2)) { if (lives > 0) again(); else finish(false); }
     }
     const rest = hold > 0 || run.dead ? 0 : acc * run.course.v * run.speed * run.tempo;
-    view.draw(run.x + rest, dt);
+    const list = party && phase !== 'wait' ? others(run.x) : null;
+    view.draw(run.x + rest, dt, { others: list });
+    if (list) names(list, run.x);
     drawHud(dt);
     return true;
   }
@@ -296,7 +369,6 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     const next = Math.min(save.next, LEVELS.length - 1);
     const sum = Object.values(mine()).reduce((a, b) => a + b, 0);
     const best = save.best[diff()] || 0;
-    if (net) return; // a race starts by itself
     const travel = mode === 'reise';
     ui.innerHTML = `<div class="gf-screen">
       <div class="gf-title" role="heading" aria-level="1" aria-label="Gravity Flip"><span aria-hidden="true">Gravity</span><span aria-hidden="true">Flip</span></div>
@@ -356,13 +428,13 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     ui.innerHTML = `<div class="gf-screen"><div class="gf-card gf-end">
       <h2>${t(s > old && old ? 'Neuer Highscore' : 'Game over')}</h2><div class="gf-num gf-total">${fmt(s)}</div>
       <div class="gf-facts">${svg('haken')}<span>${t('Strecke')}</span><b>${fmt(run.x)} m</b>${svg('muenze')}<span>${t('Münzen')}</span><b>${coins}</b>${svg('stern')}<span>${t('Highscore')}</span><b>${fmt(Math.max(old, s))}</b></div>
-      <button class="gf-main" data-go="again">${t('Nochmal')}</button>${net ? '' : `<div class="gf-row"><button class="gf-quiet" data-go="menu">${t('Menü')}</button></div>`}</div></div>`;
+      <button class="gf-main" data-go="again">${t('Nochmal')}</button><div class="gf-row"><button class="gf-quiet" data-go="menu">${t('Menü')}</button></div></div></div>`;
   }
 
   function go(where) {
-    if (where === 'start') { endless = mode === 'endlos'; if (!endless) level = Math.min(save.next, LEVELS.length - 1); if (endless && !net) seed = (Math.random() * 2 ** 31) | 0; begin(); }
+    if (where === 'start') { endless = mode === 'endlos'; if (!endless) level = Math.min(save.next, LEVELS.length - 1); if (endless) seed = (Math.random() * 2 ** 31) | 0; begin(); }
     else if (where === 'next') { level += 1; begin(); }
-    else if (where === 'again') { if (endless && !net) seed = (Math.random() * 2 ** 31) | 0; begin(); }
+    else if (where === 'again') { if (endless) seed = (Math.random() * 2 ** 31) | 0; begin(); }
     else if (where === 'map') showMap();
     else showStart();
   }
@@ -370,17 +442,19 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
   /* ---- Input ---- */
 
   function press() {
-    if (screen !== 'play' || paused || run.dead) return false;
+    if (screen !== 'play' || paused || run.dead || hold === Infinity) return false;
     tap(run);
+    party?.input();
     return true;
   }
   function onDown(e) {
-    if (e.target.closest('button,.gf-card') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.target.closest('button,.gf-card,.gst-end') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (press()) e.preventDefault();
+    else if (!paused) party?.switchTo(1);
   }
   function onClick(e) {
     const b = e.target.closest('button');
-    if (!b || paused || performance.now() < armedAt) return;
+    if (!b || b.closest('.gst') || paused || performance.now() < armedAt) return;
     sound.click();
     const d = b.dataset;
     if (d.mode || d.diff) {
@@ -395,7 +469,15 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
     const k = e.key.toLowerCase();
     const flipKey = k === ' ' || k === 'arrowup' || k === 'arrowdown' || k === 'w' || k === 's' || k === 'enter';
     if (screen === 'play') {
+      const side = k === 'arrowleft' || k === 'a' ? -1 : k === 'arrowright' || k === 'd' ? 1 : 0;
+      if (side && party?.switchTo(side)) { e.preventDefault(); return; }
       if (!flipKey) return;
+      if (party?.phase === 'end') {
+        if (e.target.closest?.('button')) return;
+        e.preventDefault();
+        if (!e.repeat && (k === ' ' || k === 'enter')) party.next();
+        return;
+      }
       e.preventDefault();
       if (!e.repeat) press();
       return;
@@ -419,25 +501,25 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
   const observer = new ResizeObserver(layout);
   observer.observe(root);
   layout();
-  offs.push(onLang(() => { shown = ''; if (screen === 'start') showStart(); else if (screen === 'map') showMap(); }));
-  showStart();
+  offs.push(onLang(() => { shown = ''; if (net) return; if (screen === 'start') showStart(); else if (screen === 'map') showMap(); }));
   if (net) {
-    if (seeded) race();
-    else {
-      // the host answers at once; if it is gone, everybody still gets to play
-      later(() => { if (!seeded) net.send('gf-ask', 0); }, 900);
-      later(() => { seeded = true; race(); }, 2500);
-    }
-  }
+    // the course behind the words while the round is set up
+    endless = true;
+    begin();
+    hold = Infinity;
+    view.waiting = true;
+    open();
+  } else showStart();
   view.stage.onFrame(frame);
 
   return {
-    restart() { if (screen === 'play' || screen === 'end') go('again'); },
-    setPaused(value) { paused = Boolean(value); view.stage.setPaused(paused); },
+    restart() { if (party) party.restart(); else if (screen === 'play' || screen === 'end') go('again'); },
+    setPaused(value) { paused = Boolean(value); party?.setPaused(paused); view.stage.setPaused(paused); },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       persist();
+      party?.destroy();
       offs.forEach((off) => off());
       timers.forEach(clearTimeout);
       observer.disconnect();
@@ -446,6 +528,6 @@ export function mountGravityFlip(container, { onScore, sound, net }) {
       root.remove();
     },
     /** For the test scripts only. */
-    debug: { get run() { return run; }, get screen() { return screen; }, view, play(i) { level = i; endless = false; begin(); }, endless() { endless = true; begin(); }, auto(ahead = 1e9) { const r = solve(run, { slack: 4, width: 200, until: Math.min(run.course.goal, run.x + ahead) }); auto = { taps: r.taps || [], n: 0 }; return r.ok; } },
+    debug: { get run() { return run; }, get screen() { return screen; }, get party() { return party; }, get film() { return film; }, view, play(i) { level = i; endless = false; begin(); }, endless() { endless = true; begin(); }, auto(ahead = 1e9) { const r = solve(run, { slack: 4, width: 200, until: Math.min(run.course.goal, run.x + ahead) }); auto = { taps: r.taps || [], n: 0 }; return r.ok; } },
   };
 }

@@ -464,6 +464,7 @@ export function createView(stage, quiet) {
 
   /* ---- The craft: the original interceptor with a few more faces ---- */
 
+  let tint = null;
   function craft(s, x, bank, p) {
     const cos = Math.cos(bank);
     const sin = Math.sin(bank);
@@ -492,7 +493,7 @@ export function createView(stage, quiet) {
       ctx.lineCap = 'butt';
     }
 
-    const hull = fast ? [186, 170, 255] : [122, 240, 222];
+    const hull = tint || (fast ? [186, 170, 255] : [122, 240, 222]);
     const shade = (f) => css(mixRgb(f > 1 ? hull : [10, 18, 32], f > 1 ? [255, 255, 255] : hull, f > 1 ? f - 1 : f));
     const nose = V(0, 1, 56);
     const wing = (d) => {
@@ -548,9 +549,72 @@ export function createView(stage, quiet) {
     }
   }
 
+  /**
+   * The others: a coloured outline of the same craft, drawn before everything on the road so that it never hides a block.
+   * g: { id, pos, x, bank, color, alpha, fast, dead, gone }. Leaves the places for the names in v.marks.
+   */
+  function ghosts(list, pos) {
+    v.marks = [];
+    const M = ctx.getTransform();
+    const css1 = (q) => [(M.a * q.x + M.c * q.y + M.e) / stage.dpr, (M.b * q.x + M.d * q.y + M.f) / stage.dpr];
+    v.sky = css1({ x: v.W / 2, y: HY })[1]; // the horizon, names of distant ones stay above it and never cover a block
+    for (const g of [...list].sort((a, b) => b.pos - a.pos)) {
+      const d = g.pos - pos;
+      const z = PZ + d;
+      const mark = (q, more) => { const [x, y] = css1(q); v.marks.push({ id: g.id, x, y, d, alpha: g.alpha, ...more }); };
+      if (z < NEAR + 24) { if (!g.dead) mark({ x: v.W / 2 + (g.x - camX) * 0.9, y: v.H }, { out: 'behind' }); continue; }
+      if (z > FAR * 0.86) { if (!g.dead) mark({ x: v.W / 2, y: HY }, { out: 'ahead' }); continue; }
+      if (g.alpha <= 0) continue;
+      const rgb = [1, 3, 5].map((i) => parseInt(g.color.slice(i, i + 2), 16));
+      if (g.dead) {
+        // a ring that runs out where it crashed
+        const q = P(g.x, 18, z);
+        ctx.globalAlpha = g.alpha;
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = Math.max(1, 5 * q.s);
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, (18 + g.gone * 70) * q.s, 0, 7);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        mark(P(g.x, 74, z));
+        continue;
+      }
+      const cos = Math.cos(g.bank);
+      const sin = Math.sin(g.bank);
+      const hover = 14 + Math.sin(time * 7.5 + g.x) * 2.2;
+      const V = (lx, ly, lz) => P(g.x + lx * cos - ly * sin, hover + lx * sin + ly * cos, z + lz);
+      const c = V(0, 4, 0);
+      ctx.globalAlpha = g.alpha;
+      ctx.globalCompositeOperation = 'lighter';
+      const under = P(g.x, 0, z - 8);
+      light(under.x, under.y, Math.max(7, 74 * under.s), rgb, g.fast ? 0.5 : 0.32);
+      ctx.globalCompositeOperation = 'source-over';
+      for (const side of [-1, 1]) {
+        const n = V(side * 6.5, 2.5, -21);
+        const e = V(side * 6.5, 2, g.fast ? -58 : -36);
+        ctx.strokeStyle = css(rgb, 0.75);
+        ctx.lineWidth = Math.max(1, (g.fast ? 9 : 6) * n.s);
+        ctx.beginPath();
+        ctx.moveTo(n.x, n.y);
+        ctx.lineTo(e.x, e.y);
+        ctx.stroke();
+      }
+      const hull = [V(0, 1, 56), V(10, 4, 18), V(39, -2, -22), V(17, 5, -10), V(12, 7, -20), V(-12, 7, -20), V(-17, 5, -10), V(-39, -2, -22), V(-10, 4, 18)];
+      ctx.lineJoin = 'round';
+      poly(hull, css(rgb, 0.34), css(rgb, 0.95), Math.max(1, 1.9 * Math.min(1, c.s * 1.2)));
+      poly([V(0, 7, 32), V(9, 6, 6), V(0, 14, -6), V(-9, 6, 6)], css(rgb, 0.45));
+      if (g.shield) { ctx.strokeStyle = css(rgb, 0.8); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(c.x, c.y, 50 * c.s, 28 * c.s, 0, 0, 7); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      const top = V(0, 0, 0);
+      mark({ x: top.x, y: top.y - Math.max(9, 36 * top.s) }, {});
+    }
+  }
+
   /* ---- Frame ---- */
 
-  function draw(s, alpha, dt, { running, banner, hud }) {
+  /** watch: colour of the racer whose run is shown, '' for the own one. */
+  function draw(s, alpha, dt, { running, banner, hud, others = null, watch = '' }) {
+    tint = watch ? [1, 3, 5].map((i) => parseInt(watch.slice(i, i + 2), 16)) : null;
     const { W, H } = v;
     if (dt > 0) {
       time += dt;
@@ -580,6 +644,7 @@ export function createView(stage, quiet) {
     ctx.translate(-W / 2, -HY);
     sky(p);
     road(p, pos);
+    if (others) ghosts(others, pos);
 
     // far to near: roadside, blocks, pickups and the craft in between
     const queue = [];
@@ -630,10 +695,26 @@ export function createView(stage, quiet) {
     shadeTop.addColorStop(1, 'rgba(4,6,12,0)');
     ctx.fillStyle = shadeTop;
     ctx.fillRect(-20, -20, W + 40, 94);
-    if (hud) readings(s, p, banner);
+    if (hud) readings(s, p, banner, watch);
   }
 
-  function readings(s, p, banner) {
+  function dashBar(s, p, m, y) {
+    const { u } = v;
+    const ready = 1 - Math.min(1, s.cool / 1.85);
+    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+    ctx.beginPath();
+    ctx.roundRect(m, y + 15 * u, 118 * u, 6 * u, 3 * u);
+    ctx.fill();
+    ctx.fillStyle = ready >= 1 ? css(p.accent) : '#94a3b8';
+    ctx.beginPath();
+    ctx.roundRect(m, y + 15 * u, Math.max(6 * u, 118 * u * ready), 6 * u, 3 * u);
+    ctx.fill();
+    ctx.fillStyle = '#e6eaf2';
+    ctx.font = `600 ${14 * u}px ${SANS}`;
+    ctx.fillText(t(ready >= 1 ? 'Dash bereit' : 'Dash lädt'), m + 126 * u, y + 18.5 * u);
+  }
+
+  function readings(s, p, banner, watch) {
     const { W, u } = v;
     const y = 24 * u;
     const m = 16 * u;
@@ -653,18 +734,7 @@ export function createView(stage, quiet) {
       ctx.font = `800 ${19 * u}px ${DISPLAY}`;
       ctx.fillText(`×${s.combo}`, x + (ctx.measureText(name).width) + 6 * u, y);
     }
-    const ready = 1 - Math.min(1, s.cool / 1.85);
-    ctx.fillStyle = 'rgba(255,255,255,0.2)';
-    ctx.beginPath();
-    ctx.roundRect(m, y + 15 * u, 118 * u, 6 * u, 3 * u);
-    ctx.fill();
-    ctx.fillStyle = ready >= 1 ? css(p.accent) : '#94a3b8';
-    ctx.beginPath();
-    ctx.roundRect(m, y + 15 * u, Math.max(6 * u, 118 * u * ready), 6 * u, 3 * u);
-    ctx.fill();
-    ctx.fillStyle = '#e6eaf2';
-    ctx.font = `600 ${14 * u}px ${SANS}`;
-    ctx.fillText(t(ready >= 1 ? 'Dash bereit' : 'Dash lädt'), m + 126 * u, y + 18.5 * u);
+    if (!watch) dashBar(s, p, m, y);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f4f6fb';

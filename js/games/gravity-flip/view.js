@@ -302,6 +302,63 @@ export function createView(host) {
   scene.add(hero.pivot, twin.pivot);
   twin.pivot.visible = false;
 
+  /* ---- The others: the same runner in a colour of its own, half transparent, behind everything one has to see ---- */
+  const crowd = new Map(); // id -> { color, figure, twin, material }
+  const marks = [];
+  function ghostOf(id, color) {
+    let c = crowd.get(id);
+    if (c?.color === color) return c;
+    if (c) forget(id);
+    const material = lit(color, 0.3, 0.6);
+    material.side = THREE.DoubleSide;
+    material.transparent = true;
+    const tone = (k) => `#${new THREE.Color(color).lerp(new THREE.Color('#100e2a'), k).getHexString()}`;
+    c = { color, material, dead: false, ground: true, g: -1 };
+    for (const k of ['figure', 'twin']) {
+      c[k] = createFigure(material, { coat: color, legs: tone(0.45), cape: tone(0.2) });
+      c[k].pivot.traverse((m) => { m.castShadow = false; });
+      scene.add(c[k].pivot);
+    }
+    crowd.set(id, c);
+    return c;
+  }
+  function forget(id) {
+    const c = crowd.get(id);
+    for (const f of [c.figure, c.twin]) { scene.remove(f.pivot); f.pivot.traverse((m) => m.geometry?.dispose()); }
+    c.material.dispose();
+    crowd.delete(id);
+  }
+  const spot = v3(0, 0, 0);
+  function project(x, y) {
+    spot.set(x, y, 0).project(camera);
+    return [((spot.x + 1) / 2) * host.clientWidth, ((1 - spot.y) / 2) * host.clientHeight];
+  }
+  /** list: { id, color, alpha, x, a, b, v, dead } */
+  function ghosts(list, dt) {
+    marks.length = 0;
+    camera.updateMatrixWorld();
+    for (const id of [...crowd.keys()]) if (!list.some((q) => q.id === id)) forget(id);
+    for (const q of list) {
+      const c = ghostOf(q.id, q.color);
+      const seen = q.alpha > 0 && q.x > camX - along * 0.6 && q.x < camX + along;
+      c.figure.pivot.visible = seen;
+      c.material.opacity = 0.56 * q.alpha;
+      const how = { course: { v: q.v }, speed: 1, tempo: 1, dead: q.dead };
+      if (q.dead && !c.dead) { if (seen) { crash(c.figure, q.a, 'wand', q.color); if (q.b && !c.twin.loose) crash(c.twin, q.b, 'wand', q.color); } }
+      else if (!q.dead && c.dead) { resetFigure(c.figure); resetFigure(c.twin); }
+      else if (!q.dead && q.a.g !== c.g) c.figure.squash = -0.8;
+      else if (!q.dead && q.a.ground && !c.ground) c.figure.squash = 0.9;
+      Object.assign(c, { dead: q.dead, g: q.a.g, ground: q.a.ground });
+      poseFigure(c.figure, q.a, q.x, dt, how);
+      c.twin.pivot.visible = seen && Boolean(q.b);
+      if (q.b) poseFigure(c.twin, q.b, q.x, dt, how);
+      if (!c.figure.loose) c.figure.pivot.position.z = -0.3;
+      if (q.b && !c.twin.loose) c.twin.pivot.position.z = -0.3;
+      const [x, y] = project(q.x, q.a.y - q.a.g * (upright ? 1.3 : 0.98));
+      marks.push({ id: q.id, x, y, alpha: q.alpha });
+    }
+  }
+
   /* ---- State of the picture ---- */
   let look = LOOKS[0];
   let run = null;
@@ -319,6 +376,7 @@ export function createView(host) {
   let seenSwitch = {};
   let menu = false;
   let leadNow = 0.4;
+  let waiting = false; // stands at the start
 
   stage.onResize((w, h) => {
     upright = h > w * 1.05;
@@ -501,7 +559,7 @@ export function createView(host) {
     });
   }
 
-  function poseFigure(f, p, x, dt) {
+  function poseFigure(f, p, x, dt, how = run) {
     const { parts } = f;
     if (f.loose) {
       for (const [m, s] of f.loose) {
@@ -519,14 +577,14 @@ export function createView(host) {
     const a = f.spin * Math.PI;
     f.pivot.rotation.set(0, 0, a);
     f.turn.rotation.y = a + Math.PI / 2;
-    const speed = run.course.v * run.speed * run.tempo;
-    if (!run.dead) f.run += dt * speed * 1.75;
-    const s = Math.sin(f.run);
+    const speed = how.course.v * how.speed * how.tempo;
+    if (!how.dead) f.run += dt * speed * 1.75;
+    const s = waiting ? 0 : Math.sin(f.run);
     const lean = Math.max(-0.2, Math.min(0.35, (speed - 7) * 0.04));
     const air = p.ground ? 0 : 1;
     f.root.scale.set(1 + f.squash * 0.35, 1 - f.squash * 0.35, 1 + f.squash * 0.35);
     f.root.rotation.x = lean;
-    const c = Math.cos(f.run);
+    const c = waiting ? 0 : Math.cos(f.run);
     const leg = (m, sin, cos, fly, bend) => {
       m.rotation.x = air ? fly : sin * 0.82 - 0.12;
       m.userData.low.rotation.x = air ? bend : 0.18 + 1.35 * Math.max(0, -cos);
@@ -551,10 +609,11 @@ export function createView(host) {
     parts.cape.scale.set(1, 1 + Math.sin(time * 9) * 0.02, 1);
   }
 
-  function crash(f, p, why) {
+  function crash(f, p, why, ghost = '') {
     f.loose = Object.values(f.parts).map((m) => [m, {
       g: -1, v: v3((Math.random() - 0.5) * 5, 2 + Math.random() * 5, (Math.random() - 0.2) * 5 - (why === 'wand' ? 3 : 0)), w: v3(Math.random() * 12 - 6, Math.random() * 12 - 6, Math.random() * 12 - 6),
     }]);
+    if (ghost) { burst(f.pivot.position.x, p.y, [ghost], 8, 4); return; }
     shake = calm ? 0 : 1;
     burst(f.pivot.position.x, p.y, [IVORY, '#8d7dff', DANGER], 18, 7);
   }
@@ -584,7 +643,8 @@ export function createView(host) {
     else if (e.k === 'goal') for (let i = 0; i < 4; i++) burst(run.course.goal + 1, 1.5 + i * 1.7, ['#ffe9c4', GOLD], 9, 5);
   }
 
-  function draw(px, dt) {
+  /** others: see ghosts(), tint: colour of the racer one watches. */
+  function draw(px, dt, { others = null, tint = '#ffffff' } = {}) {
     if (!run) return;
     time += dt;
     leadNow += ((menu ? (upright ? 0.56 : 0.27) : lead) - leadNow) * Math.min(1, dt * 4);
@@ -616,7 +676,9 @@ export function createView(host) {
     const id = `${Math.floor(camX / 5)}|${run.course.parts.length}|${along | 0}`;
     if (id !== tileKey) { tileKey = id; drawTiles(); }
     drawThings(px);
+    heroMat.color.set(tint);
     poseFigure(hero, run.a, px, dt);
+    if (others) ghosts(others, dt);
     lamp.position.set(px + 0.6, run.a.y, 3.2);
     twin.pivot.visible = Boolean(run.b) || Boolean(twin.loose && run.dead);
     if (run.b || twin.loose) poseFigure(twin, run.b || run.a, px, dt);
@@ -641,7 +703,10 @@ export function createView(host) {
   }
 
   return {
-    stage, setLook, setRun, event, draw,
+    stage, setLook, setRun, event, draw, marks,
+    /** Units one sees behind the runner. */
+    get behind() { return along * lead; },
+    set waiting(on) { waiting = on; },
     get upright() { return upright; },
     set menu(on) { menu = on; },
     destroy() {

@@ -1,7 +1,7 @@
 // Dark stone, lit edges. --glow and --line come from the look of the course.
 export const CSS = `
 .gf{position:absolute;inset:0;overflow:hidden;font:500 16px/1.38 "Figtree",system-ui,sans-serif;color:var(--ink);user-select:none;-webkit-user-select:none;text-align:left;touch-action:none;background:#100e2a;
---ink:#f3effc;--soft:#c4bde0;--panel:#191636;--key:#2b2755;--key2:#37326a;--line:#b0a9ff;--gold:#ffc24d;--go:#cdc6ff;--go-ink:#17123a}
+--ink:#f3effc;--soft:#c4bde0;--panel:#191636;--key:#2b2755;--key2:#37326a;--line:#b0a9ff;--gold:#ffc24d;--go:#cdc6ff;--go-ink:#17123a;--gst-go:var(--go);--gst-ink:var(--go-ink);--gst-panel:var(--panel)}
 .gf *{box-sizing:border-box}
 .gf [hidden]{display:none!important}
 .gf p,.gf h2,.gf h3{margin:0}

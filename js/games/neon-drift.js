@@ -1,10 +1,12 @@
 // Neon Drift: the original three-lane glider. Rules and course: neon-drift/rules.js, picture: neon-drift/view.js.
 import { addStrings, t } from '../i18n.js';
-import { DISPLAY, calm, createStage, fmt, hashText, isTouch, screenCss } from './prism/kit.js';
-import { DT, createRun } from './neon-drift/rules.js';
+import { createTogether } from '../net/ghosts.js';
+import { DISPLAY, calm, createStage, fmt, isTouch, screenCss } from './prism/kit.js';
+import { DT, FIRST, between, createRun, onward, posAt, sampleOf } from './neon-drift/rules.js';
 import { createView } from './neon-drift/view.js';
 
 const CSS = `${screenCss('nd', '#5eead4', '#04211c', '#060d18')}
+.nd{--gst-go:#5eead4;--gst-ink:#04211c;--gst-panel:#0b1626}
 .nd-keys{position:absolute;inset:auto 0 0;display:flex;gap:10px;padding:10px 12px max(12px,env(safe-area-inset-bottom));pointer-events:none}
 .nd .nd-key{pointer-events:auto;flex:1;min-height:92px;border-radius:14px;padding:0;background:#0b1220b8;box-shadow:inset 0 0 0 1.5px #ffffff3d;touch-action:none;font-family:${DISPLAY};font-weight:700;font-size:19px;position:relative;overflow:hidden}
 .nd-key svg{width:34px;height:34px;display:block;margin:auto}
@@ -51,6 +53,12 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
   let ready = -1;
   let shown = -1;
   const pointers = new Map();
+  let party = null; // the common race, only online
+  let cam = null; // road of the racer one watches
+  let camId = null;
+  let clock = 0; // seconds since the start of the run
+  let was = [];
+  const seen = new Map(); // ghost -> what is shown, eases towards what is known
 
   const stage = createStage(root, () => { view?.layout(); root.classList.toggle('wide', stage.w * 1.15 >= stage.h); }, () => frame(0));
   const view = createView(stage, quiet);
@@ -71,13 +79,12 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
       view.burst(run.s, '#5eead4', 22, 10);
       sound.gameover();
       crashed = performance.now();
-      setTimeout(() => { if (run?.s.dead && screen.hidden && root.isConnected) showEnd(); }, 480);
+      if (party) party.finish(run.s.score, sampleOf(run.s), clock);
+      else setTimeout(() => { if (run?.s.dead && screen.hidden && root.isConnected) showEnd(); }, 480);
     },
   };
 
-  function fresh() {
-    // one seed per room and round: the same road for everybody, also after a restart
-    const seed = net ? hashText(`neon ${net.code ?? ''}`) : (Math.random() * 2 ** 31) | 0;
+  function fresh(seed = (Math.random() * 2 ** 31) | 0) {
     run = createRun({ seed, on: (e, d) => HEAR[e]?.(d) });
     view.reset();
     acc = 0;
@@ -96,8 +103,9 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
     sound.click();
   }
   function restart() {
+    if (party) { party.restart(); return; }
     fresh();
-    if (net || started) begin();
+    if (started) begin();
     else showStart();
   }
 
@@ -127,13 +135,95 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
     begin();
   }
 
+  /* ---- Together: the others on the same road ---- */
+
+  if (net) {
+    let road = 0;
+    party = createTogether({
+      root, net, sound, first: FIRST, mix: between, ahead: onward, unit: (n) => fmt(n),
+      onPrepare({ seed }) {
+        road = seed;
+        started = false;
+        cam = null;
+        camId = null;
+        clock = 0;
+        was = [];
+        seen.clear();
+        fresh(seed);
+        show('');
+        root.querySelector('.nd-keys').hidden = !touch;
+      },
+      onGo(late) {
+        started = true;
+        acc = Math.min(late, 0.25);
+        banner = 1.6;
+      },
+      onWatch() { root.querySelector('.nd-keys').hidden = true; },
+      onLost() { run.s.dead = true; },
+    });
+    party.road = () => createRun({ seed: road, on: (e) => { if (e === 'zone') view.newZone(); else if (e === 'smash') { view.shake(4); view.burst(cam.s, '#f43f5e', 16, 10); } } });
+  }
+  /** Tells the others about this tick. Everything that changes the way is sent exactly. */
+  function tell() {
+    const { s } = run;
+    clock += DT;
+    const now = [s.lane, s.dash > 0, s.boost > 0, s.shield, Math.sign(s.boost - (was[5] ?? 0)) > 0];
+    const key = now.some((v, i) => v !== was[i]);
+    was = [...now, s.boost];
+    party.record(clock, sampleOf(s), s.score, key);
+  }
+  function others(dt, live, skip = null) {
+    return party.ghosts(live).filter((g) => g.id !== skip).map((g) => {
+      const side = (((g.slot * 5) % 7) - 3) * 8; // side by side while they are in the same place
+      const old = seen.get(g.id);
+      const know = { tau: g.s.tau, x: g.s.x, bank: g.s.bank };
+      const o = old && live && !g.dead && Math.abs(old.tau - know.tau) < 1.5 ? old : know;
+      if (o !== know) {
+        // news about the others arrive late: run on and make up the difference softly
+        o.tau += dt * (g.s.dash > 0 || g.s.boost > 0 ? 1.4 : 1);
+        o.tau += (know.tau - o.tau) * Math.min(1, dt * 7);
+        o.x += (know.x - o.x) * Math.min(1, dt * 24);
+        o.bank += (know.bank - o.bank) * Math.min(1, dt * 14);
+      }
+      seen.set(g.id, o);
+      return { id: g.id, pos: posAt(Math.max(0, o.tau)), x: o.x + side, bank: o.bank, color: g.color, alpha: g.alpha, fast: g.s.dash > 0 || g.s.boost > 0, shield: g.s.shield, dead: g.dead, gone: g.gone };
+    });
+  }
+  function names(list) {
+    const { w, h } = stage;
+    const far = (d) => `${fmt(Math.abs(d) * 0.078)} m`;
+    party.labels(list.map((m) => {
+      if (m.out === 'behind') return { id: m.id, x: m.x, y: h - (touch && party.phase !== 'watch' ? 124 : party.phase === 'watch' ? 92 : 20), edge: 180, far: -m.d, text: far(m.d) };
+      if (m.out === 'ahead') return { id: m.id, x: w / 2, y: m.y - 16, edge: 0, far: m.d, text: far(m.d) };
+      return { id: m.id, x: m.x, y: m.d > 800 ? Math.min(m.y, view.v.sky - 12) : m.y, alpha: m.alpha, text: Math.abs(m.d) > 260 ? far(m.d) : '' };
+    }));
+  }
+  /** Watching: the camera sits behind the craft of somebody who is still in. */
+  function watch(dt) {
+    const g = party.watched();
+    if (!g) return false;
+    if (!cam || camId !== g.id || posAt(g.s.tau) < cam.s.pos - 60) {
+      cam = party.road();
+      camId = g.id;
+      view.reset();
+    }
+    cam.follow(g.s);
+    cam.s.dead = g.dead;
+    view.draw(cam.s, 1, paused ? 0 : dt, { running: !g.dead && !paused, banner: 0, hud: true, watch: g.color, others: others(dt, false, g.id) });
+    names(view.v.marks);
+    return true;
+  }
+
   function frame(dt) {
     const s = run?.s;
     if (!s) return;
+    const phase = party?.tick();
+    if ((phase === 'watch' || (phase === 'end' && cam)) && watch(dt)) return;
     if (started && !paused) {
       acc += dt;
       while (acc >= DT) {
         run.step();
+        if (party && !s.dead) tell();
         acc -= DT;
       }
       banner = Math.max(0, banner - dt);
@@ -141,7 +231,8 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
       if (score !== shown) onScore((shown = score));
     }
     const live = started && !paused;
-    view.draw(s, live ? acc / DT : 1, paused ? 0 : dt, { running: live && !s.dead, banner, hud: started });
+    view.draw(s, live ? acc / DT : 1, paused ? 0 : dt, { running: live && !s.dead, banner, hud: started, others: party && others(paused ? 0 : dt, true) });
+    if (party) names(view.v.marks);
     const charge = Math.round((1 - s.cool / 1.85) * 40) / 40;
     if (touch && charge !== ready) { ready = charge; bar.style.transform = `scaleX(${Math.max(0, charge)})`; }
   }
@@ -156,10 +247,11 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
 
   const live = () => started && !paused && !run.s.dead;
   function shift(dir) {
-    if (live() && run.shift(dir)) sound.click();
+    if (party && !live() && party.switchTo(dir)) { sound.click(); return; }
+    if (live() && run.shift(dir)) { sound.click(); party?.input(); }
   }
   function dash() {
-    if (live()) run.dash();
+    if (live() && run.dash()) party?.input();
   }
   const onKey = (e) => {
     if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -169,6 +261,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
     if ((k === ' ' || k === 'enter') && e.target.closest?.('button, a, input')) return;
     e.preventDefault();
     if (e.repeat) return;
+    if (party?.phase === 'end') { if (act === 'dash' || act === 'enter') party.next(); return; }
     if (!screen.hidden) { if (k === ' ' || k === 'enter') go(); return; }
     if (act === 'left') shift(-1);
     else if (act === 'right') shift(1);
@@ -176,6 +269,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
   };
   const onDown = (e) => {
     e.preventDefault();
+    if (party?.phase === 'watch') { party.switchTo(1); return; }
     if (!live() || (e.pointerType === 'mouse' && e.button !== 0)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, at: performance.now(), swiped: false });
   };
@@ -219,8 +313,7 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
   stage.fit();
   fresh();
   stage.ready = true;
-  if (net) begin();
-  else showStart();
+  if (!net) showStart();
   raf = requestAnimationFrame(loop);
 
   return {
@@ -228,10 +321,12 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
     setPaused(value) {
       paused = Boolean(value);
       last = 0;
+      party?.setPaused(paused);
       release();
     },
     destroy() {
       cancelAnimationFrame(raf);
+      party?.destroy();
       stage.destroy();
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
@@ -241,6 +336,6 @@ export function mountNeonDrift(container, { onScore, getBest, sound, net }) {
       root.remove();
       run = null;
     },
-    debug: { get run() { return run; }, view },
+    debug: { get run() { return run; }, view, get party() { return party; }, get cam() { return cam; } },
   };
 }

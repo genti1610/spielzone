@@ -264,6 +264,64 @@ export function step(s) {
   if (x >= course.goal) { s.dead = 'ziel'; emit(s, 'goal', {}); }
 }
 
+/* ---- The runners of the others: [time in ms, x, then y, vy, g, ground, acceleration of the runner and of the twin] ---- */
+
+const NOBODY = [0, 0, 0, 0, 0];
+const round = (v, n) => Math.round(v * n) / n;
+const pull = (s, p) => {
+  const k = s.zone === 'leicht' ? 0.3 : s.zone === 'schwer' ? 2 : 1;
+  const cap = s.zone === 'leicht' ? 6.5 : R.VMAX * (s.zone === 'schwer' ? 1.3 : 1);
+  return p.ground || Math.abs(p.vy) >= cap ? 0 : round(p.g * R.G * k, 10);
+};
+export const sampleOf = (s) => [round(s.x, 100), ...[s.a, s.b].flatMap((p) => (p ? [round(p.y, 1000), round(p.vy, 100), p.g, p.ground ? 1 : 0, pull(s, p)] : NOBODY))];
+export const FIRST = [1.5, 1 + R.h / 2, 0, -1, 1, 0, ...NOBODY];
+function bodyBetween(a, b, k, s) {
+  const [y, vy, g, ground, acc] = a;
+  if (!g) return null;
+  const o = { y, vy, g, ground: Boolean(ground) };
+  if (o.ground) {
+    // a moving floor carries; a turn starts from the floor
+    if (b[3] && Math.abs(b[0] - y) < 2) o.y += (b[0] - y) * k;
+    return o;
+  }
+  o.y += vy * s + (acc / 2) * s * s;
+  o.vy += acc * s;
+  if (b[3] && b[2] === g) o.y = g < 0 ? Math.max(o.y, b[0]) : Math.min(o.y, b[0]);
+  return o;
+}
+/** State between two samples. Every turn, landing and change of the fall is a sample, so the way between them is a plain parabola. */
+export function between(p, q, k, ms) {
+  const s = (k * ms) / 1000;
+  return { x: p[1] + (q[1] - p[1]) * k, a: bodyBetween(p.slice(2, 7), q.slice(2, 7), k, s), b: bodyBetween(p.slice(7), q.slice(7), k, s) };
+}
+/** Pace of the endless course at a place, without zones. */
+export const paceAt = (x) => Math.min(ENDLESS_MAX, 7.2 + x * 0.0045);
+
+/** Shows somebody else's run on this course, for watching. Only ever forwards. */
+export function follow(s, o) {
+  const { course } = s;
+  const before = s.a;
+  const twin = s.b;
+  Object.assign(s, { x: o.x, a: { ...o.a }, b: o.b && { ...o.b } });
+  course.v = paceAt(s.x);
+  const part = partAt(course, s.x);
+  if (s.swPart !== part.i) { s.swPart = part.i; s.sw = 0; }
+  s.zone = null;
+  for (const [a, b, k] of part.z) if (s.x >= part.x0 + a && s.x < part.x0 + b) s.zone = k;
+  if (before.g !== s.a.g) emit(s, 'flip', { how: 'boden', y: s.a.y, g: s.a.g });
+  else if (s.a.ground && !before.ground) emit(s, 'land', { y: s.a.y, g: s.a.g });
+  if (s.b && !twin) emit(s, 'twin', {});
+  if (!s.b && twin) emit(s, 'twinOff', {});
+  for (const m of part.marks) {
+    if (Math.abs(m.x - s.x) > 0.62 || s.used.has(m.id) || !'oSOs'.includes(m.k)) continue;
+    const hit = (p) => p && (m.k === 's' ? p.ground && Math.abs(m.x - s.x) < 0.5 && Math.abs(m.y - p.y) < 0.62 : Math.abs(m.y - p.y) < 1.05);
+    if (!hit(s.a) && !hit(s.b)) continue;
+    s.used = new Set(s.used).add(m.id);
+    if (m.k === 's') s.sw += 1;
+    emit(s, m.k === 's' ? 'schalter' : m.k === 'O' ? 'ring' : 'coin', { m });
+  }
+}
+
 /* ---- Solver: is there a way through, and how exactly must one tap? ----
    Breadth first over the time. A tap may come up to `slack` ticks late; the plan only counts when every
    delay survives. Returns { ok, x, taps } with the tick of each tap. */

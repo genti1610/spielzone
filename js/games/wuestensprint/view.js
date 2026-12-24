@@ -82,6 +82,8 @@ const SHAPES = (() => {
   };
 })();
 
+const CLOTH = '#39c6b4';
+
 /* ---- The runner ---- */
 // One turn of a leg: [share of the turn, foot x, foot y, angle of the foot], foot relative to the hip on the ground
 const GAIT = [[0, 0.4, 0.02, 0.3], [0.17, -0.02, 0, 0], [0.34, -0.46, 0.05, -0.65], [0.48, -0.66, 0.42, -1.5], [0.62, -0.32, 0.6, -1.25], [0.78, 0.26, 0.46, -0.3], [0.91, 0.5, 0.2, 0.35]];
@@ -117,12 +119,20 @@ function bone(g, x0, y0, r0, x1, y1, r1) {
   g.fill();
 }
 
-export function createView(host) {
+/** together: others run along, so the runner stands further to the right and leaves them room behind. */
+export function createView(host, together = false) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;max-width:none;max-height:none;border-radius:0;touch-action:none';
   host.appendChild(canvas);
-  const g = canvas.getContext('2d', { alpha: false });
+  const screen = canvas.getContext('2d', { alpha: false });
+  let g = screen; // a ghost is drawn on a sheet of its own first
+  let sheet = null;
+  let left = 0;
+  let top = 0;
+  let scarf = CLOTH;
+  const crowd = new Map(); // id -> how the ghost moves
+  const marks = [];
   let W = 1;
   let H = 1;
   let dpr = 1;
@@ -151,7 +161,7 @@ export function createView(host) {
     canvas.height = Math.round(H * dpr);
     base = clamp(W / H, 0, 2.2) * 6.4 + 12.2;
     const upright = W < H;
-    at = upright ? 0.13 : 0.17;
+    at = together ? (upright ? 0.25 : 0.3) : upright ? 0.13 : 0.17;
     gy = H * (upright ? 0.73 : H < 480 ? 0.8 : 0.79);
     u = Math.max(H * (upright ? 0.075 : 0.1), 34);
   }
@@ -511,7 +521,7 @@ export function createView(host) {
     g.beginPath();
     g.ellipse(cx + 0.012, cy, 0.112, 0.135, -0.15, 0, TAU);
     g.fill();
-    g.fillStyle = CLOTH;
+    g.fillStyle = scarf;
     g.beginPath();
     g.moveTo(cx + 0.13, cy + 0.045);
     g.bezierCurveTo(cx + 0.11, cy + 0.19, cx - 0.12, cy + 0.2, cx - 0.145, cy + 0.03);
@@ -529,7 +539,6 @@ export function createView(host) {
     g.restore();
   }
 
-  const CLOTH = '#39c6b4';
   /** The loose end of the cloth: a chain in world metres that follows the neck. */
   function ribbon(run, p, px, py, cam, idle, dt, f, turn) {
     const n = 9;
@@ -574,7 +583,7 @@ export function createView(host) {
       }
     }
     g.save();
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
     const pts = cloth.map((c) => [sx(c.x, cam), gy - c.y * s]);
     const width = (i) => s * lerp(0.075, 0.03, i / (n - 1)) * (i === 0 ? 0.7 : 1);
     const side = (i, dir) => {
@@ -583,7 +592,7 @@ export function createView(host) {
       const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       return [pts[i][0] - ((b[1] - a[1]) / d) * width(i) * dir, pts[i][1] + ((b[0] - a[0]) / d) * width(i) * dir];
     };
-    g.fillStyle = CLOTH;
+    g.fillStyle = scarf;
     g.beginPath();
     const path = [...pts.map((_, i) => side(i, 1)), ...pts.map((_, i) => side(n - 1 - i, -1))];
     g.moveTo(...path[0]);
@@ -591,6 +600,46 @@ export function createView(host) {
     g.closePath();
     g.fill();
     g.restore();
+  }
+
+  /**
+   * The runner of somebody else: { id, run, color, alpha }. Own steps, own cloth. First on a sheet, then as a whole
+   * half transparent on the picture, before the rocks, so that it never hides one.
+   */
+  function ghost(q, cam, t, idle, dt) {
+    const { run } = q;
+    const x = sx(run.x, cam);
+    if (x < -2 * s || x > W + 2 * s || q.alpha <= 0) return;
+    let c = crowd.get(q.id);
+    if (!c) crowd.set(q.id, (c = { phase: Math.random(), cloth: [], clothOf: null, fall: 0, squash: 0, ground: true }));
+    if (!sheet) sheet = document.createElement('canvas').getContext('2d');
+    const w = Math.ceil(4.4 * s * dpr);
+    const h = Math.ceil(3.4 * s * dpr);
+    if (sheet.canvas.width < w || sheet.canvas.height < h) { sheet.canvas.width = w; sheet.canvas.height = h; }
+    const own = { phase, cloth, clothOf, fall, squash };
+    if (run.ground && !c.ground) c.squash = 1;
+    c.ground = run.ground;
+    ({ phase, cloth, clothOf, fall, squash } = c);
+    squash = Math.max(0, squash - dt * 6);
+    if (!run.dead) fall = 0;
+    g = sheet;
+    scarf = q.color;
+    left = Math.floor(x - 2.6 * s);
+    top = Math.floor(gy - run.y * s - 2.7 * s);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, sheet.canvas.width, sheet.canvas.height);
+    g.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
+    const color = rgb(q.color);
+    const tone = (k) => color.map((v, i) => lerp(t.ink[i], v, k));
+    runner(run, run.x, run.y, cam, { ink: tone(0.86), face: tone(0.58), rim: [255, 255, 255] }, idle, dt);
+    Object.assign(c, { phase, cloth, clothOf, fall, squash });
+    ({ phase, cloth, clothOf, fall, squash } = own);
+    g = screen;
+    g.globalAlpha = 0.68 * q.alpha;
+    g.drawImage(sheet.canvas, 0, 0, w, h, left, top, w / dpr, h / dpr);
+    g.globalAlpha = 1;
+    left = top = 0;
+    scarf = CLOTH;
   }
 
   /* ---- Dust and wind ---- */
@@ -606,7 +655,7 @@ export function createView(host) {
   }
 
   /** px, py: smooth place of the runner. */
-  function draw(run, px, py, dt, { idle = false, best = 0, label = '' } = {}) {
+  function draw(run, px, py, dt, { idle = false, best = 0, label = '', ghosts = null, cloth: color = CLOTH } = {}) {
     time += dt;
     squash = Math.max(0, squash - dt * 6);
     shake = Math.max(0, shake - dt * 3.2);
@@ -647,12 +696,19 @@ export function createView(host) {
       g.stroke();
     }
     if (best > 20) mark(best, cam, t, label);
+    marks.length = 0;
+    for (const q of ghosts || []) {
+      ghost(q, cam, t, idle, dt);
+      marks.push({ id: q.id, x: sx(q.run.x, cam), y: gy - (q.run.y + 1.95) * s, alpha: q.alpha });
+    }
     for (const o of run.course.list) {
       if (o.x > cam + wide * 1.5) break;
       if (KINDS[o.k].fly) glider(o, px, cam, t);
       else if (o.x > cam - 4 && o.x < cam + wide + 1) rock(o, cam, t);
     }
+    scarf = color;
     runner(run, px, py, cam, t, idle, dt);
+    scarf = CLOTH;
     if (!idle && run.ground && !run.dead) {
       const side = Math.floor(phase * 2);
       if (side !== stepSide) { stepSide = side; dust(px, 0, 2, 1.6); }
@@ -671,9 +727,11 @@ export function createView(host) {
   }
 
   return {
-    canvas, draw, event, resize,
+    canvas, draw, event, resize, marks,
+    /** Metres one sees behind the runner. */
+    get behind() { return (W / s) * at; },
     /** Weak devices draw fewer pixels. */
     lower() { if (quality > 0.6) { quality *= 0.8; resize(); } },
-    reset() { bits = []; clothOf = null; fall = 0; shake = 0; },
+    reset() { bits = []; clothOf = null; fall = 0; shake = 0; crowd.clear(); },
   };
 }

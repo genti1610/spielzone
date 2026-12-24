@@ -12,6 +12,7 @@ export const ZONE = 15; // seconds of normal driving per zone
 const RAMP = 3; // a new zone speeds up within this time
 export const BOOST = 1.45;
 export const DASH = 0.38;
+const FAST = { dash: 1.48, boost: 1.38 };
 export const COOL = 1.85;
 const GRACE = 0.3; // blocks stay harmless this long after a boost or dash
 const NOSE = 40;
@@ -236,7 +237,7 @@ export function createRun({ seed, on = () => {} }) {
     s.cool = Math.max(0, s.cool - DT);
     s.boost = Math.max(0, s.boost - DT);
     s.ram = s.dash > 0 || s.boost > 0 ? GRACE : Math.max(0, s.ram - DT);
-    s.mult = (s.dash > 0 ? 1.48 : 1) * (s.boost > 0 ? 1.38 : 1);
+    s.mult = (s.dash > 0 ? FAST.dash : 1) * (s.boost > 0 ? FAST.boost : 1);
     s.tau += DT * s.mult;
     s.pos = posAt(s.tau);
     s.speed = speedAt(s.tau) * s.mult;
@@ -248,10 +249,7 @@ export function createRun({ seed, on = () => {} }) {
     s.x += want * Math.min(1, DT * RATE);
     s.bank += (clamp((want / LANE) * 0.52, -0.44, 0.44) - s.bank) * Math.min(1, DT * 15);
 
-    if (laid < s.pos + FAR) {
-      laid = s.pos + FAR + 1500;
-      s.items.push(...course.until(laid).sort((a, b) => a.s - b.s));
-    }
+    lay();
     for (const it of s.items) {
       const ahead = it.s - s.pos;
       if (ahead > NOSE) { if (ahead > 2000) break; continue; }
@@ -264,8 +262,62 @@ export function createRun({ seed, on = () => {} }) {
       touch(it, it.s - s.ppos <= NOSE && Math.abs(lane - s.px) >= reach);
       if (s.dead) break;
     }
+  }
+
+  /** Lays the road ahead and forgets what is behind. */
+  function lay() {
+    if (laid < s.pos + FAR) {
+      laid = s.pos + FAR + 1500;
+      s.items.push(...course.until(laid).sort((a, b) => a.s - b.s));
+    }
     if (s.items.length && s.items[0].s + s.items[0].depth < s.pos - 200) s.items = s.items.filter((it) => it.s + it.depth > s.pos - 160);
   }
 
-  return { s, step, shift, dash };
+  /** Shows somebody else's glider on this road, for watching: o from between() or onward(). Only ever forwards. */
+  function follow(o) {
+    s.tau = o.tau;
+    s.pos = s.ppos = posAt(o.tau);
+    s.x = s.px = o.x;
+    s.bank = s.pbank = o.bank;
+    s.lane = o.lane;
+    s.dash = o.dash;
+    s.boost = o.boost;
+    s.shield = o.shield;
+    s.ram = o.dash > 0 || o.boost > 0 ? GRACE : 0;
+    s.speed = speedAt(o.tau) * (o.dash > 0 ? FAST.dash : 1) * (o.boost > 0 ? FAST.boost : 1);
+    const zone = zoneOf(o.tau);
+    if (zone !== s.zone) { s.zone = zone; on('zone', zone); }
+    lay();
+    for (const it of s.items) {
+      const ahead = it.s - s.pos;
+      if (ahead > NOSE) break;
+      if (it.gone || it.kind === 'pad' || ahead + it.depth < -TAIL || Math.abs(it.lane * LANE - s.x) >= HIT) continue;
+      // what the glider took or rammed is gone; walls only disappear while it can ram
+      if (it.kind === 'coin' || it.kind === 'shield') it.gone = true;
+      else if (s.ram > 0) { it.gone = true; on('smash', it); }
+    }
+  }
+
+  return { s, step, shift, dash, follow };
+}
+
+/* ---- The gliders of the others: [time, tau, x, lane, dash, boost, shield] ---- */
+
+export const FIRST = [0, 0, 0, 0, 0, 0];
+export const sampleOf = (s) => [Math.round(s.tau * 1000) / 1000, Math.round(s.x), s.lane, Math.round(s.dash * 1000), Math.round(s.boost * 1000), s.shield ? 1 : 0];
+/** State some ms after a sample if nobody touches the controls. */
+export function onward(a, ms) {
+  const [, tau, x, lane, dash, boost, shield] = a;
+  const d = Math.min(ms, dash);
+  const b = Math.min(ms, boost);
+  const both = Math.min(d, b);
+  const extra = (d - both) * (FAST.dash - 1) + (b - both) * (FAST.boost - 1) + both * (FAST.dash * FAST.boost - 1);
+  const want = (lane * LANE - x) * (1 - DT * RATE) ** (ms / 1000 / DT);
+  return { tau: tau + (ms + extra) / 1000, x: lane * LANE - want, lane, bank: clamp((want / LANE) * 0.42, -0.4, 0.4), dash: (dash - d) / 1000, boost: (boost - b) / 1000, shield: Boolean(shield) };
+}
+/** State between two samples. */
+export function between(a, b, k, ms) {
+  const o = onward(a, k * ms);
+  o.tau = a[1] + (b[1] - a[1]) * k;
+  return o;
 }
