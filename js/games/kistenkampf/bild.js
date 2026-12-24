@@ -101,6 +101,11 @@ const FS_DECAL = `#version 300 es
 ${LIGHT}
 in vec2 vP; in vec3 vPos; in vec3 vN; in vec3 vSun; flat in vec4 vC; flat in float vSeed; out vec4 o;
 void main(){ float r=length(vP);
+  if(vSeed<-1.5){ // ring on the ground, filled clockwise: -2 empty, -3 full
+    float f=fwidth(r)+.002; float band=smoothstep(.80-f,.80,r)*(1.-smoothstep(1.-f,1.,r)); if(r>1.) discard;
+    float at=fract(atan(vP.x,-vP.y)/6.2831853+1.); float on=step(at,-vSeed-2.);
+    float inner=.22*smoothstep(.1,.8,r)*step(r,.8)*step(2.999,-vSeed);
+    o=vec4(mix(vec3(.25,.15,.1),vC.rgb,on),max(band*mix(.42,1.,on),inner)*vC.a); return; }
   if(vSeed<0.){ float a=smoothstep(1.,.35,r)*vC.a; o=vec4(vC.rgb,a); return; }
   float a=atan(vP.y,vP.x); float rim=.50+.13*sin(a*3.+vSeed)+.10*sin(a*7.+vSeed*2.3)+.08*sin(a*11.-vSeed*1.7);
   float d=r-rim;
@@ -109,6 +114,24 @@ void main(){ float r=length(vP);
   vec3 n=vN; float ridge=smoothstep(-.13,-.02,d); vec3 c=lit(vC.rgb*(1.-.12*ridge),n,vPos,vSun,.35);
   c+=.16*smoothstep(.10,.0,length(vP-vec2(-.14,.16)))*(1.-ridge);
   o=vec4(c,al*vC.a); }`;
+
+// Light without surface: 0 column, 1 soft glow, 2 bubble. Always turned to the camera.
+const VS_GLOW = `#version 300 es
+precision highp float; uniform mat4 uVP; uniform vec3 uCam; uniform vec3 uRight; uniform vec3 uUp;
+layout(location=0) in vec2 aP; layout(location=1) in vec4 iP; layout(location=2) in vec4 iC; layout(location=3) in vec4 iK;
+out vec2 vP; out float vD; flat out vec4 vC; flat out vec2 vK;
+void main(){ vP=aP; vK=iK.xy; vec3 w; vec3 d=uCam-iP.xyz;
+  if(iK.x<.5){ vec2 s=normalize(vec2(d.z,-d.x)+1e-5); w=iP.xyz+vec3(s.x,0.,s.y)*aP.x*iP.w*clamp(length(d.xz)/13.,1.,2.4)+vec3(0.,(aP.y*.5+.5)*iK.y,0.); vD=length(d.xz); }
+  else { w=iP.xyz+uRight*aP.x*iP.w+uUp*aP.y*iK.y; vD=length(d); }
+  vC=iC; gl_Position=uVP*vec4(w,1.); }`;
+const FS_GLOW = `#version 300 es
+precision highp float; in vec2 vP; in float vD; flat in vec4 vC; flat in vec2 vK; uniform float uTime; out vec4 o;
+void main(){ float a; vec3 c=vC.rgb; float r=length(vP);
+  if(vK.x<.5){ float x=abs(vP.x), y=vP.y*.5+.5; float core=exp(-x*x*26.); a=min(1.,core*1.05+.5*(1.-smoothstep(.2,1.,x)))*pow(1.-y,.8)*smoothstep(0.,.02,y);
+    a*=.86+.14*sin(y*vK.y*4.-uTime*4.); c=mix(c,vec3(1.,.98,.92),core*.34); a*=smoothstep(.7,3.2,vD); }
+  else if(vK.x<1.5){ a=pow(max(0.,1.-r),1.5)*smoothstep(.5,1.6,vD); }
+  else { a=smoothstep(.62,.94,r)*(1.-smoothstep(.94,1.,r))+.12*step(r,.94); }
+  o=vec4(c,a*vC.a); }`;
 
 const VS_SKY = `#version 300 es
 precision highp float; layout(location=0) in vec2 aP; uniform mat3 uRay; out vec3 vR;
@@ -176,6 +199,8 @@ const MESH = {
 const KINDS = Object.keys(MESH);
 const CAP = 900;
 const SPLATS = 260;
+const ROUNDS = 96;
+const GLOWS = 64;
 
 export function createView(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -196,13 +221,17 @@ export function createView(canvas) {
   const ray = new Float32Array(9);
   const cam = { x: 0, y: 0, z: 0 };
   const splats = new Float32Array(SPLATS * 12);
-  const rounds = new Float32Array(48 * 12);
+  const rounds = new Float32Array(ROUNDS * 12);
+  const glows = new Float32Array(GLOWS * 12);
+  let glowCount = 0;
+  let glowQuad = null;
+  let ghostCol = null;
   let splatAt = 0;
   let splatCount = 0;
   let splatDirty = false;
   let roundCount = 0;
-  // instance lists: world first, then the weapon in the hand
-  const lists = [0, 1].map(() => Object.fromEntries(KINDS.map((k) => [k, { data: new Float32Array(CAP * 16), n: 0 }])));
+  // instance lists: world, the weapon in the hand, figures seen through walls
+  const lists = [0, 1, 2].map(() => Object.fromEntries(KINDS.map((k) => [k, { data: new Float32Array(CAP * 16), n: 0 }])));
   let list = lists[0];
 
   function compile(vs, fs) {
@@ -238,7 +267,7 @@ export function createView(canvas) {
   function init() {
     prog = {
       world: compile(VS_WORLD, FS_SOLID), inst: compile(VS_INST, FS_SOLID), decal: compile(VS_DECAL, FS_DECAL),
-      sky: compile(VS_SKY, FS_SKY), depth: compile(VS_DEPTH, FS_DEPTH),
+      glow: compile(VS_GLOW, FS_GLOW), sky: compile(VS_SKY, FS_SKY), depth: compile(VS_DEPTH, FS_DEPTH),
     };
     meshes = {};
     for (const k of KINDS) {
@@ -271,7 +300,8 @@ export function createView(canvas) {
       return { vao, ib };
     };
     const q = [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1];
-    decal = { splat: quad(q, SPLATS * 48), round: quad(q, 48 * 48) };
+    decal = { splat: quad(q, SPLATS * 48), round: quad(q, ROUNDS * 48) };
+    glowQuad = quad(q, GLOWS * 48);
     sky = quad([-1, -1, 3, -1, -1, 3]);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
@@ -378,6 +408,7 @@ export function createView(canvas) {
     root[3] = x; root[7] = y; root[11] = z;
   }
   function part(kind, x, y, z, w, h, d, col, mat = 0, rx = 0, ry = 0, rz = 0) {
+    if (ghostCol) { col = ghostCol; mat = 4; }
     const l = list[kind];
     if (l.n >= CAP) return;
     const o = l.data;
@@ -410,8 +441,19 @@ export function createView(canvas) {
     splatDirty = true;
   }
   function round(x, y, z, size, alpha = 0.34) {
-    if (roundCount >= 48) return;
+    if (roundCount >= ROUNDS) return;
     rounds.set([x, y, z, size, 0, 1, 0, -1, 0.22, 0.12, 0.1, alpha], roundCount++ * 12);
+  }
+
+  /** Coloured ring on the ground; `full` 0..1 fills it like a clock. */
+  function ring(x, y, z, size, col, full, alpha) {
+    if (roundCount >= ROUNDS) return;
+    rounds.set([x, y, z, size, 0, 1, 0, -2 - Math.max(0, Math.min(1, full)), col[0], col[1], col[2], alpha], roundCount++ * 12);
+  }
+  /** Light: type 0 column (y is its foot), 1 soft glow, 2 bubble (y is the centre). */
+  function glow(type, x, y, z, w, h, col, alpha) {
+    if (glowCount >= GLOWS) return;
+    glows.set([x, y, z, w, col[0], col[1], col[2], alpha, type, h, 0, 0], glowCount++ * 12);
   }
 
   function lens(out, fov, aspect, near, far, v) {
@@ -452,9 +494,12 @@ export function createView(canvas) {
   function begin() {
     for (const l of lists) for (const k of KINDS) l[k].n = 0;
     list = lists[0];
-    roundCount = 0;
+    roundCount = glowCount = 0;
+    ghostCol = null;
   }
   const hand = () => { list = lists[1]; };
+  /** Everything drawn until ghost(null) shows only where a wall hides it, in one colour. */
+  const ghost = (col) => { ghostCol = col; list = lists[col ? 2 : 0]; };
 
   function use(p, time, m, isView) {
     gl.useProgram(p.p);
@@ -493,12 +538,25 @@ export function createView(canvas) {
     gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    const drawWorld = () => {
+      use(prog.world, time, vp, false);
+      gl.uniform1f(prog.world.loc.uStatic, 1);
+      gl.bindVertexArray(worldVao);
+      gl.drawArrays(gl.TRIANGLES, 0, worldCount);
+    };
+    const hidden = KINDS.some((k) => lists[2][k].n);
+    if (hidden) { // walls first, then what is behind them, then everything in the open on top
+      drawWorld();
+      gl.depthFunc(gl.GREATER);
+      gl.depthMask(false);
+      use(prog.inst, time, vp, false);
+      drawList(lists[2]);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+    }
     use(prog.inst, time, vp, false);
     drawList(lists[0]);
-    use(prog.world, time, vp, false);
-    gl.uniform1f(prog.world.loc.uStatic, 1);
-    gl.bindVertexArray(worldVao);
-    gl.drawArrays(gl.TRIANGLES, 0, worldCount);
+    if (!hidden) drawWorld();
 
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -527,6 +585,15 @@ export function createView(canvas) {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, rounds, 0, roundCount * 12);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, roundCount);
     }
+    if (glowCount) {
+      use(prog.glow, time, vp, false);
+      gl.uniform3f(prog.glow.loc.uRight, view[0], view[4], view[8]);
+      gl.uniform3f(prog.glow.loc.uUp, view[1], view[5], view[9]);
+      gl.bindVertexArray(glowQuad.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glowQuad.ib);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, glows, 0, glowCount * 12);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, glowCount);
+    }
     gl.enable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
     gl.depthMask(true);
@@ -552,7 +619,7 @@ export function createView(canvas) {
 
   init();
   return {
-    gl, setWorld, look, begin, hand, frame, part, beam, splat, round, draw, project,
+    gl, setWorld, look, begin, hand, ghost, frame, part, beam, splat, round, ring, glow, draw, project,
     clearSplats: () => { splatCount = splatAt = 0; },
     onLost: () => { lost = true; },
     onRestored: () => { lost = false; worldBuf = worldVao = shadowTex = null; init(); },

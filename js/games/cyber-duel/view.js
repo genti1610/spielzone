@@ -1,13 +1,13 @@
 // Cyber Duel picture: the original table in perspective, upright from above on phones held upright.
 // The table itself is drawn once per size and copied; only paddles, puck, light and numbers are drawn per frame.
 import { DISPLAY, SANS, bevel, clamp, glow, sphere } from '../prism/kit.js';
-import { PAD_X, R, TH, THICK, TW, WIN } from './rules.js';
+import { GATE, PAD_X, R, TH, THICK, TW, WIN } from './rules.js';
 
 const TEAL = '94, 234, 212';
 const VIOLET = '167, 139, 250';
 const RGB = [TEAL, VIOLET];
-const TOP = 0.84;
-const BOT = 1.02;
+const FAR = 0.93; // width of the far edge, the near one is 1: a steep camera leaves the whole height to the table
+const RAIL = 8; // frame in front of and beside the table in pixels
 const GATES = { wide: ['#5eead4', '↔', '94, 234, 212'], multi: ['#fbbf24', '×2', '251, 191, 36'], power: ['#fb923c', '⚡', '251, 146, 60'] };
 
 export function createView(stage, quiet) {
@@ -25,20 +25,21 @@ export function createView(stage, quiet) {
     const { w, h } = stage;
     v.portrait = h > w * 1.15;
     if (v.portrait) {
-      const m = Math.max(12, w * 0.034);
+      const m = 14;
       L = { x: m, y: m, w: w - m * 2, h: h - m * 2, u: (h - m * 2) / TW, v: (w - m * 2) / TH };
-      L.s = Math.sqrt(L.u * L.v);
     } else {
-      const short = h < 430;
-      const top = short ? 34 : Math.max(62, h * 0.105);
-      const lip = short ? 11 : 26;
-      const bottom = h - lip - (short ? 10 : 46);
-      const need = (TW + 40) * BOT;
-      // wide stages stretch the table a little instead of leaving half the screen empty
-      const s = Math.min((w - (short ? 28 : 36)) / need, ((bottom - top) / 310) * 1.24);
-      L = { cx: w / 2, top, bottom, s, lip, wall: 12 * Math.min(s, 1.4) };
-      if ((bottom - top) / 310 > s * 1.12) { const free = bottom - top - 310 * s * 1.12; L.top += free / 2; L.bottom -= free / 2; }
+      // The table takes the whole area and stretches with it. Only extreme shapes keep a margin.
+      const lip = h < 430 ? 6 : 12;
+      const wall = 14 * Math.min(1.3, h / 560);
+      let top = wall + 8;
+      let bottom = h - lip - RAIL - 4;
+      let u = (w - RAIL * 2 - 8) / TW;
+      let q = (bottom - top) / TH;
+      if (u > q * 1.75) u = q * 1.75;
+      if (q > u * 1.3) { const free = bottom - top - u * 1.3 * TH; top += free / 2; bottom -= free / 2; q = u * 1.3; }
+      L = { cx: w / 2, top, bottom, lip, wall, u, v: q };
     }
+    L.s = Math.sqrt(L.u * L.v);
     v.k = L.s;
     stale = true;
   }
@@ -50,9 +51,9 @@ export function createView(stage, quiet) {
       return { x: L.x + (v.flip ? TH - y : y) * L.v, y: sy - z * 0.45 * L.s, s: L.s };
     }
     const t = y / TH;
-    const p = t / (1.14 - 0.14 * t);
-    const s = L.s * (TOP + (BOT - TOP) * p);
-    return { x: L.cx + (x - TW / 2) * s, y: L.top + (L.bottom - L.top) * p - z * s, s };
+    const p = (t * FAR) / (1 - (1 - FAR) * t);
+    const k = FAR + (1 - FAR) * p;
+    return { x: L.cx + (x - TW / 2) * L.u * k, y: L.top + (L.bottom - L.top) * p - z * L.s * k, s: L.s * k };
   }
   /** Screen point to the position across the table. */
   function across(px, py) {
@@ -61,7 +62,7 @@ export function createView(stage, quiet) {
       return v.flip ? TH - y : y;
     }
     const p = clamp((py - L.top) / (L.bottom - L.top), 0, 1);
-    return clamp(((1.14 * p) / (1 + 0.14 * p)) * TH, 0, TH);
+    return clamp((p / (FAR + (1 - FAR) * p)) * TH, 0, TH);
   }
 
   function quad(g, points, fill, stroke) {
@@ -91,19 +92,21 @@ export function createView(stage, quiet) {
     if (v.portrait) {
       g.fillStyle = '#232c40';
       g.beginPath();
-      g.roundRect(L.x - 8, L.y - 8, L.w + 16, L.h + 16, 14);
+      g.roundRect(L.x - RAIL, L.y - RAIL, L.w + RAIL * 2, L.h + RAIL * 2, 13);
       g.fill();
       g.strokeStyle = 'rgba(255,255,255,0.16)';
       g.stroke();
       g.fillStyle = floor(0, L.y, 0, L.y + L.h);
       g.fillRect(L.x, L.y, L.w, L.h);
     } else {
-      const o = 18;
-      const [a, b, c, d] = [P(-o, -12, 12), P(TW + o, -12, 12), P(TW + o, TH + 12, 12), P(-o, TH + 12, 12)];
+      const [fa, fb, fc, fd] = [P(0, 0), P(TW, 0), P(TW, TH), P(0, TH)];
+      const up = (q, dx = 0, dy = 0) => ({ x: q.x + dx, y: q.y - L.wall + dy });
+      const [ra, rb] = [up(fa), up(fb)];
+      const [a, b, c, d] = [up(fa, -RAIL, -4), up(fb, RAIL, -4), { x: fc.x + RAIL, y: fc.y + RAIL }, { x: fd.x - RAIL, y: fd.y + RAIL }];
       g.save();
       g.shadowColor = 'rgba(0,0,0,0.8)';
-      g.shadowBlur = 46;
-      g.shadowOffsetY = 26;
+      g.shadowBlur = 30;
+      g.shadowOffsetY = 10;
       quad(g, [a, b, { x: c.x, y: c.y + L.lip }, { x: d.x, y: d.y + L.lip }], '#0a0f1a');
       g.restore();
       const lip = g.createLinearGradient(0, d.y, 0, d.y + L.lip);
@@ -112,9 +115,9 @@ export function createView(stage, quiet) {
       lip.addColorStop(1, '#080c15');
       quad(g, [d, c, { x: c.x, y: c.y + L.lip }, { x: d.x, y: d.y + L.lip }], lip);
       for (const [x0, x1, rgb] of [[d.x + 18, w / 2 - 8, TEAL], [w / 2 + 8, c.x - 18, VIOLET]]) {
-        const y = d.y + L.lip * 0.55;
+        const y = d.y + L.lip * 0.5;
         g.fillStyle = `rgba(${rgb}, 0.16)`;
-        g.fillRect(x0, y - 4, x1 - x0, 8);
+        g.fillRect(x0, y - 3, x1 - x0, 6);
         g.fillStyle = `rgba(${rgb}, 0.85)`;
         g.fillRect(x0, y - 1, x1 - x0, 2);
       }
@@ -122,13 +125,8 @@ export function createView(stage, quiet) {
       deck.addColorStop(0, '#1b2435');
       deck.addColorStop(1, '#2c384f');
       quad(g, [a, b, c, d], deck, 'rgba(255,255,255,0.2)');
-      const [fa, fb, fc, fd] = [P(0, 0), P(TW, 0), P(TW, TH), P(0, TH)];
-      const [ra, rb, rc, rd] = [P(0, 0, 12), P(TW, 0, 12), P(TW, TH, 12), P(0, TH, 12)];
-      quad(g, [ra, rb, fb, fc, fd, fa], '#0b1120');
       quad(g, [fa, fb, fc, fd], floor(fd.x, 0, fc.x, 0));
       quad(g, [ra, rb, fb, fa], '#1a2438', 'rgba(255,255,255,0.1)');
-      quad(g, [ra, fa, fd, rd], `rgba(${TEAL}, 0.3)`);
-      quad(g, [fb, rb, rc, fc], `rgba(${VIOLET}, 0.32)`);
       g.save();
       g.beginPath();
       for (const [i, p] of [fa, fb, fc, fd].entries()) if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y);
@@ -140,16 +138,16 @@ export function createView(stage, quiet) {
       g.strokeStyle = 'rgba(255,255,255,0.3)';
       g.lineWidth = 1.5;
       g.beginPath();
-      g.moveTo(rd.x, rd.y);
-      g.lineTo(rc.x, rc.y);
+      g.moveTo(fd.x, fd.y);
+      g.lineTo(fc.x, fc.y);
       g.stroke();
     }
     const line = (x0, y0, x1, y1) => { const a = P(x0, y0); const b = P(x1, y1); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); };
     g.strokeStyle = 'rgba(255,255,255,0.045)';
     g.lineWidth = 1;
     g.beginPath();
-    for (let i = 1; i < 8; i++) line((TW * i) / 8, 0, (TW * i) / 8, TH);
-    for (let i = 1; i < 5; i++) line(0, (TH * i) / 5, TW, (TH * i) / 5);
+    for (let i = 1; i < 10; i++) line((TW * i) / 10, 0, (TW * i) / 10, TH);
+    for (let i = 1; i < 6; i++) line(0, (TH * i) / 6, TW, (TH * i) / 6);
     g.stroke();
     for (const [x, rgb] of [[0, TEAL], [TW, VIOLET]]) {
       g.strokeStyle = `rgba(${rgb}, 0.22)`;
@@ -164,12 +162,12 @@ export function createView(stage, quiet) {
     g.strokeStyle = 'rgba(226,232,240,0.24)';
     g.lineWidth = 2;
     g.beginPath();
-    for (let i = 0; i <= 48; i++) { const a = (i / 48) * Math.PI * 2; const p = P(TW / 2 + Math.cos(a) * 54, TH / 2 + Math.sin(a) * 54); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }
+    for (let i = 0; i <= 48; i++) { const a = (i / 48) * Math.PI * 2; const p = P(TW / 2 + Math.cos(a) * 78, TH / 2 + Math.sin(a) * 78); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }
     g.stroke();
     g.setLineDash([9, 9]);
     g.beginPath();
-    line(TW / 2, 6, TW / 2, TH / 2 - 58);
-    line(TW / 2, TH / 2 + 58, TW / 2, TH - 6);
+    line(TW / 2, 6, TW / 2, TH / 2 - 82);
+    line(TW / 2, TH / 2 + 82, TW / 2, TH - 6);
     g.stroke();
   }
 
@@ -185,35 +183,28 @@ export function createView(stage, quiet) {
     ctx.restore();
   }
 
+  /** Points, name and the way to seven lie on the table itself, so nothing takes room away from it. */
   function scores(s, names) {
     const colors = ['#5eead4', '#b7a2ff'];
+    const big = v.portrait ? 112 : clamp(stage.h * 0.25, 76, 190);
+    const small = v.portrait || stage.h < 430 ? 16 : 19;
     for (const side of [0, 1]) {
       const p = s.pads[side];
-      if (v.portrait) {
-        const at = P(TW * (side ? 0.69 : 0.31), TH / 2);
-        const turned = side === 1 && v.both;
-        text(String(p.score), at.x, at.y, `800 96px ${DISPLAY}`, `rgba(${RGB[side]}, 0.42)`, turned);
-        text(names[side], at.x, at.y + (turned ? -62 : 62), `600 16px ${SANS}`, colors[side], turned);
-        continue;
-      }
-      const at = P(TW * (side ? 0.68 : 0.32), TH * 0.5);
-      text(String(p.score), at.x, at.y, `800 ${Math.round(110 * L.s)}px ${DISPLAY}`, `rgba(${RGB[side]}, 0.26)`);
-      const y = Math.min(L.top * 0.45, 30);
-      ctx.textAlign = side ? 'right' : 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 17px ${SANS}`;
+      const at = P(TW * (side ? 0.755 : 0.245), TH / 2);
+      const turned = side === 1 && v.both && v.portrait;
+      const d = turned ? -1 : 1;
+      text(String(p.score), at.x, at.y - d * small, `800 ${Math.round(big)}px ${DISPLAY}`, `rgba(${RGB[side]}, 0.3)`, turned);
+      const name = names[side].length > 18 ? `${names[side].slice(0, 17)}…` : names[side];
+      const y = at.y + d * big * 0.42;
+      text(name, at.x, y, `600 ${small}px ${SANS}`, colors[side], turned);
       ctx.fillStyle = colors[side];
-      const x = side ? stage.w - 20 : 20;
-      const name = names[side].length > 16 ? `${names[side].slice(0, 15)}…` : names[side];
-      ctx.fillText(name, x, y);
-      const w = ctx.measureText(name).width + 12;
-      // points as marks, so the way to seven can be counted at a glance
-      for (let i = 0; i < (stage.h < 430 ? 0 : WIN); i++) {
+      for (let i = 0; i < WIN; i++) {
+        ctx.globalAlpha = i < p.score ? 0.9 : 0.2;
         ctx.beginPath();
-        ctx.roundRect(side ? x - w - 14 - i * 17 : x + w + i * 17, y - 4.5, 13, 9, 3);
-        ctx.fillStyle = i < p.score ? colors[side] : 'rgba(255,255,255,0.16)';
+        ctx.roundRect(at.x + d * (i - (WIN - 1) / 2) * 17 - 6.5, y + d * (small + 5) - 3, 13, 6, 3);
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -239,7 +230,7 @@ export function createView(stage, quiet) {
     const [top, side0, front] = armed ? ['#fde047', '#fb923c', '#c2570c'] : side ? ['#b9a4ff', '#7c3aed', '#4c1d95'] : ['#74f0dc', '#0d9488', '#115e59'];
     const m = P(x, y);
     ctx.globalCompositeOperation = 'lighter';
-    glow(ctx, m.x, m.y, p.h * 0.95 * L.s, armed ? '251, 146, 60' : RGB[side], 0.24);
+    glow(ctx, m.x, m.y, p.h * 0.95 * L.v, armed ? '251, 146, 60' : RGB[side], 0.24);
     ctx.globalCompositeOperation = 'source-over';
     quad(ctx, [P(x0 + 3, y0 + 3), P(x1 + 6, y0 + 3), P(x1 + 6, y1 + 5), P(x0 + 3, y1 + 5)], 'rgba(0,0,0,0.5)');
     const Z0 = 1;
@@ -264,7 +255,7 @@ export function createView(stage, quiet) {
     const [color, label, rgb] = GATES[g.kind];
     const f = P(g.x, g.y);
     const m = P(g.x, g.y, 13 + Math.sin(time * 4) * 2.5);
-    const r = 18 * m.s;
+    const r = GATE * m.s;
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.beginPath();
     ctx.ellipse(f.x, f.y, r * 0.9, r * 0.42, 0, 0, 7);
@@ -279,7 +270,7 @@ export function createView(stage, quiet) {
     ctx.ellipse(m.x, m.y, r, r * (v.portrait ? 1 : 0.84), 0, 0, 7);
     ctx.fill();
     ctx.stroke();
-    text(label, m.x, m.y + 1, `800 ${15 * m.s}px ${SANS}`, '#f8fafc');
+    text(label, m.x, m.y + 1, `800 ${19 * m.s}px ${SANS}`, '#f8fafc');
   }
 
   function puck(b, alpha) {
@@ -317,7 +308,7 @@ export function createView(stage, quiet) {
     }
   }
 
-  function draw(s, alpha, dt, { names, hint, turnHint, quietScores }) {
+  function draw(s, alpha, dt, { names, hint, turnHint, quietScores, tip, tipFade }) {
     if (dt > 0) {
       time += dt;
       shake = Math.max(0, shake - dt * 28);
@@ -338,6 +329,12 @@ export function createView(stage, quiet) {
     ctx.setTransform(dpr, 0, 0, dpr, jx * dpr, jy * dpr);
 
     if (s.phase !== 'idle' && !quietScores) scores(s, names);
+    if (tip && tipFade > 0 && !quietScores) {
+      const c = P(TW / 2, v.portrait ? TH / 2 : TH * 0.92);
+      ctx.globalAlpha = tipFade;
+      text(tip, c.x, c.y + (v.portrait ? 92 * L.u + 42 : 0), `500 ${v.portrait || stage.h < 430 ? 15 : 17}px ${SANS}`, '#c6d0e0');
+      ctx.globalAlpha = 1;
+    }
     for (const f of flashes) {
       ctx.globalCompositeOperation = 'lighter';
       const p = P(f.x, f.y);
@@ -354,10 +351,10 @@ export function createView(stage, quiet) {
       ctx.lineWidth = 5;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(c.x, c.y, 27 * L.s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(s.wait / 1.2, 0, 1));
+      ctx.arc(c.x, c.y, 40 * L.s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(s.wait / 1.2, 0, 1));
       ctx.stroke();
       ctx.lineCap = 'butt';
-      if (hint) text(hint, c.x, c.y + (turnHint ? -1 : 1) * 78 * L.s, `600 16px ${SANS}`, '#e2e8f0', turnHint);
+      if (hint) text(hint, c.x, c.y + (turnHint ? -1 : 1) * 104 * L.s, `600 16px ${SANS}`, '#e2e8f0', turnHint);
     }
     for (const p of particles) {
       ctx.globalAlpha = Math.max(0, p.life / p.max);
@@ -371,7 +368,7 @@ export function createView(stage, quiet) {
     const p = P(x, y, 8);
     for (let i = 0; i < (quiet ? n / 3 : n); i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = (60 + Math.random() * 195) * L.s;
+      const sp = (70 + Math.random() * 230) * L.s;
       const life = 0.28 + Math.random() * 0.16;
       particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, color });
     }
@@ -387,11 +384,11 @@ export function createView(stage, quiet) {
       if (kind === 'hit') {
         shake = Math.max(shake, d.hard ? 6 : 2.5);
         burst(d.x, d.y, d.hard ? '#fb923c' : colors[d.side], d.hard ? 18 : 9);
-        flashes.push({ x: d.x, y: d.y, r: d.hard ? 170 : 95, rgb: d.hard ? '251, 146, 60' : RGB[d.side], life: 0.22, max: 0.22 });
+        flashes.push({ x: d.x, y: d.y, r: d.hard ? 200 : 115, rgb: d.hard ? '251, 146, 60' : RGB[d.side], life: 0.22, max: 0.22 });
       } else if (kind === 'goal') {
         shake = 8;
         burst(d.x, d.y, colors[d.side], 26);
-        flashes.push({ x: d.side === 0 ? TW : 0, y: d.y, r: 330, rgb: RGB[d.side], life: 0.6, max: 0.6 });
+        flashes.push({ x: d.side === 0 ? TW : 0, y: d.y, r: 430, rgb: RGB[d.side], life: 0.6, max: 0.6 });
       } else if (kind === 'gate') {
         if (d.kind === 'power') shake = Math.max(shake, 5);
         burst(d.x, d.y, GATES[d.kind][0], 18);

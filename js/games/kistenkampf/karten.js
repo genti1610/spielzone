@@ -1,4 +1,4 @@
-// The three toy worlds. A map is a list of blocks (collision + look) plus spawn points and light.
+// The three toy worlds. A map is a list of blocks (collision + look) plus spawn points, places for pickups and light.
 // Units are metres. mat: 0 paint, 1 wood, 2 rug, 3 crate, 4 plain light, 5 water, 6 cushion, 7 stripes, 8 tiles.
 export const C = {
   orange: [0.96, 0.40, 0.09], teal: [0.05, 0.60, 0.64], cream: [0.97, 0.89, 0.74], wood: [0.84, 0.60, 0.34],
@@ -90,6 +90,9 @@ function hof() {
     sky: [[0.30, 0.68, 0.86], [0.99, 0.93, 0.80]], sun: [0.5, 0.86, 0.34], base: [0.93, 0.80, 0.58],
     spawns: [[-16, -16], [16, -16], [-17, 15], [17, 15], [0, -19], [-19, 5], [19, -5], [-8, -18], [8, -18], [0, 20]],
     start: [0, 12, 0], orbit: [0, 1.2, 0, 13.5, 5.2],
+    // Bridge and perches are worth a climb, full life lies in the open
+    finds: [['p', 0, 0, 2.8], ['s', -8.6, 0, 2.8], ['s', 8.6, 0, 2.8], ['H', 0, -11.5], ['b', 0, 7], ['p', -18.5, 0], ['p', 18.5, 0],
+      ['h', -12.5, -6], ['h', 12.5, 6], ['h', -5, 14], ['h', 5, -14], ['k', -10.5, 17.5], ['k', 11.5, -16.5]],
   };
 }
 
@@ -147,6 +150,9 @@ function wanne() {
     sky: [[0.36, 0.76, 0.84], [1.0, 0.95, 0.86]], sun: [-0.42, 0.84, 0.42], base: [0.70, 0.88, 0.88],
     spawns: [[-18, 1.5, 0.4], [18, -1.5, 0.4], [-12, -11, 0.2], [12, 11, 0.2], [-12, 11.2, 0.2], [12, -11.2, 0.2], [-21, -5, 0.4], [21, 5, 0.4], [4, 1.2, 0.6], [-4, -1.2, 0.6]],
     start: [-18, 1.5, 0.4], orbit: [0, 0.6, 0, 15, 6],
+    // Hearts on the stepping stones, full life on the cabin roof (jump from a crate)
+    finds: [['H', -1.5, 0, 3.25], ['p', 0, -12.2, 0.26], ['p', 0, 12.2, 0.26], ['s', -21.3, 0, 0.4], ['s', 21.3, 0, 0.4], ['b', 0, 2.6, 0.6], ['k', 0, -2.6, 0.6],
+      ['h', -15.6, -7.6, 0.3], ['h', 15.6, 7.6, 0.3], ['h', -15.6, 7.6, 0.3], ['h', 15.6, -7.6, 0.3], ['k', -14.2, 10.2, 0.2], ['k', 14.2, -10.2, 0.2]],
   };
 }
 
@@ -202,6 +208,9 @@ function burg() {
     sky: [[0.98, 0.72, 0.42], [1.0, 0.95, 0.82]], sun: [0.46, 0.82, -0.46], base: [0.95, 0.76, 0.60],
     spawns: [[-14, -14], [14, 13], [-14, 13], [14, -13], [-14, -5], [14, 5], [-4, 14], [4, -14], [-6.2, 6.5], [6.2, -6.5]],
     start: [-4, 14, 0], orbit: [0, 1.2, 0, 11.6, 6.6],
+    // The keep holds the best, open to all four sides
+    finds: [['p', 0, 2.6, 2.85], ['H', 0, -2.6, 2.85], ['s', 0, 0], ['p', 0, 10.8], ['b', 0, -10.8],
+      ['h', -14.2, 6], ['h', 14.2, -6], ['h', 9.8, 12.5], ['h', -9.8, -12.5], ['k', -10, 13], ['k', 10, -13]],
   };
 }
 
@@ -210,6 +219,11 @@ const cache = new Map();
 export const MAP_IDS = Object.keys(MAKERS);
 export function getMap(id) {
   const key = MAKERS[id] ? id : 'hof';
-  if (!cache.has(key)) cache.set(key, MAKERS[key]());
+  if (!cache.has(key)) {
+    const map = MAKERS[key]();
+    // Fifth value: free height above, so that a light column ends below a ceiling.
+    map.finds = map.finds.map(([type, x, z, y = 0]) => [type, x, z, y, Math.min(7, ...map.solids.filter((b) => b.minY > y + 0.5 && x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ).map((b) => b.minY - y))]);
+    cache.set(key, map);
+  }
   return cache.get(key);
 }

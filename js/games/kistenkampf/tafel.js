@@ -1,5 +1,8 @@
 // DOM layer of Kistenkampf: menus as painted wooden signs, the HUD as small toy tiles.
 // Values are only written when they change, so a running match costs next to no layout work.
+import { FINDS, ICONS, SMALL, SHIELD, BOMB } from './funde.js';
+
+const tint = (k) => rgb(FINDS[k].col.map((v) => v * 0.8));
 const CSS = `
 .kk-ui{position:absolute;inset:0;container-type:size;font-family:"Figtree",system-ui,sans-serif;color:#40241a;line-height:1.25;pointer-events:none;font-size:15px;font-weight:600;overflow:hidden;
 --cream:#fff2d8;--ink:#40241a;--orange:#e8590c;--teal:#0b7a82;--yellow:#ffc62e;--red:#c92f20;--edge:#d9a463}
@@ -43,8 +46,17 @@ const CSS = `
 .kk-top{left:12px;top:12px;padding:8px 14px 9px;min-width:172px}.kk-top strong{display:block;font-size:19px}.kk-top span{font-size:14px;font-variant-numeric:tabular-nums}
 .kk-bar{height:9px;border-radius:5px;background:#ecd0a0;overflow:hidden;margin-top:5px}.kk-bar i{display:block;height:100%;width:100%;background:var(--teal);transform-origin:0 50%;border-radius:5px}
 .kk-duel{display:flex;gap:6px;margin-top:4px}.kk-duel b{flex:1;color:#fff;border-radius:7px;text-align:center;font-size:18px;padding:1px 6px;font-variant-numeric:tabular-nums;background:#c94803}.kk-duel b+b{background:var(--teal)}
-.kk-hp{left:12px;bottom:14px;padding:9px 14px 11px;width:212px}.kk-hp div:first-child{display:flex;align-items:center;gap:8px}.kk-hp svg{width:20px;height:20px;fill:var(--red)}.kk-hp strong{font-size:26px;font-variant-numeric:tabular-nums}
-.kk-hp span{font-size:13px;margin-left:auto}.kk-hp .kk-bar{height:12px}.kk-hp.low .kk-bar i{background:var(--red)}
+.kk-hp{left:12px;bottom:14px;padding:9px 14px 12px;width:248px;transition:box-shadow .15s}.kk-hp div:first-child{display:flex;align-items:center;gap:8px}.kk-hp svg{width:28px;height:28px;fill:var(--red)}.kk-hp strong{font-size:36px;font-variant-numeric:tabular-nums}
+.kk-hp span{font-size:13px;margin-left:auto}.kk-hp .kk-bar{height:15px;border-radius:7px}.kk-hp .kk-bar i{background:#c92f20;border-radius:7px}.kk-hp .kk-sh{display:flex;align-items:center;gap:3px;margin:0 0 0 4px;color:#1f4fc0;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}.kk-hp .kk-sh svg{width:19px;height:19px;fill:#1f4fc0}
+.kk-hp .kk-bar.sh{height:7px;margin-top:4px;background:#cfd6e8}.kk-hp .kk-bar.sh i{background:#1f4fc0}
+.kk-hp.low{box-shadow:0 0 0 4px var(--red),0 4px 0 4px #7d1a10}.kk-hp.plus{box-shadow:0 0 0 5px #3f9a24,0 4px 0 5px #2a6b17}
+.kk-fx{position:absolute;left:12px;bottom:112px;width:248px;display:flex;flex-direction:column;gap:6px}
+.kk-fx div{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:0 9px;background:#40241a;color:#fff2d8;border-radius:11px;overflow:hidden;font-size:14.5px;font-weight:700;height:38px;padding-right:11px;position:relative}
+.kk-fx em{font-style:normal;height:38px;display:grid;place-items:center;background:var(--c)}.kk-fx svg{width:24px;height:24px;fill:#fff;filter:drop-shadow(0 1px 1px rgba(40,15,5,.7))}
+.kk-fx strong{font-size:20px;font-variant-numeric:tabular-nums}.kk-fx div>i{position:absolute;left:38px;right:0;bottom:0;height:5px;background:var(--c);transform-origin:0 50%}
+.kk-fx .end strong{color:var(--yellow)}.kk-fx .end{box-shadow:0 0 0 2.5px var(--yellow)}
+.kk-get{position:absolute;left:50%;top:62%;transform:translateX(-50%);display:flex;align-items:center;gap:9px;background:#40241a;color:#fff2d8;border-radius:12px;padding:0 15px 0 0;overflow:hidden;white-space:nowrap;font-size:19px;font-weight:800}.kk-get em{font-style:normal;background:var(--c);width:44px;height:44px;display:grid;place-items:center}.kk-get svg{width:28px;height:28px;fill:#fff;filter:drop-shadow(0 1px 1px rgba(40,15,5,.7))}.kk-get small{display:block;font-size:13px;font-weight:600}.kk-get b{line-height:1.12;font-weight:800}
+.kk-aura{position:absolute;inset:0;opacity:.55;box-shadow:inset 0 0 70px 6px var(--c)}
 .kk-guns{right:12px;bottom:14px;padding:9px 12px 11px;display:grid;grid-template-columns:repeat(3,auto);gap:5px;justify-items:stretch}
 .kk-guns span{background:#f4dcb2;border-radius:8px;padding:3px 9px;font-size:13px;text-align:center}.kk-guns span.on{background:var(--teal);color:#fff}
 .kk-guns p{grid-column:1/-1;margin:0;display:flex;align-items:baseline;justify-content:space-between;gap:16px}.kk-guns strong{font-size:30px;font-variant-numeric:tabular-nums}.kk-guns strong small{font-size:16px;font-weight:700}.kk-guns.low strong{color:var(--red)}
@@ -76,10 +88,12 @@ const CSS = `
 .kk-t{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:rgba(255,242,216,.74);box-shadow:0 0 0 2.5px rgba(64,36,26,.32),0 3px 0 rgba(64,36,26,.3);text-align:center}
 .kk-t.on{background:var(--yellow);transform:translateY(2px)}.kk-t.fire{background:rgba(217,79,6,.9);color:#fff;font-size:15px}.kk-t.fire.on{background:#a93c02}.kk-t.warn{background:var(--yellow)}
 .kk-t.sq{border-radius:14px;flex-direction:column;line-height:1.15}.kk-t.sq strong{font-size:19px;font-variant-numeric:tabular-nums}.kk-stick{background:rgba(255,242,216,.34)}.kk-knob{background:rgba(255,242,216,.92)}
-.kk-ui.touch .kk-guns{display:none}.kk-ui.touch .kk-hp{bottom:auto;top:92px;width:172px;padding:6px 12px 8px}.kk-ui.touch .kk-hp strong{font-size:19px}.kk-ui.touch .kk-hp svg{width:16px;height:16px}
+.kk-ui.touch .kk-guns{display:none}.kk-ui.touch .kk-hp{bottom:auto;top:88px;width:184px;padding:5px 11px 9px}.kk-ui.touch .kk-hp strong{font-size:27px}.kk-ui.touch .kk-hp svg{width:22px;height:22px}.kk-ui.touch .kk-hp .kk-bar{height:12px;margin-top:3px}.kk-ui.touch .kk-hp .kk-bar.sh{height:6px}.kk-ui.touch .kk-hp .kk-sh{font-size:17px}.kk-ui.touch .kk-hp .kk-sh svg{width:16px;height:16px}.kk-ui.touch .kk-hp>div>span:last-child{font-size:0}
+.kk-ui.touch .kk-fx{bottom:auto;top:164px;width:184px;gap:4px}.kk-ui.touch .kk-fx div{height:32px;font-size:13px;grid-template-columns:32px 1fr auto}.kk-ui.touch .kk-fx em{height:32px}.kk-ui.touch .kk-fx svg{width:20px;height:20px}.kk-ui.touch .kk-fx div>i{left:32px;height:4px}.kk-ui.touch .kk-fx strong{font-size:17px}
+.kk-t.bomb{background:#a3165f;color:#fff}.kk-t.bomb svg{width:27px;height:27px;fill:#fff}
 .kk-ui.touch .kk-radar{width:70px;height:70px}.kk-ui.touch .kk-side{top:94px;width:138px}.kk-ui.touch .kk-feed{top:12px;bottom:auto;right:96px}
-@container (max-width:559px){.kk-feed{display:none!important}.kk-hp{width:172px}.kk-banner{top:27%}}
-@container (max-height:480px){.kk-feed div:nth-last-child(n+3){display:none}.kk-ui.touch .kk-hp,.touch .kk-hp{top:84px}.kk-side li:nth-child(n+4){display:none}.kk-banner{top:12%}.kk-out{top:16%}}
+@container (max-width:559px){.kk-feed{display:none!important}.kk-banner{top:27%}}
+@container (max-height:480px){.kk-feed div:nth-last-child(n+3){display:none}.kk-ui.touch .kk-hp,.touch .kk-hp{top:86px}.kk-ui.touch .kk-fx{top:159px;gap:3px}.kk-get{top:64%}.kk-side li:nth-child(n+4){display:none}.kk-banner{top:12%}.kk-out{top:16%}}
 `;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -87,7 +101,7 @@ export const rgb = (c) => `rgb(${c.map((v) => Math.round(Math.min(1, v) * 255)).
 const SPLAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2 0 2 3 4 3s4-1 4 1-3 2-3 4 4 2 4 4-3 2-5 1-1 5-4 5-2-4-4-4-4 2-5 0 3-3 3-5-3-3-2-5 4 0 5-1 1-3 3-3z"/></svg>';
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.600A5 5 0 0 1 22 8c0 4-3 7-10 13z"/></svg>';
 
-function thumb(canvas, map) {
+function thumb(canvas, map, finds) {
   canvas.width = 200;
   canvas.height = 150;
   const g = canvas.getContext('2d');
@@ -103,20 +117,30 @@ function thumb(canvas, map) {
     g.fillStyle = rgb(it.col.map((v) => v * l));
     g.fillRect(it.x1 * k, it.z1 * k, (it.x2 - it.x1) * k, (it.z2 - it.z1) * k);
   }
+  const dot = { h: SMALL, H: SMALL, s: SHIELD, p: 3, b: BOMB, k: 9 };
+  if (finds) for (const [type, x, z] of map.finds) {
+    g.beginPath();
+    g.arc(x * k, z * k, type === 'h' || type === 'k' ? 4 : 5.5, 0, 7);
+    g.fillStyle = rgb(FINDS[dot[type]].col);
+    g.strokeStyle = '#40241a';
+    g.lineWidth = 1.5;
+    g.fill();
+    g.stroke();
+  }
 }
 
 export function createPanel(host, { maps, weapons, onAction }) {
   const root = document.createElement('div');
   root.className = 'kk-ui';
   root.innerHTML = `<style>${CSS}</style><div class="kk-hud" hidden>
-<div class="kk-hurt"></div><div class="kk-scope" hidden></div><div data-tags></div><div data-nums></div><div data-arcs></div>
+<div class="kk-aura" hidden></div><div class="kk-hurt"></div><div class="kk-scope" hidden></div><div data-tags></div><div data-nums></div><div data-arcs></div>
 <div class="kk-x"><i></i><i></i><i></i><i></i><i></i></div><div class="kk-hit" hidden><i></i><i></i><i></i><i></i></div>
 <div class="kk-reload" hidden><div class="kk-bar"><i></i></div><span></span></div>
 <div class="kk-tile kk-top"><strong class="kk-h" data-a></strong><span data-b></span><div class="kk-duel" hidden><b></b><b></b></div><div class="kk-bar"><i></i></div></div>
-<div class="kk-tile kk-hp"><div>${HEART}<strong class="kk-h"></strong><span></span></div><div class="kk-bar"><i></i></div></div>
+<div class="kk-tile kk-hp"><div>${HEART}<strong class="kk-h"></strong><b class="kk-sh" hidden>${ICONS[SHIELD]}<u style="text-decoration:none"></u></b><span></span></div><div class="kk-bar"><i></i></div><div class="kk-bar sh" hidden><i></i></div></div><div class="kk-fx"></div>
 <div class="kk-tile kk-guns">${weapons.map((w, i) => `<span>${i + 1} ${w.short}</span>`).join('')}<p><b></b><strong class="kk-h"></strong></p></div>
 <div class="kk-radar"></div><div class="kk-side" hidden><ul class="kk-list"></ul></div><div class="kk-feed"></div>
-<div data-touch hidden></div><div class="kk-banner" hidden><strong class="kk-h"></strong><span></span></div><div class="kk-out" hidden><strong class="kk-h"></strong><span></span></div>
+<div data-touch hidden></div><div class="kk-get" hidden><em></em><b><span></span><small></small></b></div><div class="kk-banner" hidden><strong class="kk-h"></strong><span></span></div><div class="kk-out" hidden><strong class="kk-h"></strong><span></span></div>
 </div><div data-menu></div><div class="kk-note" hidden role="status"></div>`;
   host.appendChild(root);
   const $ = (s) => root.querySelector(s);
@@ -124,7 +148,8 @@ export function createPanel(host, { maps, weapons, onAction }) {
   const el = {
     hurt: $('.kk-hurt'), scope: $('.kk-scope'), cross: $('.kk-x'), hit: $('.kk-hit'), reload: $('.kk-reload'), reloadBar: $('.kk-reload i'), reloadText: $('.kk-reload span'),
     a: $('[data-a]'), b: $('[data-b]'), duel: $('.kk-duel'), duelA: $('.kk-duel b'), duelB: $('.kk-duel b+b'), prog: $('.kk-top .kk-bar i'),
-    hp: $('.kk-hp'), hpNum: $('.kk-hp strong'), hpNote: $('.kk-hp span'), hpBar: $('.kk-hp .kk-bar i'), guns: $('.kk-guns'), gunName: $('.kk-guns p b'), ammo: $('.kk-guns strong'),
+    hp: $('.kk-hp'), hpNum: $('.kk-hp strong'), hpNote: $('.kk-hp span'), hpBar: $('.kk-hp .kk-bar i'), sh: $('.kk-sh'), shNum: $('.kk-sh u'), shRow: $('.kk-bar.sh'), shBar: $('.kk-bar.sh i'),
+    aura: $('.kk-aura'), fx: $('.kk-fx'), get: $('.kk-get'), getIcon: $('.kk-get em'), getA: $('.kk-get b span'), getB: $('.kk-get small'), guns: $('.kk-guns'), gunName: $('.kk-guns p b'), ammo: $('.kk-guns strong'),
     radar: $('.kk-radar'), side: $('.kk-side'), sideList: $('.kk-side ul'), feed: $('.kk-feed'), touch: $('[data-touch]'),
     banner: $('.kk-banner'), bannerA: $('.kk-banner strong'), bannerB: $('.kk-banner span'), out: $('.kk-out'), outA: $('.kk-out strong'), outB: $('.kk-out span'), note: $('.kk-note'), menu: $('[data-menu]'),
   };
@@ -134,6 +159,14 @@ export function createPanel(host, { maps, weapons, onAction }) {
     d.hidden = true;
     el.radar.appendChild(d);
     return d;
+  });
+
+  const chips = Array.from({ length: 3 }, () => {
+    const d = document.createElement('div');
+    d.hidden = true;
+    d.innerHTML = '<em></em><span></span><strong class="kk-h"></strong><i></i>';
+    el.fx.appendChild(d);
+    return { d, icon: d.children[0], name: d.children[1], num: d.children[2], bar: d.children[3] };
   });
 
   // write only what changed
@@ -174,7 +207,7 @@ export function createPanel(host, { maps, weapons, onAction }) {
     const active = root.contains(document.activeElement) ? document.activeElement.dataset.a : '';
     const scroll = el.menu.querySelector('.kk-board')?.scrollTop || 0;
     el.menu.innerHTML = html;
-    for (const c of el.menu.querySelectorAll('canvas[data-map]')) if (maps[c.dataset.map]) thumb(c, maps[c.dataset.map]);
+    for (const c of el.menu.querySelectorAll('canvas[data-map]')) if (maps[c.dataset.map]) thumb(c, maps[c.dataset.map], c.dataset.finds);
     const board = el.menu.querySelector('.kk-board');
     if (board) board.scrollTop = scroll;
     if (active) el.menu.querySelector(`[data-a="${active}"]`)?.focus({ preventScroll: true });
@@ -189,11 +222,11 @@ export function createPanel(host, { maps, weapons, onAction }) {
 
   const TITLE = `<h2 class="kk-title kk-h" aria-label="Kistenkampf">${[...'Kistenkampf'].map((c) => `<i aria-hidden="true">${c}</i>`).join('')}</h2>`;
   const seg = (label, name, options, value) => `<div class="kk-row"><span>${label}</span><div class="kk-seg" role="group" aria-label="${label}">${options.map(([v, t]) => `<button type="button" data-a="${name}:${v}" aria-pressed="${String(v) === String(value)}">${t}</button>`).join('')}</div></div>`;
-  const mapRow = (value, mix) => {
+  const mapRow = (value, mix, finds) => {
     const ids = Object.keys(maps);
-    return `<div class="kk-row"><div class="kk-maps" role="group" aria-label="Karte">${ids.map((id) => `<button type="button" data-a="map:${id}" aria-pressed="${id === value}"><canvas data-map="${id}" aria-hidden="true"></canvas>${maps[id].name}<small>${maps[id].note}</small></button>`).join('')}</div>${mix ? `<div class="kk-seg"><button type="button" data-a="map:mix" aria-pressed="${value === 'mix'}">Karten wechseln sich ab</button></div>` : ''}</div>`;
+    return `<div class="kk-row"><div class="kk-maps" role="group" aria-label="Karte">${ids.map((id) => `<button type="button" data-a="map:${id}" aria-pressed="${id === value}"><canvas data-map="${id}"${finds ? ' data-finds="1"' : ''} aria-hidden="true"></canvas>${maps[id].name}<small>${maps[id].note}</small></button>`).join('')}</div>${mix ? `<div class="kk-seg"><button type="button" data-a="map:mix" aria-pressed="${value === 'mix'}">Karten wechseln sich ab</button></div>` : ''}</div>`;
   };
-  const help = (touch) => `<div class="kk-help">${touch ? '<b>Links</b> laufen, <b>rechts wischen</b> umsehen, <b>Farbe</b> halten und schießen' : '<b>WASD</b> laufen, <b>Maus</b> zielen, <b>Klick</b> schießen, <b>Rechtsklick</b> Visier, <b>Leertaste</b> springen, <b>C</b> rutschen, <b>R</b> nachladen, <b>1 2 3</b> Waffe'}</div>`;
+  const help = (touch, finds) => `<div class="kk-help">${touch ? '<b>Links</b> laufen, <b>rechts wischen</b> umsehen, <b>Farbe</b> halten und schießen' : '<b>WASD</b> laufen, <b>Maus</b> zielen, <b>Klick</b> schießen, <b>Rechtsklick</b> Visier, <b>Leertaste</b> springen, <b>C</b> rutschen, <b>R</b> nachladen, <b>1 2 3</b> Waffe, <b>G</b> Farbbombe'}${finds ? '. <b>Leuchtsäulen</b> zeigen Leben, Schild und Power-ups' : ''}</div>`;
 
   return {
     root,
@@ -214,8 +247,12 @@ export function createPanel(host, { maps, weapons, onAction }) {
       once('hud', on, () => { hud.hidden = !on; });
     },
     text, show, scale, flag, once,
-    vitals(hp, regen) {
+    vitals(hp, regen, shield = 0, plus = false) {
       const v = Math.ceil(hp);
+      show('sh', shield > 0);
+      show('shRow', shield > 0);
+      if (shield > 0) { text('shNum', String(Math.ceil(shield))); scale('shBar', shield / 50); }
+      flag('hp', 'plus', plus);
       text('hpNum', String(v));
       text('hpNote', regen ? 'erholt sich' : '');
       scale('hpBar', hp / 100);
@@ -225,6 +262,33 @@ export function createPanel(host, { maps, weapons, onAction }) {
       once('gun', idx, () => { gunTabs.forEach((t, i) => t.classList.toggle('on', i === idx)); el.gunName.textContent = weapons[idx].name; });
       once('ammo', `${ammo}/${mag}`, () => { el.ammo.innerHTML = `${ammo}<small> / ${mag}</small>`; });
       flag('guns', 'low', !reloading && ammo <= mag * 0.25);
+    },
+    /** list: up to three [kind, share left or -1, big text] */
+    effects(list) {
+      chips.forEach((c, i) => {
+        const f = list[i];
+        once(`f${i}`, f ? f[0] : -1, (k) => {
+          c.d.hidden = k < 0;
+          if (k < 0) return;
+          c.d.style.setProperty('--c', tint(k));
+          c.icon.innerHTML = ICONS[k];
+          c.name.textContent = FINDS[k].name;
+        });
+        if (!f) return;
+        once(`fn${i}`, f[2], (v) => { c.num.textContent = v; });
+        once(`fb${i}`, Math.round(f[1] * 100), (v) => { c.bar.style.transform = `scaleX(${Math.max(0, v / 100)})`; });
+        once(`fe${i}`, f[1] >= 0 && Number(f[2]) <= 3, (v) => c.d.classList.toggle('end', v));
+      });
+      const top = list.find((f) => f[1] >= 0);
+      once('aura', top ? top[0] : -1, (k) => { el.aura.hidden = k < 0; if (k >= 0) el.aura.style.setProperty('--c', tint(k)); });
+    },
+    got(g) {
+      show('get', Boolean(g));
+      if (!g) return;
+      once('getk', g.kind, (k) => { el.get.style.setProperty('--c', tint(k)); el.getIcon.innerHTML = ICONS[k]; });
+      text('getA', g.text);
+      text('getB', g.sub);
+      once('geto', Math.round(Math.min(1, g.life * 4) * 10), (v) => { el.get.style.opacity = v / 10; });
     },
     cross(visible, gap, lock) {
       show('cross', visible);
@@ -307,10 +371,10 @@ export function createPanel(host, { maps, weapons, onAction }) {
       }
     },
     placeTouch(L) {
-      el.touch.innerHTML = [['stick', 'kk-stick', ''], ['knob', 'kk-knob', ''], ['fire', 'fire', 'Farbe'], ['jump', '', 'Hopp'], ['aim', '', 'Ziel'], ['reload', '', 'Laden'], ['slide', '', 'Rutsch']]
+      el.touch.innerHTML = [['stick', 'kk-stick', ''], ['knob', 'kk-knob', ''], ['fire', 'fire', 'Farbe'], ['jump', '', 'Hopp'], ['aim', '', 'Ziel'], ['reload', '', 'Laden'], ['slide', '', 'Rutsch'], ['bomb', 'bomb', ICONS[BOMB]]]
         .map(([k, cls, t]) => { const p = k === 'knob' ? { ...L.stick, r: L.stick.r * 0.44 } : L[k]; return `<div class="kk-t ${cls}" data-k="${k}" style="left:${p.x - p.r}px;top:${p.y - p.r}px;width:${p.r * 2}px;height:${p.r * 2}px">${t}</div>`; }).join('') +
         `<div class="kk-t sq" data-k="weapon" style="left:${L.weapon.x}px;top:${L.weapon.y}px;width:${L.weapon.w}px;height:${L.weapon.h}px"><span></span><strong></strong></div>`;
-      for (const k of ['stick', 'knob', 'fire', 'jump', 'aim', 'reload', 'slide', 'weapon']) { el[`t_${k}`] = el.touch.querySelector(`[data-k=${k}]`); }
+      for (const k of ['stick', 'knob', 'fire', 'jump', 'aim', 'reload', 'slide', 'bomb', 'weapon']) { el[`t_${k}`] = el.touch.querySelector(`[data-k=${k}]`); }
       el.t_wn = el.t_weapon.firstElementChild;
       el.t_wa = el.t_weapon.lastElementChild;
       for (const k of [...last.keys()]) if (k.includes('t_') || k === 'stickpos' || k === 'knobpos') last.delete(k);

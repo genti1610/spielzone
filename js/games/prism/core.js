@@ -59,7 +59,7 @@ export function brickAt(b, t, cols) {
 }
 
 /** Closest-point test of a ball against a block with rounded corners. */
-function collide(b, rx, ry, rw, rh, cornerR = 3.5) {
+export function collide(b, rx, ry, rw, rh, cornerR = 3.5) {
   const cr = Math.min(cornerR, rw * 0.45, rh * 0.45);
   const dx = b.x - clamp(b.x, rx + cr, rx + rw - cr);
   const dy = b.y - clamp(b.y, ry + cr, ry + rh - cr);

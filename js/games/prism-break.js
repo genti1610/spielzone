@@ -1,8 +1,11 @@
 // Prism Breaker: the original brick breaker with 48 levels. Rules: prism/core.js, level maps: prism/levels.js.
+// Online: prism/arena.js (rules), arena-net.js (connection), arena-view.js (picture and controls).
 import { addStrings, lang, t } from '../i18n.js';
-import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, hashText, isTouch, rng, screenCss, sphere } from './prism/kit.js';
+import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, isTouch, rng, screenCss, sphere } from './prism/kit.js';
 import { DT, PADDLE_H, brickAt, createCore, levelBricks, levelRows } from './prism/core.js';
 import { LEVELS, LEVEL_NAMES_EN, campaignPace, endlessLevel } from './prism/levels.js';
+import { brickSprite, cracks } from './prism/paint.js';
+import { mountArena } from './prism/arena-view.js';
 
 addStrings({
   'Rekord: {n}': 'Best: {n}', 'Triff alle Steine, halte den Ball im Spiel': 'Hit every brick, keep the ball in play', 'Level {n} spielen': 'Play level {n}',
@@ -53,6 +56,7 @@ function readSave() {
 }
 
 export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
+  if (net) return mountArena(container, { sound, net }); // online everybody shares one field
   const save = readSave();
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* private mode */ } };
   const cleared = () => LEVELS.reduce((top, _, i) => (save.stars[i] ? i + 1 : top), 0);
@@ -67,7 +71,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   const menuBtn = root.querySelector('.pb-menu');
   const screen = root.querySelector('.pb-screen');
 
-  let mode = net ? 'endless' : 'levels'; // levels: the 48 in order · endless: shuffled, same order for a whole room
+  let mode = 'levels'; // levels: the 48 in order · endless: shuffled
   let first = nextOpen(); // campaign: where this run began
   let core = null;
   let view = ''; // which screen is open: start, list, over or none
@@ -146,7 +150,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
 
   function begin(level) {
     if (level !== undefined) first = level;
-    const seed = net ? hashText(`prism ${net.code ?? ''}`) : (Math.random() * 2 ** 31) | 0;
+    const seed = (Math.random() * 2 ** 31) | 0;
     core = createCore({ fx, seed, plan: planFor(seed) });
     layout();
     core.build();
@@ -161,7 +165,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   }
 
   function restart() {
-    if (net || !view || view === 'over') begin();
+    if (!view || view === 'over') begin();
     else { begin(); showStart(); }
   }
 
@@ -174,7 +178,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
     screen.innerHTML = html;
     screen.scrollTop = 0;
     screen.style.background = list ? '#0a0f19' : '';
-    menuBtn.hidden = Boolean(name) || Boolean(net);
+    menuBtn.hidden = Boolean(name);
     if (name) release();
     else if (had) (container.closest('[tabindex]') || container).focus?.({ preventScroll: true });
   }
@@ -222,7 +226,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
     show('over', `<div class="pb-box"><p class="pb-sub">${t(record ? 'Neuer Rekord' : 'Runde vorbei')}</p><div class="pb-num">${fmt(score)}</div>
       <p class="pb-sub">${at}${record || !bestBefore ? '' : ` · ${t('Rekord {n}', { n: fmt(bestBefore) })}`}</p>
       <button type="button" class="pb-go" data-do="again">${mode === 'levels' ? t('Level {n} nochmal', { n: indexOf(stage) + 1 }) : t('Nochmal')}</button>
-      ${net ? '' : `<div class="pb-row"><button type="button" data-do="levels">${t('Level wählen')}</button><button type="button" data-do="start">${t('Menü')}</button></div>`}</div>`);
+      <div class="pb-row"><button type="button" data-do="levels">${t('Level wählen')}</button><button type="button" data-do="start">${t('Menü')}</button></div></div>`);
   }
 
   // After a lost run the next try starts where it ended; the points start again.
@@ -272,59 +276,8 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   /** Blocks are drawn once in full sharpness and then only copied. */
   function sprite(b) {
     const key = `${b.color}|${b.type}|${b.w.toFixed(1)}|${b.h.toFixed(1)}`;
-    let c = sprites.get(key);
-    if (c) return c;
-    const k = scale * stage.dpr;
-    c = document.createElement('canvas');
-    c.width = Math.ceil((b.w + 4) * k);
-    c.height = Math.ceil((b.h + 8) * k);
-    const g = c.getContext('2d');
-    g.scale(k, k);
-    g.translate(2, 2);
-    const { w, h } = b;
-    bevel(g, 0, 0, w, h, b.color, 4.5, 3.5);
-    if (b.type === 'tnt') {
-      const inset = w > 48 ? 10 : 3;
-      g.fillStyle = 'rgba(10, 12, 18, 0.82)';
-      g.beginPath();
-      g.roundRect(inset, 4, w - inset * 2, h - 8, 3);
-      g.fill();
-      g.fillStyle = '#fde047';
-      g.font = `800 ${Math.min(h - 10, (w - inset * 2) * 0.5, 14)}px ${SANS}`;
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('TNT', w / 2, h / 2 + 0.5);
-    } else if (b.type === 'steel') {
-      g.fillStyle = 'rgba(255, 255, 255, 0.07)';
-      for (let x = 10; x < w - 12; x += 9) { g.beginPath(); g.moveTo(x + 4, 3); g.lineTo(x + 8, 3); g.lineTo(x + 4, h - 3); g.lineTo(x, h - 3); g.fill(); }
-      g.fillStyle = '#cbd5e1';
-      for (const [x, y] of [[5, 5], [w - 5, 5], [5, h - 5], [w - 5, h - 5]]) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
-    }
-    sprites.set(key, c);
-    return c;
-  }
-
-  function cracks(ctx, b, x, y) {
-    const dmg = b.maxHp - b.hp;
-    if (dmg <= 0 || b.type !== 'normal') return;
-    const k = Math.min(1, b.w / 50);
-    const cx = x + b.w * (0.38 + (b.seed % 5) * 0.06);
-    const cy = y + b.h * 0.5;
-    const line = (pts) => pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-    ctx.strokeStyle = 'rgba(9, 13, 20, 0.72)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    line([[cx - 10 * k, y + 2], [cx - 3 * k, cy - 1], [cx + 4 * k, cy + 3], [cx + 9 * k, y + b.h - 2]]);
-    if (dmg >= 2) {
-      line([[cx - 3 * k, cy - 1], [cx - 13 * k, y + b.h - 3]]);
-      line([[cx + 4 * k, cy + 3], [cx + 14 * k, y + 4]]);
-    }
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    line([[cx - 9 * k, y + 2], [cx - 2 * k, cy - 1], [cx + 5 * k, cy + 3]]);
-    ctx.stroke();
+    if (!sprites.has(key)) sprites.set(key, brickSprite(b, b.w, b.h, scale * stage.dpr));
+    return sprites.get(key);
   }
 
   const RGB = (hex) => `${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}`;
@@ -458,7 +411,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
     const x = s.L + 6 + ctx.measureText(head).width + 9;
     ctx.fillStyle = '#b9c2d2';
     ctx.font = `500 ${size}px ${SANS}`;
-    ctx.fillText(nameOf(s.level), x, y, s.W * (net ? 0.6 : s.portrait ? 0.51 : 0.45) - x);
+    ctx.fillText(nameOf(s.level), x, y, s.W * (s.portrait ? 0.51 : 0.45) - x);
     for (let i = 0; i < s.lives; i++) sphere(ctx, s.W - 24 - i * 18, s.T / 2, 6.5, '#f43f5e', 1.5);
 
     ctx.textAlign = 'center';
@@ -589,7 +542,7 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   stage.fit();
   begin();
   stage.ready = true;
-  if (!net) showStart();
+  showStart();
   document.fonts?.load(`700 16px ${SANS}`).then(() => sprites.clear(), () => {});
   raf = requestAnimationFrame(loop);
 

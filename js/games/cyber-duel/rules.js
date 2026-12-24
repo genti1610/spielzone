@@ -4,22 +4,26 @@ import { clamp } from '../prism/kit.js';
 
 export const DT = 1 / 120;
 const SUB = 4; // 480 Hz puck
-export const TW = 680; // goal to goal
-export const TH = 370; // across
+export const TW = 900; // goal to goal
+export const TH = 540; // across
 export const PAD_X = [40, TW - 40];
-export const THICK = 14;
-export const PAD = 82;
-export const WIDE = 122;
-export const R = 9;
+export const THICK = 15;
+export const PAD = 92;
+export const WIDE = 142;
+export const R = 10;
 export const WIN = 7;
-const MAGNUS = 0.34;
+const MAGNUS = 0.36;
+const TOP = 1450; // no puck is ever faster
+const KEYS = 720; // paddle speed with the keyboard
+export const GATE = 23;
 const HOLD = 0.13; // a remote player's own hit may arrive this much later than the puck
 
-// react: seconds before the computer answers a new shot, err: aiming error, read: how much spin it anticipates
+// react: seconds before the computer answers a new shot, err: aiming error, read: how much spin it anticipates,
+// aim: how close to the edge it plays, open: how often into the open side, smash: how often it hits hard
 export const LEVELS = [
-  { name: 'Leicht', speed: 240, react: 0.24, err: 64, read: 0.2, aim: 0.2, mult: 1 },
-  { name: 'Mittel', speed: 330, react: 0.15, err: 50, read: 0.6, aim: 0.45, mult: 1.5 },
-  { name: 'Schwer', speed: 455, react: 0.07, err: 36, read: 0.9, aim: 0.6, mult: 2 },
+  { name: 'Leicht', speed: 330, react: 0.26, err: 62, read: 0.2, aim: 0.2, open: 0, smash: 0, mult: 1 },
+  { name: 'Mittel', speed: 540, react: 0.15, err: 40, read: 0.65, aim: 0.6, open: 0.3, smash: 0.12, mult: 1.5 },
+  { name: 'Schwer', speed: 800, react: 0.07, err: 25, read: 0.95, aim: 0.85, open: 0.65, smash: 0.28, mult: 2 },
 ];
 
 export const face = (side) => (side === 0 ? PAD_X[0] + THICK / 2 : PAD_X[1] - THICK / 2);
@@ -28,7 +32,7 @@ const dirOf = (side) => (side === 0 ? 1 : -1); // away from this side
 /** Flight of a puck for dt seconds: spin curve and rails. Returns true if it touched a rail. */
 export function fly(b, dt) {
   const sp = Math.hypot(b.vx, b.vy);
-  b.vy = clamp(b.vy + b.spin * b.vx * MAGNUS * dt, -sp * 0.84, sp * 0.84);
+  b.vy = clamp(b.vy + b.spin * b.vx * MAGNUS * dt, -sp * 0.88, sp * 0.88);
   b.vx = (b.vx >= 0 ? 1 : -1) * Math.sqrt(Math.max(120 * 120, sp * sp - b.vy * b.vy));
   b.spin *= Math.pow(0.89, dt);
   b.x += b.vx * dt;
@@ -48,13 +52,13 @@ export function meets(b, side, y, h, slack = 0) {
 export function strike(b, side, y, h, vel, smash) {
   const dir = dirOf(side);
   const hit = clamp((b.y - y) / (h / 2), -1, 1);
-  const base = Math.min(820, Math.max(390, Math.hypot(b.vx, b.vy) / (b.power ? 1.22 : 1)) * 1.055);
-  const sp = smash ? Math.min(930, base * 1.26) : base;
-  const ang = clamp(hit * 0.82 + vel * 0.00055, -0.98, 0.98);
+  const base = Math.min(1280, Math.max(540, Math.hypot(b.vx, b.vy) / (b.power ? 1.22 : 1)) * 1.075);
+  const sp = smash ? Math.min(TOP, base * 1.26) : base;
+  const ang = clamp(hit * 0.92 + vel * 0.00045, -1.08, 1.08);
   b.vx = dir * Math.cos(ang) * sp;
   b.vy = Math.sin(ang) * sp;
   b.x = face(side) + dir * (R + 0.1);
-  b.spin = clamp(b.spin * 0.25 + dir * (vel / 115 + hit * 0.95), -4.6, 4.6);
+  b.spin = clamp(b.spin * 0.25 + dir * (vel / 135 + hit * 1.05), -5.2, 5.2);
   b.last = side;
   b.power = smash;
   b.n += 1;
@@ -70,7 +74,12 @@ export function createMatch(on) {
   function brief(b) {
     b.wait = [0, 1].map((i) => (s.pads[i].ai === null ? 0 : LEVELS[s.pads[i].ai].react));
     b.err = Math.random() * 2 - 1;
-    b.aim = Math.random() * 2 - 1;
+    b.aim = [0, 1].map((i) => {
+      const a = Math.random() * 2 - 1;
+      // the better ones play into the open side
+      const open = Math.sign(s.pads[1 - i].y - TH / 2) || 1;
+      return s.pads[i].ai !== null && Math.random() < LEVELS[s.pads[i].ai].open ? Math.abs(a) * open : a;
+    });
   }
   /** Remembers the puck after anything a guest cannot calculate, so it can continue exactly from there. */
   function mark(b) { b.mark = [s.t, b.x, b.y, b.vx, b.vy, b.spin, b.power ? 1 : 0, b.n]; }
@@ -88,8 +97,8 @@ export function createMatch(on) {
   function serve(power) {
     s.rally = 0;
     s.server = -1;
-    const a = (Math.random() - 0.5) * 0.62;
-    const sp = power ? 470 : 360;
+    const a = (Math.random() - 0.5) * 0.7;
+    const sp = power ? 680 : 500;
     s.balls = [puck(TW / 2, TH / 2, Math.cos(a) * sp * s.dir, Math.sin(a) * sp, (Math.random() - 0.5) * 0.8, s.dir > 0 ? 0 : 1, power)];
     on('serve', { power });
   }
@@ -110,10 +119,10 @@ export function createMatch(on) {
     const lv = LEVELS[s.pads[side].ai];
     const c = { x: b.x, y: b.y, vx: b.vx, vy: b.vy, spin: b.spin * lv.read };
     const dir = dirOf(side);
-    for (let i = 0; i < 200 && (c.x - face(side)) * dir > 0; i++) fly(c, 1 / 60);
+    for (let i = 0; i < 240 && (c.x - face(side)) * dir > 0; i++) fly(c, 1 / 60);
     // faster shots are harder to read, so every level stays beatable
-    const pace = clamp(Math.hypot(b.vx, b.vy) / 450, 0.75, 1.8);
-    return c.y + b.err * lv.err * pace + b.aim * lv.aim * s.pads[side].h * 0.4;
+    const pace = clamp(Math.hypot(b.vx, b.vy) / 680, 0.75, 1.8);
+    return c.y + b.err * lv.err * pace + b.aim[side] * lv.aim * s.pads[side].h * 0.4;
   }
   function think(side) {
     const p = s.pads[side];
@@ -147,7 +156,7 @@ export function createMatch(on) {
 
   function returned(b, side, y, vel) {
     const p = s.pads[side];
-    const hard = p.armed || p.smash > 0;
+    const hard = p.armed || p.smash > 0 || (p.ai !== null && Math.random() < LEVELS[p.ai].smash);
     p.armed = false;
     p.smash = 0;
     p.claim = null;
@@ -170,7 +179,8 @@ export function createMatch(on) {
     const c = p.claim;
     if (c && c.id === b.id) {
       p.claim = null;
-      if (Math.abs(b.y - c.y) <= p.h / 2 + R + 22) {
+      if (c.miss) { b.missed = true; return false; } // they saw it slip past: no return out of nowhere
+      if (Math.abs(b.y - c.y) <= p.h / 2 + R + 30) {
         if (c.smash) p.smash = 0.1;
         p.y = clamp(c.y, p.h / 2, TH - p.h / 2);
         returned(b, side, p.y, clamp(c.vel, -2600, 2600));
@@ -180,7 +190,7 @@ export function createMatch(on) {
     b.held += DT / SUB;
     if (b.held < HOLD) return true;
     b.held = 0;
-    if (Math.abs(b.y - p.y) <= p.h / 2 + R) returned(b, side, p.y, clamp(p.vel, -700, 700));
+    if (Math.abs(b.y - p.y) <= p.h / 2 + R) returned(b, side, p.y, clamp(p.vel, -900, 900));
     else b.missed = true;
     return false;
   }
@@ -205,8 +215,9 @@ export function createMatch(on) {
     else if (g.kind === 'power') {
       s.pads[b.last].armed = true;
       b.power = true;
-      b.vx *= 1.24;
-      b.vy *= 1.24;
+      const f = Math.min(1.24, TOP / Math.hypot(b.vx, b.vy));
+      b.vx *= f;
+      b.vy *= f;
     } else if (s.balls.length + fresh.length < 3) {
       const sp = Math.hypot(b.vx, b.vy);
       const a = Math.atan2(-b.vy || 80, b.vx) + (b.vy >= 0 ? -0.28 : 0.28);
@@ -229,7 +240,7 @@ export function createMatch(on) {
     }
     if (!s.gate && (s.gateT -= DT) <= 0) {
       const r = Math.random();
-      s.gate = { x: TW / 2 + (Math.random() - 0.5) * 150, y: 65 + Math.random() * (TH - 130), kind: r < 0.35 ? 'wide' : r < 0.68 ? 'multi' : 'power' };
+      s.gate = { x: TW / 2 + (Math.random() - 0.5) * 260, y: 80 + Math.random() * (TH - 160), kind: r < 0.35 ? 'wide' : r < 0.68 ? 'multi' : 'power' };
       s.gateT = 8.5;
     }
     const fresh = [];
@@ -245,7 +256,7 @@ export function createMatch(on) {
         }
         if (waits) continue;
         if (fly(b, DT / SUB)) on('rail', { x: b.x, y: b.y });
-        if (s.gate && Math.hypot(b.x - s.gate.x, b.y - s.gate.y) < 18 + R) takeGate(b, fresh);
+        if (s.gate && Math.hypot(b.x - s.gate.x, b.y - s.gate.y) < GATE + R) takeGate(b, fresh);
         const side = b.x < -18 ? 1 : b.x > TW + 18 ? 0 : -1;
         if (side < 0) continue;
         s.balls.splice(s.balls.indexOf(b), 1);
@@ -269,7 +280,7 @@ export function createMatch(on) {
 export function steer(p, dt, rate = 32) {
   if (p.neg !== p.pos) {
     p.target = null;
-    p.y += (p.pos ? 455 : -455) * dt;
+    p.y += (p.pos ? KEYS : -KEYS) * dt;
   } else if (p.target !== null) p.y += (p.target - p.y) * Math.min(1, dt * rate);
   p.y = clamp(p.y, p.h / 2, TH - p.h / 2);
 }

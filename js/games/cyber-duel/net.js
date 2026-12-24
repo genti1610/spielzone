@@ -139,7 +139,7 @@ export function createHost(net, match) {
     net.on('hit', (d, from) => {
       const side = h.seats.indexOf(from);
       if (side < 0 || !d || ![d.id, d.y, d.v].every(num)) return;
-      s.pads[side].claim = { id: d.id, y: d.y, vel: d.v, smash: d.s === 1 };
+      s.pads[side].claim = { id: d.id, y: d.y, vel: d.v, smash: d.s === 1, miss: d.m === 1 };
       s.pads[side].target = clamp(d.y, 0, TH);
     }),
     net.on('again', (_, from) => { if (h.seats.includes(from) || h.next?.includes(from)) again(); }),
@@ -323,7 +323,10 @@ export function createGuest(net, emit) {
           v.min = q.n;
           net.send('hit', { id, y: r1(own.y), v: Math.round(own.vel), s: hard ? 1 : 0 }, hostId());
           emit('hit', { side, x: q.x, y: q.y, hard });
-        } else if (check && (q.x - PAD_X[side]) * (side === 0 ? 1 : -1) < -6) v.passed = q.n;
+        } else if (check && (q.x - PAD_X[side]) * (side === 0 ? 1 : -1) < -6) {
+          v.passed = q.n;
+          net.send('hit', { id, y: r1(own.y), v: 0, m: 1 }, hostId());
+        }
       }
       v.at = at;
       const ease = Math.exp(-dt * 11);

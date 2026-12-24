@@ -23,13 +23,9 @@ addStrings({
 const KEY = 'spielzone_duell_v2';
 const CSS = `${screenCss('cd', '#5eead4', '#04211c', '#080a13')}
 .cd-menu{position:absolute;left:50%;top:0;transform:translateX(-50%);background:none;padding:0 12px!important;color:#c9d1df;font-weight:600!important;min-height:52px!important}
-.cd-menu span{display:block;padding:6px 14px;border-radius:9px;background:#ffffff17;box-shadow:inset 0 0 0 1px #ffffff2b;font-size:15px}
-.cd-menu:hover span{background:#ffffff2b;color:#fff}
+.cd-menu span{display:block;padding:6px 14px;border-radius:9px;background:#1c2536d9;box-shadow:inset 0 0 0 1px #ffffff2b;font-size:15px}
+.cd-menu:hover span{background:#33405aee;color:#fff}
 .cd.up .cd-menu{left:auto;right:14px;top:50%;transform:translateY(-50%)}
-.cd-help{position:absolute;left:0;right:0;bottom:13px;pointer-events:none;color:#b3bdce;font-size:15px}
-.cd.up .cd-help,.cd.low .cd-help{display:none}
-.cd.up .cd-help.watch{display:block;bottom:auto;top:50%;transform:translateY(-50%)}
-.cd.up .cd-help.watch span{padding:6px 14px;border-radius:9px;background:#080a13cc}
 .cd-score{display:flex;justify-content:center;gap:.35em;font-family:${DISPLAY};font-weight:800;font-size:clamp(50px,12cqmin,88px);line-height:1;font-variant-numeric:tabular-nums}
 .cd-score b:first-child{color:#5eead4}.cd-score b:last-child{color:#b7a2ff}
 .cd-turned{position:absolute;left:0;right:0;top:15%;transform:rotate(180deg);font-family:${DISPLAY};font-weight:800;font-size:40px;pointer-events:none}
@@ -47,10 +43,9 @@ export function mountCyberDuel(container, { onScore, getBest, sound, net }) {
 
   const root = document.createElement('div');
   root.className = 'cd';
-  root.innerHTML = `<style>${CSS}</style><p class="cd-help"></p><button type="button" class="cd-menu" data-do="quit" hidden><span>${t('Menü')}</span></button><div class="cd-screen" hidden></div>`;
+  root.innerHTML = `<style>${CSS}</style><button type="button" class="cd-menu" data-do="quit" hidden><span>${t('Menü')}</span></button><div class="cd-screen" hidden></div>`;
   container.append(root);
   const screen = root.querySelector('.cd-screen');
-  const help = root.querySelector('.cd-help');
   const quit = root.querySelector('.cd-menu');
 
   const match = !net || hosting ? createMatch(onEvent) : null;
@@ -64,6 +59,7 @@ export function mountCyberDuel(container, { onScore, getBest, sound, net }) {
   let shown = ''; // key of the open screen
   let endedAt = 0;
   let leaving = 0;
+  let helped = 0;
   let acc = 0;
   let last = 0;
   let raf = 0;
@@ -72,7 +68,6 @@ export function mountCyberDuel(container, { onScore, getBest, sound, net }) {
   const stage = createStage(root, () => {
     view?.layout();
     root.classList.toggle('up', stage.h > stage.w * 1.15);
-    root.classList.toggle('low', stage.h < 430);
   }, () => frame(0));
   const view = createView(stage, quiet);
 
@@ -248,14 +243,11 @@ export function mountCyberDuel(container, { onScore, getBest, sound, net }) {
     view.turn(Boolean(net) && me === 1, two && !net);
     const canServe = s.server >= 0 && (net ? s.server === me : true);
     const hint = canServe ? t(touch ? 'Tippen für harten Aufschlag' : two && s.server === 1 ? 'Enter für harten Aufschlag' : 'Leertaste für harten Aufschlag') : '';
-    view.draw(s, guest || paused ? 1 : acc / DT, dt, { names: names(), hint, turnHint: two && !net && s.server === 1 && view.v.portrait, quietScores: Boolean(shown) });
     const watching = Boolean(net) && me < 0;
-    const text = s.phase !== 'play' ? '' : watching ? t('Du schaust zu') : two && !net ? t(touch ? 'Ziehen bewegt, Tippen ist ein Smash' : 'Links: W, S und Leertaste · Rechts: ↑, ↓ und Enter') : `${net ? `${t(me ? 'Du spielst rechts' : 'Du spielst links')} · ` : ''}${t(touch ? 'Ziehen bewegt, Tippen ist ein Smash' : 'Schwung gibt Spin, Klick oder Leertaste ist ein Smash')}`;
-    if (help.dataset.text !== text) {
-      help.dataset.text = text;
-      help.innerHTML = `<span>${text}</span>`;
-      help.classList.toggle('watch', watching);
-    }
+    const tip = s.phase !== 'play' ? '' : watching ? t('Du schaust zu') : two && !net ? t(touch ? 'Ziehen bewegt, Tippen ist ein Smash' : 'Links: W, S und Leertaste · Rechts: ↑, ↓ und Enter') : `${net ? `${t(me ? 'Du spielst rechts' : 'Du spielst links')} · ` : ''}${t(touch ? 'Ziehen bewegt, Tippen ist ein Smash' : 'Schwung gibt Spin, Klick oder Leertaste ist ein Smash')}`;
+    // the hint lies on the table for the first seconds only
+    helped = tip ? helped + dt : 0;
+    view.draw(s, guest || paused ? 1 : acc / DT, dt, { names: names(), hint, turnHint: two && !net && s.server === 1 && view.v.portrait, quietScores: Boolean(shown), tip, tipFade: watching ? 1 : clamp(8 - helped, 0, 1) });
   }
   function loop(now) {
     raf = requestAnimationFrame(loop);
