@@ -11,7 +11,7 @@ export const CSS = `
 .gf-stage{position:absolute;inset:0}
 .gf-title,.gf h2,.gf-main,.gf-num,.gf-ban{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:700}
 .gf-hud{position:absolute;inset:0;pointer-events:none}
-.gf-bar{position:absolute;left:0;right:0;top:0;padding:12px 20px 0;display:flex;gap:22px;align-items:center;height:56px}
+.gf-bar{position:absolute;left:0;right:0;top:0;padding:12px max(20px,calc(12px + env(safe-area-inset-right,0px))) 0 max(20px,calc(12px + env(safe-area-inset-left,0px)));display:flex;gap:22px;align-items:center;height:56px}
 .gf-tag{display:flex;align-items:center;gap:8px;font-weight:700;text-shadow:0 1px 8px #0a081c}
 .gf-tag svg{color:var(--gold)}
 .gf-num{font-size:26px;font-variant-numeric:tabular-nums;line-height:1}
@@ -24,14 +24,14 @@ export const CSS = `
 .gf-lives{gap:7px}
 .gf-lives svg{width:15px;height:15px;color:var(--ink)}
 .gf-lives svg.no{color:#6a63a0;opacity:.75}
-.gf-hint{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);background:rgba(16,13,38,.88);font-weight:600;font-size:16px;border-radius:6px;padding:9px 16px;width:max-content;max-width:88%;text-align:center;transition:opacity .25s}
+.gf-hint{position:absolute;left:50%;bottom:max(6%,calc(10px + env(safe-area-inset-bottom,0px)));transform:translateX(-50%);background:rgba(16,13,38,.88);font-weight:600;font-size:16px;border-radius:6px;padding:9px 16px;width:max-content;max-width:88%;text-align:center;transition:opacity .25s}
 .gf-hint.off{opacity:0}
 .gf-ban{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);font-size:clamp(34px,9cqw,68px);line-height:1;letter-spacing:-.035em;text-align:center;opacity:0;text-shadow:0 2px 24px #0a081c,0 0 3px #0a081c}
 .gf-ban small{display:block;font:600 max(17px,.32em)/1.3 "Figtree",system-ui,sans-serif;letter-spacing:0;color:var(--ink);margin-top:.4em}
 .gf-ban.go{animation:gf-ban 1.4s ease-out}
 @keyframes gf-ban{0%{opacity:0}12%{opacity:1}72%{opacity:1}100%{opacity:0}}
 
-.gf-screen{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px 4.5%;background:linear-gradient(90deg,rgba(12,10,32,.36),rgba(12,10,32,.12) 55%,rgba(12,10,32,.5))}
+.gf-screen{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px max(4.5%,calc(12px + env(safe-area-inset-right,0px))) max(18px,calc(10px + env(safe-area-inset-bottom,0px))) max(4.5%,calc(12px + env(safe-area-inset-left,0px)));background:linear-gradient(90deg,rgba(12,10,32,.36),rgba(12,10,32,.12) 55%,rgba(12,10,32,.5))}
 .gf-title{font-size:clamp(48px,min(10.6cqw,21cqh),136px);line-height:.86;letter-spacing:-.055em;font-weight:800;text-shadow:0 2px 30px rgba(10,8,28,.7)}
 .gf-title span{display:block;width:max-content}
 .gf-title span+span{color:var(--line);transform:rotate(180deg);transform-origin:50% 53%}
@@ -48,11 +48,11 @@ export const CSS = `
 .gf-row{display:flex;gap:8px}
 .gf .gf-quiet{flex:1;background:var(--key);border-radius:5px;min-height:46px;padding:0 10px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .gf .gf-quiet:hover{background:var(--key2)}
-.gf.up .gf-screen{flex-direction:column;justify-content:space-between;padding:9cqh 14px 16px;background:linear-gradient(rgba(12,10,32,.5),rgba(12,10,32,.05) 45%,rgba(12,10,32,.6))}
+.gf.up .gf-screen{flex-direction:column;justify-content:space-between;padding:9cqh max(14px,env(safe-area-inset-right,0px)) max(16px,calc(10px + env(safe-area-inset-bottom,0px))) max(14px,env(safe-area-inset-left,0px));background:linear-gradient(rgba(12,10,32,.5),rgba(12,10,32,.05) 45%,rgba(12,10,32,.6))}
 .gf.up .gf-title{font-size:min(23cqw,13cqh);display:flex;flex-direction:column;align-items:center}
-.gf.up .gf-bar{padding:10px 14px 0;gap:14px}.gf.up .gf-num{font-size:22px}
-.gf.up .gf-screen:has(.gf-map),.gf.up .gf-screen:has(.gf-end){padding:14px 12px}
-.gf.low .gf-screen{padding:8px 4%}
+.gf.up .gf-bar{padding:10px max(14px,env(safe-area-inset-right,0px)) 0 max(14px,env(safe-area-inset-left,0px));gap:14px}.gf.up .gf-num{font-size:22px}
+.gf.up .gf-screen:has(.gf-map),.gf.up .gf-screen:has(.gf-end){padding:14px max(12px,env(safe-area-inset-right,0px)) max(14px,calc(10px + env(safe-area-inset-bottom,0px))) max(12px,env(safe-area-inset-left,0px))}
+.gf.low .gf-screen{padding:8px max(4%,calc(12px + env(safe-area-inset-right,0px))) max(8px,calc(6px + env(safe-area-inset-bottom,0px))) max(4%,calc(12px + env(safe-area-inset-left,0px)))}
 .gf.low .gf-card{gap:8px;padding:12px 14px;overflow:auto;touch-action:pan-y}
 .gf.low .gf-main{min-height:50px;font-size:21px}.gf.low .gf-note{display:none}.gf.low .gf-card h2{font-size:27px}
 .gf.low .gf-bar{padding-top:4px;height:44px}

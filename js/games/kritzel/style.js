@@ -197,7 +197,7 @@ background-color:var(--himmel);color:var(--tinte);font:500 15px/1.35 "Figtree",s
 @keyframes kr-stempel{0%{transform:rotate(16deg) scale(2.6);opacity:0}16%,78%{transform:rotate(8deg);opacity:1}100%{transform:rotate(8deg);opacity:0}}
 
 /* No people column while the phone is wide but low */
-.kr.is-flat .kr-play{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr) 250px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"pad slip" "pad side"}
+.kr.is-flat .kr-play{padding:6px calc(6px + env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) calc(6px + env(safe-area-inset-left,0px));gap:6px;grid-template-columns:minmax(0,1fr) 250px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"pad slip" "pad side"}
 .kr.is-flat .kr-slip{min-height:44px;padding:3px 8px;grid-template-columns:minmax(0,1fr) auto}.kr.is-flat .kr-slip>.r{display:none}.kr.is-flat .kr-slip>.m{text-align:left}
 .kr.is-flat .kr-slip strong{font-size:19px}.kr.is-flat .kr-letters{justify-content:flex-start;font-size:16px;gap:3px}.kr.is-flat .kr-letters i{height:27px}
 .kr.is-flat .kr-people{display:none}
@@ -205,7 +205,7 @@ background-color:var(--himmel);color:var(--tinte);font:500 15px/1.35 "Figtree",s
 .kr.is-flat .kr-pencils{grid-template-columns:repeat(8,minmax(0,1fr));height:100px}.kr.is-flat .kr-pencils button{height:62px;margin-bottom:-18px;transform:translateY(10px)}.kr.is-flat .kr-pencils button[aria-pressed=true]{transform:translateY(-1px)}
 .kr.is-flat .kr-side{overflow-y:auto}.kr.is-flat.is-draw .kr-card>p:first-child{display:none}.kr.is-flat .kr-card{padding:8px}
 .kr.is-flat .kr-row2{flex-wrap:wrap}.kr.is-flat .kr-tool{flex-basis:17%}
-.kr.is-flat .kr-panel{left:8px;top:8px;bottom:8px;width:58%}
+.kr.is-flat .kr-panel{left:calc(8px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:58%}
 .kr.is-flat .kr-panel>header{padding:8px 16px 4px 10px}.kr.is-flat .kr-panel h2{font-size:24px}.kr.is-flat .kr-panel h2 svg{display:none}
 .kr.is-flat .kr-foot{padding:6px 14px 12px 8px;grid-template-columns:1fr auto;align-items:center}
 .kr.is-flat .kr-hero{left:80%}

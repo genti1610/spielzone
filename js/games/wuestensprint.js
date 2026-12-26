@@ -26,7 +26,7 @@ const CSS = `
 .sl p,.sl h2{margin:0}
 .sl-stage{position:absolute;inset:0}
 .sl-num,.sl-title,.sl-go{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
-.sl-hud{position:absolute;inset:clamp(10px,2.6cqh,22px) clamp(14px,2.4cqw,30px) auto;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:0 1px 12px rgba(20,6,10,.6)}
+.sl-hud{position:absolute;top:clamp(10px,2.6cqh,22px);left:max(clamp(14px,2.4cqw,30px),calc(10px + env(safe-area-inset-left,0px)));right:max(clamp(14px,2.4cqw,30px),calc(10px + env(safe-area-inset-right,0px)));display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:0 1px 12px rgba(20,6,10,.6)}
 .sl-now{font-size:clamp(38px,min(10cqh,12cqw),68px);line-height:.95;letter-spacing:-.03em}
 .sl-now small{font-size:.42em;letter-spacing:0;margin-left:.18em;font-weight:600}
 .sl-best{text-align:right;font-weight:600;font-size:15px;line-height:1.25}
@@ -364,12 +364,21 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
   window.addEventListener('blur', letGo);
   offs.push(onLang(() => { showPanel(); drawBest(); }));
 
-  const observer = new ResizeObserver(() => {
+  const syncSize = () => {
     view.resize();
     root.classList.toggle('up', root.clientHeight > root.clientWidth);
-    root.classList.toggle('low', root.clientHeight < 480);
-  });
+    root.classList.toggle('low', root.clientHeight < 500);
+  };
+  let rotateRaf = 0;
+  const onRotate = () => {
+    syncSize();
+    cancelAnimationFrame(rotateRaf);
+    rotateRaf = requestAnimationFrame(syncSize);
+  };
+  const observer = new ResizeObserver(syncSize);
   observer.observe(root);
+  window.addEventListener('orientationchange', onRotate);
+  window.visualViewport?.addEventListener('resize', syncSize);
   showPanel();
   raf = requestAnimationFrame(frame);
 
@@ -393,10 +402,13 @@ export function mountWuestensprint(container, { onScore = () => {}, sound, net }
       if (destroyed) return;
       destroyed = true;
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(rotateRaf);
       party?.destroy();
       timers.forEach(clearTimeout);
       offs.forEach((off) => off());
       observer.disconnect();
+      window.removeEventListener('orientationchange', onRotate);
+      window.visualViewport?.removeEventListener('resize', syncSize);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('keydown', onKeyDown);

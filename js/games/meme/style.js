@@ -224,7 +224,7 @@ button.mm-pick:hover{background:#453252}
 
 /* ceremony */
 .mm-final{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:var(--kante) transparent}
-.mm-finalin{max-width:1120px;margin:0 auto;padding:26px 24px 0;display:grid;gap:18px}
+.mm-finalin{max-width:1120px;margin:0 auto;padding:26px max(24px,calc(12px + env(safe-area-inset-right,0px))) env(safe-area-inset-bottom,0px) max(24px,calc(12px + env(safe-area-inset-left,0px)));display:grid;gap:18px}
 .mm-final header{text-align:center}
 .mm-final header p{color:var(--leise);font-weight:650}
 .mm-final header h2{font-size:clamp(34px,6cqw,58px);letter-spacing:-.03em;color:var(--papier);overflow-wrap:anywhere}
@@ -297,13 +297,13 @@ button.mm-pick:hover{background:#453252}
 .is-tall .mm-finalin{padding:20px 16px 0}
 
 /* phone, sideways */
-.is-flat .mm-panel{left:10px;top:8px;bottom:8px;width:54%}
+.is-flat .mm-panel{left:calc(10px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:54%}
 .is-flat .mm-hero{left:55%}
 .is-flat .mm-panel>header{padding:8px 16px 2px}.is-flat .mm-panel h2{font-size:25px}.is-flat .mm-panel h2 br{display:none}
 .is-flat .mm-scroll{padding:10px 16px}
 .is-flat .mm-foot{padding:7px 14px 11px;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:center}
 .is-flat .mm-in span,.is-flat .mm-go p{display:none}.is-flat .mm-in li{width:38px}
-.is-flat .mm-play{padding:5px 12px 7px;gap:3px}
+.is-flat .mm-play{padding:5px calc(12px + env(safe-area-inset-right,0px)) calc(7px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px));gap:3px}
 .is-flat .mm-people{display:none}
 .is-flat .mm-top{min-height:40px}.is-flat .mm-time{height:38px;font-size:22px}
 .is-flat .mm-title{display:flex;align-items:baseline;gap:10px}.is-flat .mm-title b{font-size:20px}

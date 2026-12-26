@@ -119,10 +119,10 @@ export const CSS = `
 .ludo.is-tall .ludo-status strong{font-size:19px}
 .ludo.is-tall .ludo-tries{position:absolute;right:12px;top:4px}
 .ludo.is-tall .ludo-tries span{display:none}
-.ludo.is-tall .ludo-act{position:absolute;right:10px;bottom:12px;width:calc(100% - 158px)}
-.ludo.is-tall .ludo-tools{left:auto;right:10px;bottom:80px;width:calc(100% - 158px)}
+.ludo.is-tall .ludo-act{position:absolute;right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));width:calc(100% - 158px - env(safe-area-inset-right,0px))}
+.ludo.is-tall .ludo-tools{left:auto;right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(80px + env(safe-area-inset-bottom,0px));width:calc(100% - 158px - env(safe-area-inset-right,0px))}
 .ludo.is-tall .ludo-tools button{flex:1;padding:0 6px 2px;font-size:14px}
-.ludo.is-tall .ludo-panel{left:8px;right:8px;bottom:8px;top:auto;width:auto;height:64%;border-radius:18px}
+.ludo.is-tall .ludo-panel{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));top:auto;width:auto;height:64%;border-radius:18px}
 .ludo.is-tall .ludo-panel.is-result{height:auto;max-height:62%}
 .ludo.is-tall .ludo-head{padding:12px 16px 0}
 .ludo.is-tall .ludo-head h2{font-size:30px}
@@ -135,7 +135,7 @@ export const CSS = `
 .ludo.is-tall .ludo-toast{top:166px}
 
 /* Phones held sideways */
-.ludo.is-short .ludo-players{width:134px;gap:5px;left:8px;top:8px}
+.ludo.is-short .ludo-players{width:134px;gap:5px;left:calc(8px + env(safe-area-inset-left,0px));top:8px}
 .ludo.is-short .ludo-player{grid-template-columns:26px 1fr;padding:4px 6px 6px;column-gap:7px}
 .ludo.is-short .ludo-player .ludo-sym{width:26px;height:26px;border-radius:7px}
 .ludo.is-short .ludo-player .ludo-sym svg{width:17px;height:17px}
@@ -144,7 +144,7 @@ export const CSS = `
 .ludo.is-short .ludo-pips{grid-column:2;margin-top:2px}
 .ludo.is-short .ludo-pips u{width:7px;height:7px}
 .ludo.is-short .ludo-player .ludo-place{grid-column:2;font-size:14px;line-height:12px}
-.ludo.is-short .ludo-side{width:190px;right:8px;top:8px;bottom:8px}
+.ludo.is-short .ludo-side{width:190px;right:calc(8px + env(safe-area-inset-right,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px))}
 .ludo.is-short .ludo-status{min-height:0;padding:7px 10px 10px}
 .ludo.is-short .ludo-status strong{font-size:17px}
 .ludo.is-short .ludo-status p{font-size:13.5px;margin-top:1px;line-height:1.25}
@@ -152,11 +152,11 @@ export const CSS = `
 .ludo.is-short .ludo-tries span{display:none}
 .ludo.is-short .ludo-tries u{width:17px;height:17px}
 .ludo.is-short .ludo-main{min-height:46px;font-size:18px!important}
-.ludo.is-short .ludo-tools{left:8px;bottom:8px;gap:5px}
+.ludo.is-short .ludo-tools{left:calc(8px + env(safe-area-inset-left,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));gap:5px}
 .ludo.is-short .ludo-tools button{padding:0 9px 2px;font-size:13px;min-height:44px}
 .ludo.is-short .ludo-tools svg{display:none}
-.ludo.is-short .ludo-panel{left:8px;top:8px;bottom:8px;width:56%}
-.ludo.is-short .ludo-menu{left:auto;right:8px}
+.ludo.is-short .ludo-panel{left:calc(8px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:56%}
+.ludo.is-short .ludo-menu{left:auto;right:calc(8px + env(safe-area-inset-right,0px))}
 .ludo.is-short .ludo-head{padding:8px 14px 0}
 .ludo.is-short .ludo-head h2{font-size:22px}
 .ludo.is-short .ludo-tabs{padding:4px 10px 0}

@@ -35,7 +35,7 @@ const CSS = `
 .ep button{font:inherit;color:inherit;border:0;margin:0;cursor:pointer;touch-action:manipulation}
 .ep-stage{position:absolute;inset:0}
 .ep-title,.ep-num,.ep-say,.ep-go{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-variant-numeric:tabular-nums}
-.ep-hud{position:absolute;left:0;right:0;top:0;height:86px;padding:0 26px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;pointer-events:none}
+.ep-hud{position:absolute;left:0;right:0;top:0;height:86px;padding:0 max(26px,calc(12px + env(safe-area-inset-right,0px))) 0 max(26px,calc(12px + env(safe-area-inset-left,0px)));display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;pointer-events:none}
 .ep-hud small{display:block;font-size:14px;font-weight:600;color:#d9b9c4}
 .ep-round .ep-num{font-size:40px;font-weight:800;line-height:1}
 .ep-best{text-align:right}
@@ -46,9 +46,9 @@ const CSS = `
 .ep-say::after{content:"";display:block;height:4px;border-radius:2px;margin:9px auto 0;width:44px;background:#5c3a48}
 .ep-say.you::after{background:#ffa3c0;width:100%}
 .ep-say.bad::after{background:#ff4f45;width:100%}
-.ep-time{position:absolute;left:26px;right:26px;top:84px;height:4px;border-radius:2px;background:#3b222d;overflow:hidden}
+.ep-time{position:absolute;left:max(26px,calc(12px + env(safe-area-inset-left,0px)));right:max(26px,calc(12px + env(safe-area-inset-right,0px)));top:84px;height:4px;border-radius:2px;background:#3b222d;overflow:hidden}
 .ep-time i{display:block;height:100%;background:#ffa3c0;transform-origin:left}
-.ep-ui{position:absolute;inset:0;width:47%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:18px 0 18px 5%}
+.ep-ui{position:absolute;inset:0;width:47%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:18px 0 max(18px,calc(10px + env(safe-area-inset-bottom,0px))) max(5%,calc(14px + env(safe-area-inset-left,0px)))}
 .ep-title{font-size:clamp(54px,min(8.6cqw,19cqh),128px);font-weight:800;line-height:.9;letter-spacing:-.05em}
 .ep-total{font-size:clamp(54px,min(8.6cqw,20cqh),128px);font-weight:800;line-height:.9;letter-spacing:-.04em}
 .ep-line{font-size:18px;font-weight:600;margin-top:12px!important}
@@ -64,17 +64,17 @@ const CSS = `
 .ep-quiet:hover{background:rgba(255,196,213,.12)}
 .ep :focus-visible{outline:3px solid #fff;outline-offset:3px}
 .ep-foot{display:flex;flex-direction:column;align-items:flex-start}
-.ep.up .ep-ui{width:100%;padding:5cqh 14px 3cqh;justify-content:space-between;align-items:center;text-align:center}
+.ep.up .ep-ui{width:100%;padding:5cqh max(14px,env(safe-area-inset-right,0px)) max(3cqh,calc(12px + env(safe-area-inset-bottom,0px))) max(14px,env(safe-area-inset-left,0px));justify-content:space-between;align-items:center;text-align:center}
 .ep.up .ep-foot{align-items:center}.ep.up .ep-quiet{margin-left:0}.ep.up .ep-modes{justify-content:center;margin-top:14px}.ep.up .ep-go{margin-top:0}
 .ep.up .ep-title,.ep.up .ep-total{font-size:min(18.5cqw,11cqh)}
-.ep.up .ep-hud{height:132px;padding:12px 18px 0;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0}
+.ep.up .ep-hud{height:132px;padding:12px max(18px,env(safe-area-inset-right,0px)) 0 max(18px,env(safe-area-inset-left,0px));grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0}
 .ep.up .ep-say{grid-column:1/3;grid-row:2;font-size:27px}
 .ep.up .ep-round .ep-num{font-size:32px}.ep.up .ep-best .ep-num{font-size:21px}
-.ep.up .ep-time{top:134px;left:18px;right:18px}
-.ep.low .ep-hud{right:auto;width:206px;height:100%;padding:16px 0 16px 20px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between}
+.ep.up .ep-time{top:134px;left:max(18px,env(safe-area-inset-left,0px));right:max(18px,env(safe-area-inset-right,0px))}
+.ep.low .ep-hud{right:auto;width:calc(206px + env(safe-area-inset-left,0px));height:100%;padding:16px 0 max(16px,calc(10px + env(safe-area-inset-bottom,0px))) calc(20px + env(safe-area-inset-left,0px));display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between}
 .ep.low .ep-say,.ep.low .ep-best{text-align:left}.ep.low .ep-best p{justify-content:flex-start}.ep.low .ep-say{font-size:25px}.ep.low .ep-say::after{margin-left:0}
-.ep.low .ep-time{left:20px;right:auto;width:166px;top:auto;bottom:96px}
-.ep.low .ep-go{min-height:52px;margin-top:12px}.ep.low .ep-modes{margin-top:12px}.ep.low .ep-title,.ep.low .ep-total{font-size:58px}.ep.low .ep-line{margin-top:6px!important}.ep.low .ep-text{margin-top:4px!important}.ep.low .ep-ui{padding:8px 0 8px 26px;width:50%}.ep.low .ep-modes{gap:0}.ep.low .ep-modes button{padding:0 9px;font-size:15px}
+.ep.low .ep-time{left:calc(20px + env(safe-area-inset-left,0px));right:auto;width:166px;top:auto;bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+.ep.low .ep-go{min-height:52px;margin-top:12px}.ep.low .ep-modes{margin-top:12px}.ep.low .ep-title,.ep.low .ep-total{font-size:58px}.ep.low .ep-line{margin-top:6px!important}.ep.low .ep-text{margin-top:4px!important}.ep.low .ep-ui{padding:8px 0 max(8px,calc(6px + env(safe-area-inset-bottom,0px))) max(26px,calc(14px + env(safe-area-inset-left,0px)));width:50%}.ep.low .ep-modes{gap:0}.ep.low .ep-modes button{padding:0 9px;font-size:15px}
 `;
 
 function seeded(seed) {

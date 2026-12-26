@@ -112,28 +112,28 @@ export const CSS = `
 .sv-port .sv-own{display:none}
 .sv-port .sv-fleet h3{font-size:13.5px}
 .sv-port .sv-foe{right:8px;top:72px;width:calc(43% - 14px);align-content:flex-start;gap:6px 9px;padding:9px 11px 12px}
-.sv-port .sv-act{left:8px;right:8px;bottom:10px;flex-wrap:wrap}
+.sv-port .sv-act{left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));flex-wrap:wrap}
 .sv-port .sv-act .sv-tools{width:100%}
 .sv-port .sv-act .sv-tool{flex:1}
-.sv-port .sv-panel{left:8px;right:8px;width:auto;top:auto;transform:none;bottom:8px;max-height:64%}
+.sv-port .sv-panel{left:8px;right:8px;width:auto;top:auto;transform:none;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:64%}
 .sv-port .sv-head{padding:12px 18px 10px}
 .sv-port .sv-head h2{font-size:27px}
 .sv-port .sv-foot{padding-bottom:16px}
 .sv-port .sv-body{padding:12px 14px}
-.sv-low .sv-panel{left:8px;max-height:calc(100% - 16px);width:50%}
+.sv-low .sv-panel{left:calc(8px + env(safe-area-inset-left,0px));max-height:calc(100% - 16px - env(safe-area-inset-bottom,0px));width:50%}
 .sv-low .sv-head{padding:9px 16px 8px}
 .sv-low .sv-head h2{font-size:24px}
 .sv-low .sv-head p{display:none}
 .sv-low .sv-foot{padding:7px 14px 12px}
 .sv-low .sv-go{min-height:50px}
-.sv-low .sv-status{left:8px;top:8px;transform:none;width:31%;min-width:0;max-width:none;padding:6px 12px 9px;text-align:left}
+.sv-low .sv-status{left:calc(8px + env(safe-area-inset-left,0px));top:8px;transform:none;width:31%;min-width:0;max-width:none;padding:6px 12px 9px;text-align:left}
 .sv-low .sv-status strong{font-size:17px}
 .sv-low .sv-status span{font-size:13.5px}
-.sv-low .sv-menu{right:8px;top:8px;width:46px;padding:0 0 3px}
+.sv-low .sv-menu{right:calc(8px + env(safe-area-inset-right,0px));top:8px;width:46px;padding:0 0 3px}
 .sv-low .sv-own{display:none}
-.sv-low .sv-foe{left:auto;right:8px;top:62px;bottom:auto;width:23%;gap:4px 8px;padding:7px 9px 10px}
+.sv-low .sv-foe{left:auto;right:calc(8px + env(safe-area-inset-right,0px));top:62px;bottom:auto;width:23%;gap:4px 8px;padding:7px 9px 10px}
 .sv-low .sv-foe s svg{height:14px}
-.sv-low .sv-act{right:8px;bottom:8px;width:23%;flex-wrap:wrap}
+.sv-low .sv-act{right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));width:23%;flex-wrap:wrap}
 .sv-low .sv-tool{min-width:0;min-height:46px;font-size:0!important}
 
 .sv-place .sv-body p{margin-bottom:10px}

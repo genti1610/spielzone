@@ -224,14 +224,14 @@ background-color:var(--tisch);color:var(--tinte);font:500 15px/1.35 "Figtree",sy
 .wa-gone{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:10;background:#ffe0a3;border-radius:10px;padding:8px 14px;font-weight:650;box-shadow:0 4px 10px rgba(60,10,0,.4);text-align:center;width:max-content;max-width:92%}
 
 /* Low and wide: phone held sideways */
-.wa.is-flat .wa-play{padding:6px;gap:6px;grid-template-columns:minmax(0,1fr) 268px}
+.wa.is-flat .wa-play{padding:6px calc(6px + env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) calc(6px + env(safe-area-inset-left,0px));gap:6px;grid-template-columns:minmax(0,1fr) 268px}
 .wa.is-flat .wa-map{padding:8px;margin-top:16px}
 .wa.is-flat .wa-map::before{top:-16px;height:17px}.wa.is-flat .wa-tab{top:-16px}
 .wa.is-flat .wa-board{gap:6px}
 .wa.is-flat .wa-sign{padding:3px 8px 7px;grid-template-columns:22px minmax(0,1fr) auto}
 .wa.is-flat .wa-sign .wa-sym{width:22px;height:22px}.wa.is-flat .wa-sign b{font-size:20px}.wa.is-flat .wa-sign small{display:none}
 .wa.is-flat .wa-slip{min-height:0;padding:6px 10px}.wa.is-flat .wa-word{font-size:21px}.wa.is-flat .wa-word i{font-size:17px}
-.wa.is-flat .wa-panel{left:8px;top:8px;bottom:8px;width:58%}
+.wa.is-flat .wa-panel{left:calc(8px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:58%}
 .wa.is-flat .wa-panel>header{padding:8px 16px 4px}.wa.is-flat .wa-panel h2{font-size:24px}
 .wa.is-flat .wa-foot{padding:6px 14px 12px;grid-template-columns:1fr auto;align-items:center}.wa.is-flat .wa-foot p{font-size:13px}
 .wa.is-flat .wa-hero{left:80%}

@@ -132,7 +132,7 @@ export const CSS = `
 .ds-pad.held{background:#43384c!important;box-shadow:inset 0 1px 0 rgba(255,240,225,.06);translate:0 1px}
 .ds-pad.drop{background:var(--ac)!important;color:var(--ink)}
 .ds-pad.drop.held{background:#ff9a70!important}
-.ds.up .ds-pads{height:136px}
+.ds.up .ds-pads{height:calc(136px + env(safe-area-inset-bottom,0px))}
 .ds.up .ds-pad{width:calc((100% - 48px)/5);height:60px}
 .ds.up .ds-pad.left{left:8px;top:0}.ds.up .ds-pad.right{left:calc((100% - 48px)/5 + 16px);top:0}
 .ds.up .ds-pad.ccw{right:calc((100% - 48px)/5 + 16px);top:0}.ds.up .ds-pad.cw{right:8px;top:0}
@@ -140,13 +140,13 @@ export const CSS = `
 .ds.up .ds-pad.down{left:8px;top:68px;width:calc(50% - 12px)}.ds.up .ds-pad.drop{right:8px;top:68px;width:calc(50% - 12px)}
 .ds.low .ds-pads{top:0;pointer-events:none}
 .ds.low .ds-pad{width:76px;height:72px}
-.ds.low .ds-pad.left{left:10px;bottom:90px}.ds.low .ds-pad.right{left:94px;bottom:90px}.ds.low .ds-pad.down{left:10px;bottom:10px;width:160px}
-.ds.low .ds-pad.ccw{right:94px;bottom:90px}.ds.low .ds-pad.cw{right:10px;bottom:90px}.ds.low .ds-pad.drop{right:10px;bottom:10px;width:160px}
-.ds.low .ds-pad.hold{left:10px;bottom:170px;width:160px;height:52px;font-size:14px;font-weight:700}
+.ds.low .ds-pad.left{left:calc(10px + env(safe-area-inset-left,0px));bottom:calc(90px + env(safe-area-inset-bottom,0px))}.ds.low .ds-pad.right{left:calc(94px + env(safe-area-inset-left,0px));bottom:calc(90px + env(safe-area-inset-bottom,0px))}.ds.low .ds-pad.down{left:calc(10px + env(safe-area-inset-left,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:160px}
+.ds.low .ds-pad.ccw{right:calc(94px + env(safe-area-inset-right,0px));bottom:calc(90px + env(safe-area-inset-bottom,0px))}.ds.low .ds-pad.cw{right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(90px + env(safe-area-inset-bottom,0px))}.ds.low .ds-pad.drop{right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:160px}
+.ds.low .ds-pad.hold{left:calc(10px + env(safe-area-inset-left,0px));bottom:calc(170px + env(safe-area-inset-bottom,0px));width:160px;height:52px;font-size:14px;font-weight:700}
 
 .ds-panel{position:absolute;display:flex;flex-direction:column;gap:12px}
-.ds.wide .ds-panel{right:clamp(16px,5vw,88px);top:50%;transform:translateY(-50%);width:min(400px,46vw);max-height:calc(100% - 20px)}
-.ds.up .ds-panel{left:0;right:0;bottom:0;padding:110px 20px 20px;max-height:100%;background:linear-gradient(transparent,#141118 96px)}
+.ds.wide .ds-panel{right:max(clamp(16px,5vw,88px),calc(12px + env(safe-area-inset-right,0px)));top:50%;transform:translateY(-50%);width:min(400px,46vw);max-height:calc(100% - 20px - env(safe-area-inset-bottom,0px))}
+.ds.up .ds-panel{left:0;right:0;bottom:0;padding:110px max(20px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));max-height:100%;background:linear-gradient(transparent,#141118 96px)}
 .ds h1{font-size:clamp(44px,6.2vw,76px);font-weight:800;line-height:.92;letter-spacing:-.035em;margin-bottom:8px}
 .ds.low h1{font-size:32px;margin:0}.ds.up h1{font-size:52px}
 .ds h2{font-size:32px;line-height:1.080;font-weight:750;letter-spacing:-.02em}
@@ -175,7 +175,7 @@ export const CSS = `
 .ds-foes button:disabled{color:#948993;cursor:default}
 .ds-panel header{display:flex;align-items:center;gap:12px}.ds-panel header b{margin-left:auto;font-size:17px;color:var(--mut)}
 .ds-scroll{overflow:auto;touch-action:pan-y;display:grid;gap:16px;min-height:0;padding:2px;scrollbar-width:thin;scrollbar-color:#5a4f60 transparent}
-.ds.up .ds-panel.full{top:0;padding:16px 18px 18px;background:#17131c}
+.ds.up .ds-panel.full{top:0;padding:16px max(18px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px));background:#17131c}
 .ds-chapter h3{font:700 18px/1.3 "Bricolage Grotesque",Figtree,sans-serif}
 .ds-chapter p{color:var(--mut);font-size:14px;margin-bottom:8px}
 .ds-levels{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}

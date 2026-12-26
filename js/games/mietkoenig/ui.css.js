@@ -359,7 +359,7 @@ export const CSS = `
 [data-layout="hoch"] .mk-vor-fuss { padding: 12px 18px calc(14px + var(--unten)); }
 
 /* ---- Handy quer ---- */
-[data-flach] .mk-spalte { top: 6px; right: 6px; bottom: 6px; gap: 5px; }
+[data-flach] .mk-spalte { top: 6px; right: calc(6px + env(safe-area-inset-right, 0px)); bottom: calc(6px + var(--unten)); gap: 5px; }
 [data-flach] .mk-fuss { gap: 5px; }
 [data-flach] .mk-chip { min-height: 0; padding: 4px 5px; }
 [data-flach] .mk-chip .mk-besitz { display: none; }
@@ -368,9 +368,9 @@ export const CSS = `
 [data-flach] .mk-lage p { font-size: 14px; }
 [data-flach] .mk-leiste button { min-height: 46px; font-size: 11px; gap: 1px; }
 [data-flach] .mk-leiste svg { width: 18px; height: 18px; }
-[data-flach] .mk-kamera { left: 6px; top: 6px; }
+[data-flach] .mk-kamera { left: calc(6px + env(safe-area-inset-left, 0px)); top: 6px; }
 [data-flach] .mk-kamera button { min-width: 58px; min-height: 48px; font-size: 11px; }
-[data-flach] .mk-bogen { top: 6px; right: 6px; bottom: 6px; }
+[data-flach] .mk-bogen { top: 6px; right: calc(6px + env(safe-area-inset-right, 0px)); bottom: calc(6px + var(--unten)); }
 [data-flach] .mk-bogen-kopf { padding: 2px 4px 2px 14px; }
 [data-flach] .mk-bogen-kopf h2 { font-size: 17px; }
 [data-flach] .mk-bogen-leib { padding: 10px 14px; gap: 10px; }
@@ -385,7 +385,7 @@ export const CSS = `
 [data-flach] .mk-gebot .mk-zahl { font-size: 18px; }
 [data-flach] .mk-lage { min-height: 34px; }
 [data-flach] .mk-tun { gap: 6px; }
-[data-flach] .mk-vor { top: 6px; right: 6px; bottom: 6px; width: 52%; }
+[data-flach] .mk-vor { top: 6px; right: calc(6px + env(safe-area-inset-right, 0px)); bottom: calc(6px + var(--unten)); width: 52%; }
 [data-flach] .mk-vor-kopf { padding: 12px 16px 0; }
 [data-flach] .mk-vor-kopf h2 { font-size: 22px; }
 [data-flach] .mk-vor-leib { padding: 4px 16px 8px; }

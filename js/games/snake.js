@@ -95,12 +95,18 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
 
   /* ---------------- layout ---------------- */
 
+  const safe = () => {
+    const cs = getComputedStyle(root, '::after');
+    return { l: parseFloat(cs.paddingLeft) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0 };
+  };
+
   function layout() {
     const W = root.clientWidth;
     const H = root.clientHeight;
     if (!W || destroyed) return;
+    const s = safe();
     const up = portrait();
-    const low = !up && H < 480;
+    const low = !up && H < 520;
     root.classList.toggle('up', up);
     root.classList.toggle('wide', !up);
     root.classList.toggle('low', low);
@@ -109,8 +115,10 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
     let box;
     if (playing) {
       const m = up ? 9 : 16;
-      if (low) box = { x: pad.hidden ? 150 : 200, y: 9, w: W - (pad.hidden ? 162 : 212), h: H - 18 };
-      else box = { x: m, y: 60, w: W - m * 2, h: H - 60 - m - (pad.hidden ? 0 : up ? 190 : 0) };
+      if (low) {
+        const side = s.l + (pad.hidden ? 150 : 200);
+        box = { x: side, y: 9, w: W - side - s.r - 12, h: H - 18 - s.b };
+      } else box = { x: m + s.l, y: 60, w: W - m * 2 - s.l - s.r, h: H - 60 - m - s.b - (pad.hidden ? 0 : up ? 190 : 0) };
       if (!low && !up && !pad.hidden) { box.x += 190; box.w -= 380; }
       // Upright: numbers and board move together, a little above the middle.
       if (up && sim) {
@@ -120,17 +128,17 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
       }
     } else if (up) {
       const r = panel.offsetHeight;
-      box = { x: 12, y: 12, w: W - 24, h: Math.max(H * 0.34, H - r + 50) };
+      box = { x: 12 + s.l, y: 12, w: W - 24 - s.l - s.r, h: Math.max(H * 0.34, H - r + 50) };
     } else {
       const left = panel.offsetLeft + panel.offsetWidth + 30;
-      box = { x: left, y: 16, w: W - left - 16, h: H - 32 };
+      box = { x: left, y: 16, w: W - left - 16 - s.r, h: H - 32 - s.b };
     }
     view.setBox(box);
     if (!playing) return;
     const f = view.frame();
-    if (low) Object.assign(hud.style, { left: '16px', top: '10px', width: `${box.x - 24}px` });
+    if (low) Object.assign(hud.style, { left: `${16 + s.l}px`, top: '10px', width: `${box.x - s.l - 24}px` });
     else Object.assign(hud.style, { left: `${f.l}px`, top: `${Math.max(4, f.t - 54)}px`, width: `${f.r - f.l}px` });
-    if (!pad.hidden) Object.assign(pad.style, up ? { left: `${(W - 176) / 2}px`, top: `${Math.min(H - 184, f.b + 14)}px` } : { left: '10px', top: `${H - 186}px` });
+    if (!pad.hidden) Object.assign(pad.style, up ? { left: `${(W + s.l - s.r - 176) / 2}px`, top: `${Math.min(H - s.b - 184, f.b + 14)}px` } : { left: `${10 + s.l}px`, top: `${H - s.b - 186}px` });
     Object.assign(banner.style, { left: `${(f.l + f.r) / 2}px`, top: `${f.t + (f.b - f.t) * 0.08}px` });
     Object.assign(countBox.style, { left: `${(f.l + f.r) / 2}px`, top: `${(f.t + f.b) / 2}px` });
     labels.style.setProperty('--o', `${f.cell * 0.55}px`);
@@ -770,7 +778,9 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
     direction(s.player, ...go);
   }
   function onPointerEnd(e) {
+    const s = swipes.get(e.pointerId);
     swipes.delete(e.pointerId);
+    if (!s?.pad) return;
     pad.dataset.d = '';
     for (const n of pad.children) n.classList.remove('on');
   }
@@ -1018,7 +1028,7 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
   /* ---------------- start, clean-up ---------------- */
 
   let size = '';
-  const observer = new ResizeObserver(() => {
+  const onResize = () => {
     const now = `${root.clientWidth}x${root.clientHeight}`;
     if (destroyed || now === size) return;
     const first = !size;
@@ -1030,11 +1040,23 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
     else if (turned && mode === 'demo') demo();
     layout();
     if (net && !isHost) net.send('sk-hello', {}, hostId());
-  });
+  };
+  const onViewport = () => {
+    if (destroyed) return;
+    onResize();
+    layout();
+  };
+  const observer = new ResizeObserver(onResize);
   observer.observe(root);
-  const clearSwipes = () => swipes.clear();
+  const clearSwipes = () => {
+    swipes.clear();
+    pad.dataset.d = '';
+    for (const n of pad.children) n.classList.remove('on');
+  };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('blur', clearSwipes);
+  window.addEventListener('orientationchange', onViewport);
+  window.visualViewport?.addEventListener('resize', onViewport);
   root.addEventListener('click', onClick);
   root.addEventListener('pointerdown', onPointerDown);
   root.addEventListener('pointermove', onPointerMove);
@@ -1058,7 +1080,7 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
     setPaused(v) {
       if (net) return; // the others keep playing
       paused = Boolean(v);
-      swipes.clear();
+      clearSwipes();
     },
     destroy() {
       if (destroyed) return;
@@ -1070,6 +1092,8 @@ export function mountSnake(container, { onScore = () => {}, sound, net } = {}) {
       offs.forEach((off) => off());
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('blur', clearSwipes);
+      window.removeEventListener('orientationchange', onViewport);
+      window.visualViewport?.removeEventListener('resize', onViewport);
       view.destroy();
       root.remove();
     },

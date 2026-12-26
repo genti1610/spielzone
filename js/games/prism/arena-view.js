@@ -1,6 +1,6 @@
 // Prism Breaker together: picture, scoreboard, screens and controls. Rules: arena.js, connection: arena-net.js.
 import { addStrings, lang, t } from '../../i18n.js';
-import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, isTouch, screenCss, sphere } from './kit.js';
+import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, isTouch, safeInsets, screenCss, sphere } from './kit.js';
 import { DT } from './core.js';
 import { LEVELS, LEVEL_NAMES_EN } from './levels.js';
 import { BR, H, L, PH, PY, RIGHT, T, W, createArena, ranking } from './arena.js';
@@ -62,7 +62,7 @@ const CSS = `${screenCss('pa', '#56c2f0', '#07131a', '#080c14')}
 .pa-who{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;font-weight:600}
 .pa-who span{display:inline-flex;align-items:center;gap:7px}
 .pa-who i{width:11px;height:11px;border-radius:50%;background:var(--c)}
-@container (max-height:430px){.pa-list li{padding:4px 12px}.pa-list{display:grid;grid-template-columns:1fr 1fr}.pa-box.wide{width:min(560px,100%)}}
+@container (max-height:520px){.pa-list li{padding:4px 12px}.pa-list{display:grid;grid-template-columns:1fr 1fr}.pa-box.wide{width:min(560px,100%)}}
 `;
 
 export function mountArena(container, { sound, net }) {
@@ -145,8 +145,9 @@ export function mountArena(container, { sound, net }) {
   const stage = createStage(root, layout, () => frame(0));
   function layout() {
     const { w, h: high } = stage;
+    const safe = safeInsets(root);
     const up = high > w * 1.08;
-    const low = !up && high < 430;
+    const low = !up && high < 500;
     root.classList.toggle('up', up);
     root.classList.toggle('low', low);
     let sx;
@@ -156,21 +157,23 @@ export function mountArena(container, { sound, net }) {
     if (up) {
       // scoreboard above, room for the thumb below
       const top = 84;
-      const thumb = clamp(high * 0.09, 40, 90);
+      const thumb = clamp(high * 0.09, 40, 90) + safe.b;
       sx = w / W;
       sy = Math.min(sx * 1.62, (high - top - thumb) / H);
       if (sx > sy * 1.25) sx = sy * 1.25;
       x = (w - W * sx) / 2;
       y = top + Math.max(0, (high - top - thumb - H * sy) * 0.35);
-      Object.assign(board.style, { left: '10px', top: '9px', width: `${w - 20}px` });
+      Object.assign(board.style, { left: `${Math.max(10, safe.l)}px`, top: '9px', width: `${w - Math.max(10, safe.l) - Math.max(10, safe.r)}px` });
     } else {
       const side = low ? 176 : clamp(w * 0.2, 190, 270);
       const gap = low ? 12 : 22;
-      sy = (high - 4) / H;
-      sx = Math.min(sy * 1.42, (w - side - gap * 2 - 4) / W);
+      const availW = Math.max(200, w - safe.l - safe.r);
+      const availH = Math.max(160, high - safe.b);
+      sy = (availH - 4) / H;
+      sx = Math.min(sy * 1.42, (availW - side - gap * 2 - 4) / W);
       if (sy > sx * 1.3) sy = sx * 1.3;
-      x = Math.max(2, (w - W * sx - side - gap) / 2);
-      y = (high - H * sy) / 2;
+      x = safe.l + Math.max(2, (availW - W * sx - side - gap) / 2);
+      y = (availH - H * sy) / 2;
       Object.assign(board.style, { left: `${x + W * sx + gap}px`, top: `${y + (low ? 6 : 16)}px`, width: `${side}px` });
     }
     const m = Math.sqrt(sx * sy);
@@ -186,7 +189,10 @@ export function mountArena(container, { sound, net }) {
     floor.height = stage.canvas.height;
     const g = floor.getContext('2d', { alpha: false });
     g.scale(dpr, dpr);
-    g.fillStyle = '#080c14';
+    const bg = g.createRadialGradient(w / 2, 0, 20, w / 2, high * 0.25, Math.max(w, high) * 0.85);
+    bg.addColorStop(0, '#111a2b');
+    bg.addColorStop(1, '#080c14');
+    g.fillStyle = bg;
     g.fillRect(0, 0, w, high);
     const [x0, y0, x1, y1] = [G.x(L), G.y(T), G.x(RIGHT), G.y(H)];
     const lit = g.createRadialGradient((x0 + x1) / 2, y0, 20, (x0 + x1) / 2, y0 + 60, (y1 - y0) * 0.95);

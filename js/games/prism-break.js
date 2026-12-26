@@ -1,7 +1,7 @@
 // Prism Breaker: the original brick breaker with 48 levels. Rules: prism/core.js, level maps: prism/levels.js.
 // Online: prism/arena.js (rules), arena-net.js (connection), arena-view.js (picture and controls).
 import { addStrings, lang, t } from '../i18n.js';
-import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, isTouch, rng, screenCss, sphere } from './prism/kit.js';
+import { DISPLAY, SANS, bevel, calm, clamp, createStage, fmt, glow, isTouch, rng, safeInsets, screenCss, sphere } from './prism/kit.js';
 import { DT, PADDLE_H, brickAt, createCore, levelBricks, levelRows } from './prism/core.js';
 import { LEVELS, LEVEL_NAMES_EN, campaignPace, endlessLevel } from './prism/levels.js';
 import { brickSprite, cracks } from './prism/paint.js';
@@ -256,13 +256,17 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
   function layout() {
     if (!core) return;
     const { w, h } = stage;
+    const safe = safeInsets(root);
     const portrait = h > w * 1.15;
     const H = portrait ? Math.round(clamp((420 * h) / w, 560, 880)) : 480;
     if (portrait !== core.s.portrait || H !== core.s.H || !stage.ready) core.setup(portrait, H);
     const s = core.s;
-    scale = Math.min(w / s.W, h / s.H);
+    const padX = Math.max(safe.l, safe.r);
+    const availW = Math.max(120, w - padX * 2);
+    const availH = Math.max(120, h - safe.b);
+    scale = Math.min(availW / s.W, availH / s.H);
     ox = (w - s.W * scale) / 2;
-    oy = (h - s.H * scale) / 2;
+    oy = (availH - s.H * scale) / 2;
     u = clamp(1 / scale, 0.72, 1.9);
     sprites.clear();
     // the "Levels" button sits in the top rail
@@ -290,7 +294,10 @@ export function mountPrismBreak(container, { onScore, getBest, sound, net }) {
     const mix = (p, k) => p[`p${k}`] + (p[k] - p[`p${k}`]) * alpha;
     const k = scale * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#080c14';
+    const bg = ctx.createRadialGradient(w / 2, 0, 20, w / 2, h * 0.25, Math.max(w, h) * 0.85);
+    bg.addColorStop(0, '#111a2b');
+    bg.addColorStop(1, '#080c14');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
     const sh = s.shake > 0 && !paused && !quiet ? s.shake : 0;
     ctx.setTransform(k, 0, 0, k, (ox + (Math.random() - 0.5) * sh * scale) * dpr, (oy + (Math.random() - 0.5) * sh * scale) * dpr);

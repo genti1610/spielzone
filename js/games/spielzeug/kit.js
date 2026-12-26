@@ -364,11 +364,11 @@ export const baseCss = (p) => `
 .${p} .num{font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
 .${p} .ui{position:absolute;inset:0;pointer-events:none}
 .${p} .title{position:absolute;left:0;right:0;top:clamp(8px,3.5cqh,34px);display:flex;justify-content:center;gap:4px;pointer-events:none}
-.${p} .panel{position:absolute;pointer-events:auto;left:10px;right:10px;bottom:10px;max-height:calc(100% - 20px);display:flex;flex-direction:column;gap:11px;background:var(--panel);border-radius:22px;padding:15px 15px 19px}
-.${p}.wide .panel{left:auto;right:26px;bottom:auto;top:50%;transform:translateY(-50%);width:372px;padding:20px 20px 24px}
-.${p}.wide .title{right:424px}
-.${p}.low .panel{right:10px;width:340px;padding:11px 12px 14px;gap:8px;border-radius:16px}
-.${p}.low .title{right:360px;top:8px}
+.${p} .panel{position:absolute;pointer-events:auto;left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));max-height:calc(100% - 20px - env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:11px;background:var(--panel);border-radius:22px;padding:15px 15px 19px}
+.${p}.wide .panel{left:auto;right:calc(26px + env(safe-area-inset-right,0px));bottom:auto;top:50%;transform:translateY(-50%);width:372px;padding:20px 20px 24px}
+.${p}.wide .title{right:calc(424px + env(safe-area-inset-right,0px))}
+.${p}.low .panel{right:calc(10px + env(safe-area-inset-right,0px));width:340px;padding:11px 12px 14px;gap:8px;border-radius:16px}
+.${p}.low .title{right:calc(360px + env(safe-area-inset-right,0px));top:8px}
 .${p} .panel h2{font-size:26px;font-weight:800;line-height:1.08;letter-spacing:-.01em}
 .${p}.low .panel h2{font-size:20px}
 .${p} .two{display:grid;grid-template-columns:1fr 1fr;gap:9px}

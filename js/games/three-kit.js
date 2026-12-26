@@ -80,8 +80,16 @@ export function createStage(container, {
     for (const fn of resizeFns) fn(w, h);
     request();
   }
+  let rotateRaf = 0;
+  const onRotate = () => {
+    resize();
+    cancelAnimationFrame(rotateRaf);
+    rotateRaf = requestAnimationFrame(resize);
+  };
   const observer = new ResizeObserver(resize);
   observer.observe(container);
+  window.addEventListener('orientationchange', onRotate);
+  window.visualViewport?.addEventListener('resize', resize);
   resize();
 
   const raycaster = new THREE.Raycaster();
@@ -120,7 +128,10 @@ export function createStage(container, {
       if (destroyed) return;
       destroyed = true;
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(rotateRaf);
       observer.disconnect();
+      window.removeEventListener('orientationchange', onRotate);
+      window.visualViewport?.removeEventListener('resize', resize);
       frameFns.clear();
       resizeFns.clear();
       disposeTree(scene);

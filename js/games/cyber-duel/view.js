@@ -1,6 +1,6 @@
 // Cyber Duel picture: the original table in perspective, upright from above on phones held upright.
 // The table itself is drawn once per size and copied; only paddles, puck, light and numbers are drawn per frame.
-import { DISPLAY, SANS, bevel, clamp, glow, sphere } from '../prism/kit.js';
+import { DISPLAY, SANS, bevel, clamp, glow, safeInsets, sphere } from '../prism/kit.js';
 import { GATE, PAD_X, R, TH, THICK, TW, WIN } from './rules.js';
 
 const TEAL = '94, 234, 212';
@@ -23,17 +23,25 @@ export function createView(stage, quiet) {
 
   function layout() {
     const { w, h } = stage;
+    const safe = safeInsets(stage.canvas.parentElement);
     v.portrait = h > w * 1.15;
     if (v.portrait) {
       const m = 14;
-      L = { x: m, y: m, w: w - m * 2, h: h - m * 2, u: (h - m * 2) / TW, v: (w - m * 2) / TH };
+      const mb = Math.max(m, safe.b + 6);
+      const ml = Math.max(m, safe.l);
+      const mr = Math.max(m, safe.r);
+      const availW = Math.max(120, w - ml - mr);
+      const availH = Math.max(160, h - m - mb);
+      L = { x: ml, y: m, w: availW, h: availH, u: availH / TW, v: availW / TH };
     } else {
       // The table takes the whole area and stretches with it. Only extreme shapes keep a margin.
       const lip = h < 430 ? 6 : 12;
       const wall = 14 * Math.min(1.3, h / 560);
+      const padX = Math.max(4, safe.l, safe.r);
+      const padB = Math.max(4, safe.b);
       let top = wall + 8;
-      let bottom = h - lip - RAIL - 4;
-      let u = (w - RAIL * 2 - 8) / TW;
+      let bottom = h - lip - RAIL - padB;
+      let u = (w - (RAIL + padX) * 2) / TW;
       let q = (bottom - top) / TH;
       if (u > q * 1.75) u = q * 1.75;
       if (q > u * 1.3) { const free = bottom - top - u * 1.3 * TH; top += free / 2; bottom -= free / 2; q = u * 1.3; }

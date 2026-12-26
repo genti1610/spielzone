@@ -14,7 +14,7 @@ export const CSS = `
 .ch-plain{background:var(--paper);border-radius:11px;min-height:46px;padding:0 14px;font-weight:700!important;box-shadow:inset 0 0 0 2px var(--rule),inset 0 -4px 0 1px var(--rule)}
 
 /* Score sheet at the right */
-.ch-side{position:absolute;right:16px;top:16px;bottom:16px;width:280px;display:flex;flex-direction:column;gap:10px}
+.ch-side{position:absolute;right:calc(16px + env(safe-area-inset-right,0px));top:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:280px;display:flex;flex-direction:column;gap:10px}
 .ch-player{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:2px 10px;background:var(--ivory);border-radius:14px;padding:9px 12px 11px;box-shadow:inset 0 -4px 0 var(--rule),0 5px 12px rgba(50,0,15,.35)}
 .ch-player.is-black{background:var(--deep);color:#ffeccb;box-shadow:inset 0 -4px 0 #2a0411,0 5px 12px rgba(50,0,15,.35)}
 .ch-player.is-turn{outline:3px solid var(--brass);outline-offset:0}
@@ -46,7 +46,7 @@ export const CSS = `
 .ch-ask div{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 
 /* Start, settings, result */
-.ch-panel{position:absolute;left:20px;top:20px;bottom:20px;width:min(440px,44%);background:var(--ivory);border-radius:20px;box-shadow:inset 0 -6px 0 var(--rule),0 16px 38px rgba(40,0,12,.5);display:flex;flex-direction:column;overflow:hidden;z-index:5}
+.ch-panel{position:absolute;left:calc(20px + env(safe-area-inset-left,0px));top:20px;bottom:calc(20px + env(safe-area-inset-bottom,0px));width:min(440px,44%);background:var(--ivory);border-radius:20px;box-shadow:inset 0 -6px 0 var(--rule),0 16px 38px rgba(40,0,12,.5);display:flex;flex-direction:column;overflow:hidden;z-index:5}
 .ch-panel h2{font:800 44px/1 "Bricolage Grotesque",system-ui,sans-serif;color:var(--wine);letter-spacing:-.02em}
 .ch-head{padding:20px 22px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .ch-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:0 18px;border-bottom:3px solid var(--wine)}
@@ -76,12 +76,12 @@ export const CSS = `
 .ch-tasks button.done{background:var(--green);color:#fff;box-shadow:none}
 .ch-tasks button.done::after{content:"✓";font-size:12px;margin-left:2px}
 .ch-tasks button.on{box-shadow:inset 0 0 0 3px var(--brass)}
-.ch-end{top:auto;bottom:20px;left:20px;width:min(360px,40%)}
+.ch-end{top:auto;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:calc(20px + env(safe-area-inset-left,0px));width:min(360px,40%)}
 .ch-end .ch-body{padding:20px 22px 8px}
 .ch-end h2{font-size:36px}
 .ch-end p{margin-top:8px;font-size:16px}
 .ch-end .ch-foot{border-top:0}
-.ch-panel.is-menu{top:auto;bottom:20px;width:min(380px,42%)}
+.ch-panel.is-menu{top:auto;bottom:calc(20px + env(safe-area-inset-bottom,0px));width:min(380px,42%)}
 .ch-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ch-promo{position:absolute;z-index:6;display:flex;gap:6px;background:var(--ivory);border-radius:16px;padding:8px;box-shadow:inset 0 -5px 0 var(--rule),0 10px 26px rgba(40,0,12,.55);transform:translate(-50%,-50%)}
 .ch-promo button{width:62px;height:62px;border-radius:11px;background:#cf8a66;padding:0}
@@ -96,9 +96,9 @@ export const CSS = `
 .ch.is-tall .ch-side{display:contents}
 .ch.is-tall .ch-player{position:absolute;left:8px;right:8px;padding:6px 10px 8px;border-radius:12px}
 .ch.is-tall .ch-player[data-p=top]{top:8px}
-.ch.is-tall .ch-player[data-p=bottom]{bottom:184px}
+.ch.is-tall .ch-player[data-p=bottom]{bottom:calc(184px + env(safe-area-inset-bottom,0px))}
 .ch.is-tall .ch-clock{font-size:21px}
-.ch.is-tall .ch-sheet{position:absolute;left:8px;right:8px;bottom:78px;height:98px;border-radius:12px;flex:none}
+.ch.is-tall .ch-sheet{position:absolute;left:8px;right:8px;bottom:calc(78px + env(safe-area-inset-bottom,0px));height:98px;border-radius:12px;flex:none}
 .ch.is-tall .ch-status{min-height:0;padding:7px 12px 6px;display:flex;align-items:baseline;gap:10px;white-space:nowrap}
 .ch.is-tall .ch-status b{font-size:17px}
 .ch.is-tall .ch-status.is-long{display:block}
@@ -109,9 +109,9 @@ export const CSS = `
 .ch.is-tall .ch-row{display:flex;border:0;flex:none}
 .ch.is-tall .ch-row u{padding:0 0 0 8px}
 .ch.is-tall .ch-row button{min-height:44px}
-.ch.is-tall .ch-tools{position:absolute;left:8px;right:8px;bottom:12px;grid-template-columns:repeat(5,1fr);gap:6px}
-.ch.is-tall .ch-ask{position:absolute;left:8px;right:8px;bottom:78px;z-index:3;min-height:98px}
-.ch.is-tall .ch-panel{left:8px;right:8px;width:auto;top:auto;bottom:8px;max-height:72%}
+.ch.is-tall .ch-tools{position:absolute;left:8px;right:8px;bottom:calc(12px + env(safe-area-inset-bottom,0px));grid-template-columns:repeat(5,1fr);gap:6px}
+.ch.is-tall .ch-ask{position:absolute;left:8px;right:8px;bottom:calc(78px + env(safe-area-inset-bottom,0px));z-index:3;min-height:98px}
+.ch.is-tall .ch-panel{left:8px;right:8px;width:auto;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:72%}
 .ch.is-tall .ch-panel.is-start{height:72%}
 .ch.is-tall .ch-panel.is-menu,.ch.is-tall .ch-panel.ch-end{width:auto}
 .ch.is-tall .ch-panel h2{font-size:34px}
@@ -121,7 +121,7 @@ export const CSS = `
 .ch.is-tall .ch-foot{padding:10px 16px 18px}
 
 /* Phone on its side */
-.ch.is-short .ch-side{right:8px;top:8px;bottom:8px;width:250px;gap:6px}
+.ch.is-short .ch-side{right:calc(8px + env(safe-area-inset-right,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:250px;gap:6px}
 .ch.is-short .ch-player{padding:4px 9px 6px;border-radius:10px}
 .ch.is-short .ch-player b{font-size:15px}
 .ch.is-short .ch-player small{min-height:16px}
@@ -132,7 +132,7 @@ export const CSS = `
 .ch.is-short .ch-tools{gap:5px;grid-template-columns:repeat(5,1fr)}
 .ch.is-short .ch-tools button{min-height:46px;font-size:12px;padding:4px 0 6px}
 .ch.is-short .ch-tools svg{width:18px;height:18px}
-.ch.is-short .ch-panel{left:8px;top:8px;bottom:8px;width:56%}
+.ch.is-short .ch-panel{left:calc(8px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:56%}
 .ch.is-short .ch-panel.is-menu{top:8px;width:50%}
 .ch.is-short .ch-end{top:auto;width:42%}
 .ch.is-short .ch-panel h2{font-size:26px}

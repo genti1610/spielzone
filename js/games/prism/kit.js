@@ -9,6 +9,14 @@ export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const fmt = (n) => Math.floor(n).toLocaleString(locale());
 export const isTouch = () => matchMedia('(pointer: coarse)').matches;
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export function safeInsets(el) {
+  const s = el ? getComputedStyle(el) : null;
+  return {
+    l: parseFloat(s?.getPropertyValue('--sal')) || 0,
+    r: parseFloat(s?.getPropertyValue('--sar')) || 0,
+    b: parseFloat(s?.getPropertyValue('--sab')) || 0,
+  };
+}
 
 /** Small seeded generator: the same seed gives the same numbers on every device. */
 export function rng(seed) {
@@ -106,10 +114,21 @@ export function createStage(root, onSize, onDraw) {
     onSize(w, h);
     if (stage.ready) onDraw();
   }
+  let rotateRaf = 0;
+  const onRotate = () => {
+    fit();
+    cancelAnimationFrame(rotateRaf);
+    rotateRaf = requestAnimationFrame(fit);
+  };
   const observer = new ResizeObserver(fit);
   observer.observe(root);
+  window.addEventListener('orientationchange', onRotate);
+  window.visualViewport?.addEventListener('resize', fit);
   function destroy() {
+    cancelAnimationFrame(rotateRaf);
     observer.disconnect();
+    window.removeEventListener('orientationchange', onRotate);
+    window.visualViewport?.removeEventListener('resize', fit);
     canvas.remove();
   }
   stage.fit = fit;
@@ -118,14 +137,14 @@ export function createStage(root, onSize, onDraw) {
 
 /** Screens on top of the running picture. p = class prefix of the game, a = accent, ink = text on the accent. */
 export const screenCss = (p, a, ink, bg) => `
-.${p}{position:absolute;inset:0;overflow:hidden;background:${bg};color:#eef1f7;font-family:${SANS};font-size:16px;line-height:1.4;text-align:center;-webkit-user-select:none;user-select:none;touch-action:none;container-type:size}
+.${p}{position:absolute;inset:0;overflow:hidden;background:${bg};color:#eef1f7;font-family:${SANS};font-size:16px;line-height:1.4;text-align:center;-webkit-user-select:none;user-select:none;touch-action:none;container-type:size;--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px)}
 .${p} *{box-sizing:border-box}
 .${p} [hidden]{display:none!important}
 .${p} p{margin:0}
 .${p}-head h2{margin:0}
 .${p} button{font:inherit;color:inherit;margin:0;border:0;padding:0 16px;min-height:48px;border-radius:10px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .${p} button:focus-visible{outline:3px solid #fff;outline-offset:3px}
-.${p}-screen{position:absolute;inset:0;display:flex;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:20px;background:radial-gradient(120% 90% at 50% 50%,${bg}e6 0%,${bg}b8 42%,${bg}66 100%)}
+.${p}-screen{position:absolute;inset:0;display:flex;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:20px max(20px,calc(12px + var(--sar))) max(20px,calc(12px + var(--sab))) max(20px,calc(12px + var(--sal)));background:radial-gradient(120% 90% at 50% 50%,${bg}e6 0%,${bg}b8 42%,${bg}66 100%)}
 .${p}-box{width:min(400px,100%);margin:auto;display:flex;flex-direction:column;gap:14px}
 .${p}-box h2{font-family:${DISPLAY};font-weight:800;font-size:clamp(40px,8.5cqmin,68px);line-height:.95;letter-spacing:-.035em;margin:0 -40px;overflow-wrap:break-word}
 .${p}-sub{color:#d3dae6;font-size:16px;text-wrap:balance}
@@ -141,5 +160,5 @@ export const screenCss = (p, a, ink, bg) => `
 .${p}-seg button:hover{color:#fff}
 .${p}-seg button[aria-pressed=true]{background:#ffffff24;color:#fff;box-shadow:inset 0 0 0 1.5px ${a}}
 .${p}-note{color:#c0c9d8;font-size:14px;text-wrap:balance}
-@container (max-height:430px){.${p}-screen{padding:12px}.${p}-box{gap:9px}.${p}-box h2{font-size:34px}.${p}-num{font-size:44px}.${p} .${p}-go{min-height:52px;font-size:19px}.${p} button{min-height:44px}}
+@container (max-height:520px){.${p}-screen{padding:12px max(12px,calc(10px + var(--sar))) max(12px,calc(8px + var(--sab))) max(12px,calc(10px + var(--sal)))}.${p}-box{gap:9px}.${p}-box h2{font-size:34px}.${p}-num{font-size:44px}.${p} .${p}-go{min-height:52px;font-size:19px}.${p} button{min-height:44px}}
 `;

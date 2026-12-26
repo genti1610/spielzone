@@ -7,7 +7,7 @@ import { createView } from './neon-drift/view.js';
 
 const CSS = `${screenCss('nd', '#5eead4', '#04211c', '#060d18')}
 .nd{--gst-go:#5eead4;--gst-ink:#04211c;--gst-panel:#0b1626}
-.nd-keys{position:absolute;inset:auto 0 0;display:flex;gap:10px;padding:10px 12px max(12px,env(safe-area-inset-bottom));pointer-events:none}
+.nd-keys{position:absolute;inset:auto 0 0;display:flex;gap:10px;padding:10px max(12px,calc(10px + env(safe-area-inset-right,0px))) max(12px,env(safe-area-inset-bottom,0px)) max(12px,calc(10px + env(safe-area-inset-left,0px)));pointer-events:none}
 .nd .nd-key{pointer-events:auto;flex:1;min-height:92px;border-radius:14px;padding:0;background:#0b1220b8;box-shadow:inset 0 0 0 1.5px #ffffff3d;touch-action:none;font-family:${DISPLAY};font-weight:700;font-size:19px;position:relative;overflow:hidden}
 .nd-key svg{width:34px;height:34px;display:block;margin:auto}
 .nd .nd-key.on{background:#5eead44d;box-shadow:inset 0 0 0 2px #5eead4}

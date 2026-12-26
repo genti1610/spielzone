@@ -3320,12 +3320,17 @@ export function mountKistenkampf(container, { onScore, getBest, sound, net }) {
   // Thumb controls, anchored to the bottom corners. Also used for hit testing.
   let layout = null;
   function touchLayout() { // the bomb button only shows while there is something to throw
-    const k = clamp(Math.min(W, H) / 366, 0.88, 1.15);
-    const at = (dx, dy, r) => ({ x: W - dx * k, y: H - dy * k, r: r * k });
+    const s = ui.safe();
+    const usableW = Math.max(240, W - s.l - s.r);
+    const usableH = Math.max(240, H - s.b);
+    const k = clamp(Math.min(usableW, usableH) / 366, 0.88, 1.15);
+    const at = (dx, dy, r) => ({ x: W - s.r - dx * k, y: H - s.b - dy * k, r: r * k });
+    const compact = usableH < 430;
     return {
-      stick: { x: 84 * k, y: H - 94 * k, r: 58 * k },
-      fire: at(72, 126, 43), jump: at(58, 42, 31), aim: at(60, 214, 28), reload: at(142, 52, 27), slide: at(156, 172, 27), bomb: H < 430 ? at(216, 140, 27) : at(150, 236, 27),
-      weapon: H < 430 ? { x: W - 300 * k, y: H - 60 * k, w: 104 * k, h: 48 * k } : { x: W - 112 * k, y: H - 306 * k, w: 104 * k, h: 50 * k },
+      safe: s,
+      stick: { x: s.l + 84 * k, y: H - s.b - 94 * k, r: 58 * k },
+      fire: at(72, 126, 43), jump: at(58, 42, 31), aim: at(60, 214, 28), reload: at(142, 52, 27), slide: at(156, 172, 27), bomb: compact ? at(216, 140, 27) : at(150, 236, 27),
+      weapon: compact ? { x: W - s.r - 300 * k, y: H - s.b - 60 * k, w: 104 * k, h: 48 * k } : { x: W - s.r - 112 * k, y: H - s.b - 306 * k, w: 104 * k, h: 50 * k },
     };
   }
 
@@ -3437,7 +3442,7 @@ export function mountKistenkampf(container, { onScore, getBest, sound, net }) {
     ui.banner(phase === 'playing' && !(online && !player.alive) ? banner : null);
     if (online) {
       const rows = ranking();
-      let shown = rows.slice(0, H < 480 ? 3 : 6);
+      let shown = rows.slice(0, H < 520 ? 3 : 6);
       if (!shown.includes(player) && rows.includes(player)) shown = [...shown.slice(0, -1), player];
       ui.list(shown.map((e) => [rgb(colorOf(e)), nameOf(e).slice(0, 14), mode === 'coop' ? e.score.toLocaleString('de-DE') : e.kills, e === player, !e.alive]));
       ui.feed(feed.map((f) => ({ a: f.a, b: f.b, ca: f.ca, cb: f.cb })));
@@ -3771,7 +3776,15 @@ export function mountKistenkampf(container, { onScore, getBest, sound, net }) {
     } catch {
       // capture is a convenience only
     }
-    touches.set(e.pointerId, { role, x: p.x, y: p.y, ox: p.x, oy: p.y });
+    let ox = p.x;
+    let oy = p.y;
+    if (role === 'move') {
+      const s = layout.safe;
+      const r = layout.stick.r;
+      ox = clamp(p.x, s.l + r, W - s.r - r);
+      oy = clamp(p.y, r, H - s.b - r);
+    }
+    touches.set(e.pointerId, { role, x: p.x, y: p.y, ox, oy });
     if (role === 'aim') adsToggle = !adsToggle;
     else if (role === 'reload') startReload();
     else if (role === 'weapon') switchWeapon(weaponIdx + 1);
@@ -3828,11 +3841,14 @@ export function mountKistenkampf(container, { onScore, getBest, sound, net }) {
     dirty = true;
   };
 
+  const onViewportResize = () => resize();
   const listeners = [
     [document, 'pointerlockchange', onPointerLockChange],
     [document, 'pointerlockerror', onLockFailed],
     [document, 'visibilitychange', onVisibility],
     [window, 'blur', onBlur],
+    [window, 'orientationchange', onViewportResize],
+    ...(window.visualViewport ? [[window.visualViewport, 'resize', onViewportResize]] : []),
     [window, 'mousemove', onMouseMove],
     [window, 'mouseup', onMouseUp],
     [window, 'keydown', onKeyDown, true],

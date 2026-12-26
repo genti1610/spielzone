@@ -25,7 +25,7 @@ const CSS = `${screenCss('cd', '#5eead4', '#04211c', '#080a13')}
 .cd-menu{position:absolute;left:50%;top:0;transform:translateX(-50%);background:none;padding:0 12px!important;color:#c9d1df;font-weight:600!important;min-height:52px!important}
 .cd-menu span{display:block;padding:6px 14px;border-radius:9px;background:#1c2536d9;box-shadow:inset 0 0 0 1px #ffffff2b;font-size:15px}
 .cd-menu:hover span{background:#33405aee;color:#fff}
-.cd.up .cd-menu{left:auto;right:14px;top:50%;transform:translateY(-50%)}
+.cd.up .cd-menu{left:auto;right:calc(14px + var(--sar));top:50%;transform:translateY(-50%)}
 .cd-score{display:flex;justify-content:center;gap:.35em;font-family:${DISPLAY};font-weight:800;font-size:clamp(50px,12cqmin,88px);line-height:1;font-variant-numeric:tabular-nums}
 .cd-score b:first-child{color:#5eead4}.cd-score b:last-child{color:#b7a2ff}
 .cd-turned{position:absolute;left:0;right:0;top:15%;transform:rotate(180deg);font-family:${DISPLAY};font-weight:800;font-size:40px;pointer-events:none}

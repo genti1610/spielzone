@@ -98,7 +98,7 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
     const playing = inPlay();
     root.classList.toggle('wide', w > h * 0.95);
     root.classList.toggle('up', w <= h * 0.95);
-    root.classList.toggle('low', w > h * 0.95 && h < 480);
+    root.classList.toggle('low', w > h * 0.95 && h < 500);
     const panel = ui.querySelector('.ds-panel');
     // Beside the end card the finished field stays where it was, if there is room.
     L = arrange(w, h, playing || (screen === 'end' && w >= 1200 && !rivals.length) ? { pads: padsOn(), rivals: rivalList().length, goal: Boolean(level) } : { menu: { w: panel?.offsetWidth || 0, h: panel?.offsetHeight || 0 } });
@@ -126,8 +126,8 @@ export function mountStapelwerk(container, { onScore = () => {}, sound, net }) {
       if (wide) {
         at(el.goal, { left: 'auto', right: root.clientWidth - f.l + (low ? 8 : 22), top: 'auto', bottom: root.clientHeight - f.b + (padsOn() && low ? 236 : 0) });
         at(el.tools, { left: next.x - 6, right: 'auto', top: 'auto', bottom: root.clientHeight - f.b - 4 });
-        if (low) at(el.goal, { bottom: 'auto', right: 'auto', left: padsOn() ? 10 : 8, top: 8 });
-        if (low) at(el.tools, { left: 'auto', right: 8, top: 4, bottom: 'auto' });
+        if (low) at(el.goal, { bottom: 'auto', right: 'auto', left: `calc(${padsOn() ? 10 : 8}px + env(safe-area-inset-left, 0px))`, top: 8 });
+        if (low) at(el.tools, { left: 'auto', right: 'calc(8px + env(safe-area-inset-right, 0px))', top: 4, bottom: 'auto' });
       } else {
         at(el.goal, { left: 16, right: 'auto', top: 14, bottom: 'auto' });
         at(el.tools, { left: 'auto', right: 8, top: 4, bottom: 'auto' });

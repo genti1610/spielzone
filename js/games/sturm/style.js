@@ -21,7 +21,7 @@ export const CSS = `
 .ks-plate.is-turn small{color:#5d3308}
 .ks-plate.is-one i{background:var(--red);animation:ks-pulse .7s infinite alternate}
 .ks-plate.is-away b{text-decoration:line-through}
-.ks-me{left:18px;bottom:20px;transform:none;max-width:200px}
+.ks-me{left:calc(18px + env(safe-area-inset-left,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:none;max-width:200px}
 @keyframes ks-pulse{to{transform:scale(1.15)}}
 .ks-say{position:absolute;transform:translate(-50%,-100%);background:var(--paper);border-radius:14px;padding:7px 13px 9px;font:700 17px/1.15 "Bricolage Grotesque",system-ui,sans-serif;box-shadow:0 6px 16px rgba(30,0,28,.45);z-index:3;white-space:nowrap;pointer-events:none;animation:ks-pop .2s cubic-bezier(.2,1.6,.5,1)}
 .ks-say::after{content:"";position:absolute;left:50%;top:99%;margin-left:-7px;border:7px solid transparent;border-top-color:var(--paper)}
@@ -37,16 +37,16 @@ export const CSS = `
 
 /* Message and buttons */
 .ks-msg{position:absolute;left:50%;transform:translateX(-50%);color:var(--cream);font:700 19px/1.2 "Bricolage Grotesque",system-ui,sans-serif;text-align:center;max-width:min(560px,92%);text-shadow:0 2px 0 rgba(40,0,36,.8);pointer-events:none}
-.ks-acts{position:absolute;right:18px;bottom:20px;display:flex;flex-direction:column;gap:9px;width:158px}
+.ks-acts{position:absolute;right:calc(18px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:9px;width:158px}
 .ks-acts button,.ks-main{background:var(--cream);border-radius:13px;min-height:54px;padding:4px 12px 8px;font:700 18px/1.1 "Bricolage Grotesque",system-ui,sans-serif!important;box-shadow:inset 0 -5px 0 var(--line),0 5px 12px rgba(30,0,28,.4)}
 .ks-acts button:active,.ks-main:active{transform:translateY(2px)}
 .ks-acts .is-hot,.ks-main{background:var(--orange);color:#2d0a1f;box-shadow:inset 0 -5px 0 #ad5405,0 5px 12px rgba(30,0,28,.4)}
 .ks-acts .is-red{background:var(--red);color:#fff;box-shadow:inset 0 -5px 0 #8c170c,0 5px 12px rgba(30,0,28,.4)}
 .ks-acts .is-red.is-now{animation:ks-shout .45s infinite alternate}
 @keyframes ks-shout{to{transform:scale(1.06) rotate(-1.5deg)}}
-.ks-menu{position:absolute;right:14px;top:14px;width:48px;height:48px;border-radius:13px;background:var(--cream);display:grid;place-items:center;box-shadow:inset 0 -4px 0 var(--line),0 4px 10px rgba(30,0,28,.4);z-index:2}
+.ks-menu{position:absolute;right:calc(14px + env(safe-area-inset-right,0px));top:14px;width:48px;height:48px;border-radius:13px;background:var(--cream);display:grid;place-items:center;box-shadow:inset 0 -4px 0 var(--line),0 4px 10px rgba(30,0,28,.4);z-index:2}
 .ks-menu svg{width:24px;height:24px;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;fill:none}
-.ks-time{position:absolute;right:72px;top:14px;height:48px;min-width:48px;border-radius:13px;padding:0 10px;display:grid;place-items:center;background:var(--cream);font:800 20px "Bricolage Grotesque",system-ui,sans-serif}
+.ks-time{position:absolute;right:calc(72px + env(safe-area-inset-right,0px));top:14px;height:48px;min-width:48px;border-radius:13px;padding:0 10px;display:grid;place-items:center;background:var(--cream);font:800 20px "Bricolage Grotesque",system-ui,sans-serif}
 .ks-time.is-low{background:var(--red);color:#fff}
 
 /* Choosing a colour or a player */
@@ -62,7 +62,7 @@ export const CSS = `
 .ks-pick>.ks-plain{margin-top:10px}
 
 /* Start, menu, result */
-.ks-panel{position:absolute;left:22px;top:22px;bottom:22px;width:min(470px,45%);background:var(--cream);border-radius:22px;box-shadow:inset 0 0 0 7px var(--cream),inset 0 0 0 10px var(--c,#ec7d14),0 16px 40px rgba(30,0,28,.55);display:flex;flex-direction:column;overflow:hidden;padding:10px;z-index:5}
+.ks-panel{position:absolute;left:calc(22px + env(safe-area-inset-left,0px));top:22px;bottom:calc(22px + env(safe-area-inset-bottom,0px));width:min(470px,45%);background:var(--cream);border-radius:22px;box-shadow:inset 0 0 0 7px var(--cream),inset 0 0 0 10px var(--c,#ec7d14),0 16px 40px rgba(30,0,28,.55);display:flex;flex-direction:column;overflow:hidden;padding:10px;z-index:5}
 .ks-head{padding:14px 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .ks-panel h2{font:800 42px/1 "Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.025em}
 .ks-tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:0 14px 10px}
@@ -105,7 +105,7 @@ export const CSS = `
 .ks-rank small{font-size:14px;color:var(--soft);font-weight:600;margin-left:6px}
 
 /* Upright phone */
-.ks.is-tall .ks-panel.is-start{left:8px;right:8px;width:auto;top:auto;bottom:8px;height:66%}
+.ks.is-tall .ks-panel.is-start{left:8px;right:8px;width:auto;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));height:66%}
 .ks.is-tall .ks-panel h2{font-size:33px}
 .ks.is-tall .ks-head{padding:8px 12px 8px}
 .ks.is-tall .ks-tabs{padding:0 10px 8px}
@@ -123,17 +123,17 @@ export const CSS = `
 .ks.is-tall .ks-pick{top:42%}
 
 /* Phone on its side */
-.ks.is-short .ks-panel.is-start{left:8px;top:8px;bottom:8px;width:58%}
+.ks.is-short .ks-panel.is-start{left:calc(8px + env(safe-area-inset-left,0px));top:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));width:58%}
 .ks.is-short .ks-panel h2{font-size:26px}
 .ks.is-short .ks-head{padding:4px 12px 5px}
 .ks.is-short .ks-tabs{padding:0 12px 6px}
 .ks.is-short .ks-foot{padding:6px 12px}
 .ks.is-short .ks-foot p{display:none}
 .ks.is-short .ks-main{min-height:46px}
-.ks.is-short .ks-acts{width:122px;right:8px;bottom:8px;gap:6px}
+.ks.is-short .ks-acts{width:122px;right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));gap:6px}
 .ks.is-short .ks-acts button{min-height:46px;font-size:15.5px!important;padding:2px 6px 6px}
-.ks.is-short .ks-me{left:8px;bottom:8px;max-width:118px;flex-wrap:wrap}
-.ks.is-short .ks-msg{font-size:17px;left:14px;top:12px!important;transform:none;text-align:left;max-width:210px}
+.ks.is-short .ks-me{left:calc(8px + env(safe-area-inset-left,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:118px;flex-wrap:wrap}
+.ks.is-short .ks-msg{font-size:17px;left:calc(14px + env(safe-area-inset-left,0px));top:12px!important;transform:none;text-align:left;max-width:210px}
 .ks.is-short .ks-pick{width:min(430px,92%);padding:10px 14px 14px}
 .ks.is-short .ks-four{grid-template-columns:repeat(4,1fr)}
 .ks.is-short .ks-four button{flex-direction:column;gap:4px;font-size:16px!important}
