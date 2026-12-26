@@ -103,13 +103,22 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
     const w = root.clientWidth;
     const h = root.clientHeight;
     root.classList.toggle('is-tall', h > w * 1.05);
-    root.classList.toggle('is-small', w < 720 || h < 480);
-    root.classList.toggle('is-flat', h < 480 && w >= h);
+    root.classList.toggle('is-small', w < 720 || h < 520);
+    root.classList.toggle('is-flat', h < 520 && w >= h);
     root.classList.toggle('is-touch', touch);
     root.classList.toggle('is-left', settings.left);
   };
+  let rotateRaf = 0;
+  const onRotate = () => {
+    layout();
+    cancelAnimationFrame(rotateRaf);
+    rotateRaf = requestAnimationFrame(layout);
+  };
   const watcher = new ResizeObserver(layout);
   watcher.observe(root);
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', onRotate);
+  window.visualViewport?.addEventListener('resize', layout);
   layout();
 
   function show(name, html = '') {
@@ -593,9 +602,13 @@ export function mountArena(container, { onScore, getBest, sound, net }, game) {
       if (dead) return;
       dead = true;
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(rotateRaf);
       stopBeat?.();
       for (const off of offs) off();
       watcher.disconnect();
+      window.removeEventListener('resize', layout);
+      window.removeEventListener('orientationchange', onRotate);
+      window.visualViewport?.removeEventListener('resize', layout);
       window.removeEventListener('pointerdown', onTouch, true);
       controls.destroy();
       scene?.destroy();

@@ -12,7 +12,7 @@ const TURN_KEYS = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', Arrow
 export function createControls(root, { actions, centre, compass = false, active, onAction, onAny }) {
   const keys = new Set();
   const held = new Map(); // action id -> set of sources
-  const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
+  const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0, moved: false };
   const mouse = { on: false, x: 0, y: 0 };
   let last = null; // last direction of the thumb, kept after lifting it
   const ring = document.createElement('div');
@@ -22,6 +22,7 @@ export function createControls(root, { actions, centre, compass = false, active,
   root.appendChild(ring);
   const knob = ring.firstChild;
   const REACH = 58;
+  const DEAD = 6;
 
   const on = (id, src, down) => {
     if (!held.has(id)) held.set(id, new Set());
@@ -39,8 +40,12 @@ export function createControls(root, { actions, centre, compass = false, active,
   const showStick = () => {
     ring.hidden = stick.id === null;
     if (stick.id === null) return;
-    ring.style.transform = `translate(${stick.ox}px,${stick.oy}px)`;
-    knob.style.transform = `translate(${stick.x - stick.ox}px,${stick.y - stick.oy}px)`;
+    const dx = stick.x - stick.ox;
+    const dy = stick.y - stick.oy;
+    const d = Math.hypot(dx, dy);
+    const s = d > REACH ? REACH / d : 1;
+    ring.style.transform = `translate(${stick.ox.toFixed(1)}px,${stick.oy.toFixed(1)}px)`;
+    knob.style.transform = `translate(${(dx * s).toFixed(1)}px,${(dy * s).toFixed(1)}px)`;
   };
 
   function down(e) {
@@ -63,7 +68,7 @@ export function createControls(root, { actions, centre, compass = false, active,
     e.preventDefault();
     mouse.on = false;
     if (stick.id === null) {
-      Object.assign(stick, { id: e.pointerId, ox: x, oy: y, x, y });
+      Object.assign(stick, { id: e.pointerId, ox: x, oy: y, x, y, moved: false });
       showStick();
     } else on(actions[0].id, 'p' + e.pointerId, true);
   }
@@ -77,15 +82,16 @@ export function createControls(root, { actions, centre, compass = false, active,
     const [x, y] = local(e);
     stick.x = x;
     stick.y = y;
-    // The centre follows the thumb, so a change of direction never needs a long way back.
+    // The ring stays fixed where the thumb first landed; only the knob travels within REACH.
     const dx = x - stick.ox;
     const dy = y - stick.oy;
     const d = Math.hypot(dx, dy);
-    if (d > REACH) {
-      stick.ox = x - (dx / d) * REACH;
-      stick.oy = y - (dy / d) * REACH;
+    if (d > DEAD) {
+      stick.moved = true;
+      last = { a: Math.atan2(dy, dx), m: Math.min(1, d / REACH) };
+    } else if (stick.moved && last) {
+      last = { a: last.a, m: 0 };
     }
-    if (d > 9) last = { a: Math.atan2(dy, dx), m: Math.min(1, d / REACH) };
     showStick();
   }
   function up(e) {
@@ -95,6 +101,7 @@ export function createControls(root, { actions, centre, compass = false, active,
     }
     if (e.pointerId === stick.id) {
       stick.id = null;
+      stick.moved = false;
       showStick();
     }
   }
@@ -152,6 +159,7 @@ export function createControls(root, { actions, centre, compass = false, active,
         a.el?.classList.remove('is-down');
       }
       stick.id = null;
+      stick.moved = false;
       last = null;
       showStick();
     },
@@ -162,11 +170,14 @@ export function createControls(root, { actions, centre, compass = false, active,
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
       window.removeEventListener('blur', api.clear);
+      document.removeEventListener('visibilitychange', onVis);
       root.removeEventListener('pointerdown', down);
       root.removeEventListener('contextmenu', menu);
       ring.remove();
     },
   };
+  const onVis = () => { if (document.hidden) api.clear(); };
   window.addEventListener('blur', api.clear);
+  document.addEventListener('visibilitychange', onVis);
   return api;
 }

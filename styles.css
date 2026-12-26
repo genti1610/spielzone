@@ -895,6 +895,7 @@ dialog.player-dialog :is(input, textarea) {
 
 html:has(dialog.player-dialog[open]) {
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1107,6 +1108,7 @@ html:has(dialog.player-dialog[open]) {
   z-index: 10;
   display: grid;
   place-items: center;
+  padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: rgba(10, 7, 13, 0.66);
 }
 
@@ -1181,8 +1183,8 @@ html:has(dialog.player-dialog[open]) {
 
 .player-stage:fullscreen,
 .player-shell:fullscreen {
-  width: 100vw;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
 }
 
 .btn,
@@ -1456,25 +1458,30 @@ html:has(dialog.player-dialog[open]) {
   }
 }
 
-@media (pointer: coarse) and (max-height: 500px) {
+@media (pointer: coarse) and (max-height: 560px), (hover: none) and (max-height: 560px) {
   .site-header {
     position: relative;
   }
 }
 
-/* ---- Phone player: one compact bar, everything else is stage ---- */
+/* ---- Phone player: one compact bar, everything else is edge-to-edge stage ---- */
 
-@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 640px), (pointer: coarse) and (max-height: 560px), (hover: none) and (max-height: 560px) {
   dialog.player-dialog {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    max-width: 100%;
+    max-width: none;
+    height: 100%;
     height: 100dvh;
+    max-height: none;
     margin: 0;
+    padding: 0;
     border-radius: 0;
   }
 
   .player-shell {
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: 0;
   }
 
   .player-bar {
@@ -1485,7 +1492,7 @@ html:has(dialog.player-dialog[open]) {
     align-content: center;
     gap: 0 8px;
     min-height: 0;
-    padding: max(4px, env(safe-area-inset-top)) 4px 4px 12px;
+    padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
   }
 
   .player-info {
@@ -1542,6 +1549,49 @@ html:has(dialog.player-dialog[open]) {
 
   .pause-extra {
     display: flex;
+  }
+}
+
+/* Phone held sideways: ultra-compact single-row bar, full edge-to-edge stage. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 560px),
+       (hover: none) and (orientation: landscape) and (max-height: 560px),
+       (max-width: 640px) and (orientation: landscape) {
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "info hud controls";
+    align-items: center;
+    gap: 0 12px;
+    padding: max(2px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 2px max(12px, env(safe-area-inset-left));
+  }
+
+  .player-title {
+    font-size: 15px;
+    line-height: 18px;
+  }
+
+  .player-hud {
+    gap: 10px;
+  }
+
+  .hud-label {
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+
+  .hud-stat strong {
+    font-size: 14.5px;
+    line-height: 16px;
+  }
+
+  .player-controls .btn-icon {
+    width: 40px;
+    height: 36px;
+  }
+
+  .player-controls .player-group-btn {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 13.5px;
   }
 }
 

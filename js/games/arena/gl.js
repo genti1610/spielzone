@@ -164,6 +164,7 @@ void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;vPos=uCam.xy+c*vec2(
   };
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  kit.size();
   return kit;
 }
 
